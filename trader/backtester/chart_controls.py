@@ -1,0 +1,9 @@
+"""Local browser controls for native Streamlit Plotly charts."""
+from pathlib import Path
+import streamlit.components.v1 as components
+
+_controls = components.declare_component('backtest_chart_controls', path=Path(__file__).with_name('chart_controls'))
+
+
+def chart_controls(container_key, revision=None):
+    _controls(container_key=container_key, revision=revision, key='controls_'+container_key, default=None)

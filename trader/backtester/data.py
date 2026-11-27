@@ -1,0 +1,271 @@
+"""Local backtest snapshots and chart helpers; no trading-service imports."""
+import os
+import pickle
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_SNAPSHOT = ROOT / 'runtime' / 'backtester' / 'latest.pkl'
+
+
+def _atomic_pickle(payload, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            temporary = handle.name
+            pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', metadata=None, bars_key=None, history_limit=5):
+    """Persist only results and feature frames, never the strategy/account object."""
+    if not isinstance(history_limit, int) or isinstance(history_limit, bool) or not 1 <= history_limit <= 100:
+        raise ValueError('history_limit must be an integer between 1 and 100')
+    if mode not in ('short', 'long'):
+        raise ValueError('mode must be short or long')
+    payload = {
+        'version': 2, 'created_at': datetime.now(timezone.utc).isoformat(),
+        'mode': mode, 'Summary': results['Summary'], 'Records': results['Records'], 'history_limit': history_limit,
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Retain the requested history; large feature frames are shared by reference.
+    history = []
+    previous = {}
+    if path.is_file():
+        previous = load_snapshot(path, include_bars=False)
+        history = previous.get('history', [{
+            'created_at': previous['created_at'], 'mode': previous['mode'],
+            'Summary': previous['Summary'], 'metadata': previous.get('metadata', {})}])
+        history = [dict(item) for item in history]
+        for item in history:
+            if item['created_at'] == previous['created_at']:
+                item.setdefault('Records', previous['Records'])
+                if previous.get('bars_file'):
+                    item.setdefault('bars_file', previous['bars_file'])
+                elif previous.get('version') == 1:
+                    for key in ('KBars_long', 'KBars_short'):
+                        item.setdefault(key, previous.get(key, {}))
+    payload['metadata'] = metadata or {}
+    candidates = [{'created_at': payload['created_at'], 'mode': mode,
+                           'Summary': dict(results['Summary']), 'Records': results['Records'],
+                           'metadata': payload['metadata']}, *history]
+    payload['history'] = []
+    counts = {'short': 0, 'long': 0}
+    for item in candidates:
+        item_mode = item.get('mode', 'short')
+        if item_mode in counts and counts[item_mode] < history_limit:
+            payload['history'].append(item)
+            counts[item_mode] += 1
+    payload['history_storage'] = 'per_mode'
+    bars_key = bars_key or uuid.uuid4().hex
+    if not bars_key.isalnum():
+        raise ValueError('Invalid bars cache key')
+    bars_path = path.parent / (path.stem+'.kbars') / (bars_key+'.pkl')
+    if not bars_path.is_file():
+        _atomic_pickle({'KBars_long': backtester.KBars_long, 'KBars_short': backtester.KBars_short}, bars_path)
+    payload['bars_file'] = str(bars_path.relative_to(path.parent))
+    payload['history'][0]['bars_file'] = payload['bars_file']
+    _atomic_pickle(payload, path)
+    # Only prune feature files no longer referenced by any of the retained runs.
+    retained = {item.get('bars_file') for item in payload['history']}
+    old_references = {previous.get('bars_file'), *(item.get('bars_file') for item in history)}
+    for old_reference in old_references - retained - {None}:
+        old_path = (path.parent / old_reference).resolve()
+        if old_path.parent == bars_path.parent.resolve():
+            try:
+                old_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return path
+
+
+def history_for_mode(payload, mode=None, limit=None):
+    if not payload:
+        return []
+    history = payload.get('history', [payload])
+    if mode is not None:
+        history = [item for item in history if item.get('mode', 'short') == mode]
+    return history[:limit] if limit is not None else history
+
+
+def select_result(payload, created_at=None, mode=None):
+    """Select one complete run without mixing its trades with another run's bars."""
+    if mode is not None:
+        history = history_for_mode(payload, mode)
+        if not history:
+            return None
+        if created_at not in [item['created_at'] for item in history]:
+            created_at = history[0]['created_at']
+    if created_at is None or created_at == payload['created_at']:
+        return {**payload, 'history_available': True}
+    chosen = next((item for item in payload.get('history', []) if item['created_at'] == created_at), None)
+    if chosen is None:
+        return {**payload, 'history_available': True}
+    selected = {key: value for key, value in payload.items()
+                if key not in ('KBars_long', 'KBars_short', 'bars_file', 'Records')}
+    selected.update(chosen)
+    selected['history_available'] = isinstance(chosen.get('Records'), pd.DataFrame)
+    selected.setdefault('Records', pd.DataFrame())
+    return selected
+
+
+def load_snapshot(path=DEFAULT_SNAPSHOT, include_bars=True):
+    # Pickle is intentionally limited to trusted, locally generated snapshots.
+    with Path(path).open('rb') as handle:
+        payload = pickle.load(handle)
+    if payload.get('version') not in (1, 2):
+        raise ValueError('不支援的快照版本')
+    if not isinstance(payload.get('Records'), pd.DataFrame):
+        raise ValueError('Records 必須是 DataFrame')
+    if payload['version'] == 2 and include_bars:
+        with (Path(path).parent / payload['bars_file']).open('rb') as handle:
+            payload.update(pickle.load(handle))
+    return payload
+
+
+def normalize_bars(frame):
+    """Accept the engine's Time/Open/... schema and lowercase OHLCV exports."""
+    frame = frame.copy()
+    columns = {str(c).lower(): c for c in frame.columns}
+    mapping = {columns[k]: k for k in ('open', 'high', 'low', 'close', 'volume') if k in columns}
+    if 'time' in columns:
+        mapping[columns['time']] = 'Time'
+    frame = frame.rename(columns=mapping)
+    if 'Time' not in frame and isinstance(frame.index, pd.DatetimeIndex):
+        frame['Time'] = frame.index
+    if 'Time' not in frame:
+        raise ValueError('KBar 缺少 Time 欄位或 DatetimeIndex')
+    frame['Time'] = pd.to_datetime(frame['Time'], errors='coerce')
+    return frame.dropna(subset=['Time']).sort_values('Time', kind='stable').reset_index(drop=True)
+
+
+def trade_records(trade):
+    if trade is None:
+        return []
+    if isinstance(trade, pd.DataFrame):
+        return trade.to_dict('records')
+    return [dict(trade)]
+
+
+def trade_window(frame, trade=None, context=100, start=None, end=None):
+    """Slice actual bars, preserving exact intrabar execution timestamps."""
+    trades = trade_records(trade)
+    if trades:
+        opening = min(pd.Timestamp(item['open_Time']) for item in trades)
+        closing = max(pd.Timestamp(item['close_Time']) for item in trades)
+        if frame.empty or opening > frame.Time.iloc[-1] or closing < frame.Time.iloc[0]:
+            return frame.iloc[:0]
+        left = frame.Time.searchsorted(opening, side='left')
+        right = frame.Time.searchsorted(closing, side='right')
+        return frame.iloc[max(0, left-context):min(len(frame), right+context)]
+    mask = pd.Series(True, index=frame.index)
+    if start is not None:
+        mask &= frame.Time >= pd.Timestamp(start)
+    if end is not None:
+        mask &= frame.Time < pd.Timestamp(end) + pd.Timedelta(days=1)
+    return frame.loc[mask]
+
+
+def indicator_snapshot(frame, trade):
+    """Show the signal bar used by tTime, plus the bar at execution (separately)."""
+    rows = []
+    for label, key in [('進場', 'open_Time'), ('出場', 'close_Time')]:
+        when = pd.Timestamp(trade[key])
+        if 'tTime' in frame:
+            signals = frame.loc[pd.to_datetime(frame.tTime, errors='coerce') == when]
+            if not signals.empty:
+                rows.append(signals.iloc[-1].rename(label + '訊號列（tTime 對應）'))
+        if frame.Time.is_monotonic_increasing:
+            position = frame.Time.searchsorted(when, side='right')-1
+            if position >= 0:
+                rows.append(frame.iloc[position].rename(label + '時間所在列（Time ≤ 成交時間）'))
+        else:
+            historical = frame.loc[frame.Time <= when]
+            if not historical.empty:
+                rows.append(historical.iloc[-1].rename(label + '時間所在列（Time ≤ 成交時間）'))
+    result = pd.DataFrame(rows)
+    return result.rename(columns={c: str(c).lower() for c in result
+                                  if str(c).lower() in ('open', 'high', 'low', 'close', 'volume')})
+
+
+def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_gaps=None):
+    trades = trade_records(trade)
+    indicators = [c for c in indicators if c in frame.columns]
+    volume = 'volume' in frame
+    count = 1 + int(volume) + len(indicators)
+    titles = ['價格'] + (['成交量'] if volume else []) + list(indicators)
+    figure = make_subplots(rows=count, cols=1, shared_xaxes=True,
+                           row_heights=[3]+[1]*(count-1),
+                           vertical_spacing=min(.04, .25/count), subplot_titles=titles)
+    if {'open', 'high', 'low', 'close'}.issubset(frame.columns):
+        figure.add_trace(go.Candlestick(x=frame.Time, open=frame.open, high=frame.high,
+                                       low=frame.low, close=frame.close, name='OHLC',
+                                       yhoverformat=',.0f'), row=1, col=1)
+    elif 'close' in frame:
+        figure.add_trace(go.Scatter(x=frame.Time, y=frame.close, name='close'), row=1, col=1)
+    if volume:
+        figure.add_trace(go.Bar(x=frame.Time, y=frame.volume, name='volume'), row=2, col=1)
+    for row, column in enumerate(indicators, start=2+int(volume)):
+        figure.add_trace(go.Scatter(x=frame.Time, y=frame[column], name=column,
+                                   mode='lines', connectgaps=False), row=row, col=1)
+    colors = ['#2563eb', '#a855f7', '#059669', '#ea580c', '#db2777', '#0891b2']
+    for index, item in enumerate(trades):
+        trade_id = item.get('交易編號', index)
+        color_index = int(trade_id) if str(trade_id).isdigit() else index
+        for label, time_key, price_key, symbol, color in [
+            ('進場', 'open_Time', 'entry_price', 'triangle-up', '#06b6d4'),
+            ('出場', 'close_Time', 'exit_price', 'triangle-down', '#f59e0b'),
+        ]:
+            when = pd.Timestamp(item[time_key])
+            if len(trades) > 1:
+                color = colors[color_index % len(colors)]
+            marker_label = label if len(trades) == 1 else f'交易 {trade_id} {label}'
+            figure.add_trace(go.Scatter(x=[when], y=[item[price_key]], mode='markers+text',
+                                       name=marker_label, text=[marker_label], textposition='top center',
+                                       customdata=[[str(trade_id), str(item.get('name', ''))]],
+                                       hovertemplate='交易 %{customdata[0]} · %{customdata[1]}<br>%{x}<br>價格 %{y:,.0f}<extra>%{fullData.name}</extra>',
+                                       marker=dict(symbol=symbol, color=color, size=14)), row=1, col=1)
+            # add_shape accepts datetime strings without Plotly's datetime vline annotation arithmetic.
+            for row in range(1, count+1):
+                figure.add_shape(type='line', x0=when.isoformat(), x1=when.isoformat(),
+                                 y0=0, y1=1, yref='y domain', line=dict(color=color, dash='dot'),
+                                 row=row, col=1)
+    price_columns = [c for c in ['open', 'high', 'low', 'close'] if c in frame]
+    if price_columns:
+        minimum = frame[price_columns].min().min()
+        maximum = frame[price_columns].max().max()
+        if trades:
+            minimum = min(minimum, *(item[key] for item in trades for key in ['entry_price', 'exit_price']))
+            maximum = max(maximum, *(item[key] for item in trades for key in ['entry_price', 'exit_price']))
+        if pd.notna(minimum) and pd.notna(maximum):
+            padding = (max(5., (maximum-minimum)*.08) if trades else 1000.) if price_padding is None else price_padding
+            figure.update_yaxes(range=[float(minimum)-padding, float(maximum)+max(5., (maximum-minimum)*.05)],
+                                autorange=False, tickformat=',.0f', hoverformat=',.0f', row=1, col=1)
+    if compress_gaps is None:
+        compress_gaps = bool(trades)
+    if compress_gaps and len(frame) > 1:
+        # Hide irregular market closures without fabricating or aggregating candles.
+        times = frame.Time.drop_duplicates().sort_values().reset_index(drop=True)
+        intervals = times.diff().dropna()
+        step = intervals.median()
+        if step > pd.Timedelta(0):
+            gaps = intervals[intervals > step*1.5]
+            breaks = [dict(bounds=[(times.loc[index-1]+step).isoformat(), times.loc[index].isoformat()])
+                      for index in gaps.index if index-1 in times.index]
+            figure.update_xaxes(rangebreaks=breaks)
+    figure.update_layout(height=600+170*(count-1), margin=dict(l=25, r=25, t=40, b=30),
+                         hovermode='x unified', template='plotly_dark', showlegend=False)
+    figure.update_xaxes(rangeslider_visible=False, showspikes=False)
+    return figure

@@ -906,8 +906,11 @@ class StrategyExecutor(AccountHandler, Subscriber):
         '''執行自動交易'''
 
         all_targets = self.init_target_sets()
-        usage = round(API.usage().bytes/2**20, 2)
         self.subscribe_all(all_targets)
+        try:
+            usage = round(API.usage().bytes/2**20, 2)
+        except:
+            usage = -1
 
         logging.info(f'Start to monitor, basic settings:')
         logging.info(f'[AccountInfo] Current data usage: {usage}')

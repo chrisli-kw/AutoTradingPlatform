@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#111318;--panel:#191c23;--fg:#f1f4f9;--muted:#afb8c9;--line:#353c48;--accent:#8ab4ff}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}button{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:5px;padding:5px 10px;cursor:pointer}button:hover{background:var(--line)}button:focus-visible{outline:2px solid var(--accent)}
+#shell{border:1px solid var(--line);border-radius:8px;overflow:hidden;height:500px;display:flex;flex-direction:column}
+#editor.ace_editor,#editor .ace_gutter{background:var(--bg);color:var(--fg)}#editor .ace_gutter{color:var(--muted)}#editor .ace_marker-layer .ace_active-line,#editor .ace_gutter-active-line{background:var(--panel)}
+header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px;background:var(--panel);padding:8px 10px}header strong{margin-right:auto;font-weight:500}header span,footer span{color:var(--muted);font-size:12px}#editor{flex:1;min-height:160px;font-size:14px}footer{border-top:1px solid var(--line)}#hint{flex:1}#expand{margin-left:auto}body.expanded #shell{height:100vh;border-radius:0}#editor .ace_fold{border-radius:3px}
+@media(max-width:560px){header span{display:none}header strong{width:100%}#hint{display:none}}
+#height-grip{cursor:ns-resize;touch-action:none;padding:4px 10px;color:var(--muted);font-size:18px;user-select:none}body.expanded #height-grip{display:none}
+</style></head><body><section id="shell" aria-label="策略程式編輯器">
+<header><strong id="label">Python</strong><span>折疊層級</span><button data-level="1">L1</button><button data-level="2">L2</button><button data-level="3">L3</button><button data-level="4">L4</button><button id="unfold">全部展開</button></header>
+<div id="editor" aria-label="Python 程式碼"></div>
+<footer><span id="position">Ln 1, Col 1</span><span id="hint">Ctrl+Enter 回測 · Ctrl+S 儲存</span><button id="expand" aria-label="放大編輯區，Esc 退出">⤢ 放大編輯</button><span id="height-grip" role="separator" aria-label="拖曳調整編輯區高度" title="拖曳調整高度">⠿</span></footer>
+</section><script src="vendor/ace.js"></script><script src="vendor/mode-python.js"></script><script src="vendor/theme-tomorrow_night.js"></script><script src="vendor/theme-textmate.js"></script><script src="editor.js"></script></body></html>

@@ -1,0 +1,198 @@
+<div id="pinned-backtest-concept" aria-label="回測結果置頂設計預覽">
+<style>
+#pinned-backtest-concept{--pb-bg:light-dark(#f4f6fa,#000);--pb-surface:light-dark(#fff,#080a0e);--pb-fg:light-dark(#153253,#f2f6fc);--pb-muted:light-dark(#627594,#b3bfd3);--pb-line:light-dark(#a4b9d9,#43516a);--pb-soft:light-dark(#eaf0fc,#121d31);--pb-accent:light-dark(#295bd9,#a9c8ff);--pb-on-accent:light-dark(#fff,#071429);--pb-code:light-dark(#f8faff,#10151e);font:14px/1.5 system-ui,'Microsoft JhengHei',sans-serif;color:var(--pb-fg);width:100%;background:transparent}
+#pinned-backtest-concept *{box-sizing:border-box}
+#pinned-backtest-concept button,#pinned-backtest-concept select{font:inherit;color:inherit;cursor:var(--cursor-interaction,pointer)}
+#pinned-backtest-concept h1,#pinned-backtest-concept h2,#pinned-backtest-concept h3,#pinned-backtest-concept p{margin:0}
+#pinned-backtest-concept h1{font-size:18px;font-weight:500;letter-spacing:.02em}
+#pinned-backtest-concept h2{font-size:19px;font-weight:500}
+#pinned-backtest-concept h3{font-size:14px;font-weight:500}
+#pinned-backtest-concept .pb-app{background:var(--pb-bg);min-width:0}
+#pinned-backtest-concept .pb-appbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 20px;background:var(--pb-surface);border-bottom:1px solid var(--pb-line);position:relative;z-index:5}
+#pinned-backtest-concept .pb-brand{display:flex;align-items:center;gap:9px;font-weight:500;white-space:nowrap;flex-shrink:0}
+#pinned-backtest-concept .pb-brand i{color:var(--pb-accent)}
+#pinned-backtest-concept .pb-appbar small{color:var(--pb-muted);font-size:12px;font-weight:400;margin-left:12px}
+#pinned-backtest-concept select{background:var(--pb-surface);border:1px solid var(--pb-line);border-radius:6px;padding:5px 9px;max-width:100%}
+#pinned-backtest-concept .pb-shell{display:grid;grid-template-columns:minmax(0,1fr)}
+#pinned-backtest-concept .pb-nav{display:flex;align-items:center;gap:4px;flex:1;flex-wrap:wrap}
+#pinned-backtest-concept .pb-nav button{background:transparent;border:0;border-radius:6px;text-align:center;padding:9px 10px;font-size:13px;white-space:nowrap}
+#pinned-backtest-concept .pb-nav button[aria-pressed=true]{background:var(--pb-soft);color:var(--pb-accent);font-weight:500}
+#pinned-backtest-concept .pb-theme{white-space:nowrap;flex-shrink:0}
+#pinned-backtest-concept .pb-tools{display:flex;align-items:center;gap:9px;flex-shrink:0;margin-left:auto}
+#pinned-backtest-concept .pb-settings-anchor{position:relative}
+#pinned-backtest-concept .pb-settings-toggle{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--pb-line);border-radius:6px;background:var(--pb-surface);font-size:20px}
+#pinned-backtest-concept .pb-settings-toggle[aria-expanded=true]{background:var(--pb-soft);color:var(--pb-accent)}
+#pinned-backtest-concept .pb-settings{position:absolute;right:0;top:calc(100% + 10px);width:340px;max-width:calc(100vw - 56px);padding:18px;border:1px solid var(--pb-line);border-radius:10px;background:var(--pb-surface);box-shadow:0 12px 35px light-dark(#17325224,#0009);z-index:20;display:grid;gap:14px}
+#pinned-backtest-concept .pb-settings[hidden]{display:none}
+#pinned-backtest-concept .pb-settings-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#pinned-backtest-concept .pb-settings-head h2{font-size:16px}
+#pinned-backtest-concept .pb-settings-close{border:0;background:transparent;padding:3px 7px;font-size:18px;color:var(--pb-muted)}
+#pinned-backtest-concept .pb-setting-field{display:grid;gap:6px;font-size:13px}
+#pinned-backtest-concept .pb-setting-field input{font:12px/1.5 Consolas,monospace;color:var(--pb-fg);background:var(--pb-code);border:1px solid var(--pb-line);border-radius:6px;width:100%;min-width:0;padding:9px}
+#pinned-backtest-concept .pb-settings-actions{display:grid;gap:8px}
+#pinned-backtest-concept .pb-settings-action{padding:8px 12px;border:1px solid var(--pb-line);border-radius:6px;background:var(--pb-surface);color:var(--pb-fg);text-align:left}
+#pinned-backtest-concept .pb-settings-action:hover{background:var(--pb-soft)}
+#pinned-backtest-concept .pb-settings-note{font-size:12px;color:var(--pb-muted);line-height:1.7}
+#pinned-backtest-concept .pb-main{min-width:0}
+#pinned-backtest-concept .pb-dock{background:var(--pb-surface);padding:12px 20px;border-bottom:1px solid var(--pb-line);position:relative;z-index:2;box-shadow:0 3px 8px light-dark(#18345108,#0006)}
+#pinned-backtest-concept .pb-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
+#pinned-backtest-concept .pb-metric{border-right:1px solid var(--pb-line);padding:0 12px;min-width:0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+#pinned-backtest-concept .pb-metric:first-child{padding-left:0}
+#pinned-backtest-concept .pb-metric:last-child{border-right:0;padding-right:0}
+#pinned-backtest-concept .pb-metric-label{font-size:12px;color:var(--pb-muted);white-space:nowrap}
+#pinned-backtest-concept .pb-value{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.03em;white-space:nowrap}
+#pinned-backtest-concept .pb-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0 6px;flex-wrap:wrap}
+#pinned-backtest-concept .pb-heading-side{display:flex;gap:10px;align-items:center;color:var(--pb-muted);font-size:12px}
+#pinned-backtest-concept .pb-runs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#pinned-backtest-concept .pb-run{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px;row-gap:1px;padding:5px 8px;border:1px solid var(--pb-line);border-radius:6px;background:var(--pb-surface);min-width:0;text-align:left;font-variant-numeric:tabular-nums;min-height:44px;line-height:1.25}
+#pinned-backtest-concept .pb-run[aria-pressed=true]{background:var(--pb-accent);border-color:var(--pb-accent);color:var(--pb-on-accent)}
+#pinned-backtest-concept .pb-run-name{font-size:12px;font-weight:500;display:flex;justify-content:space-between;width:100%;gap:4px;grid-column:1;grid-row:1}
+#pinned-backtest-concept .pb-run-time{font-size:11px;opacity:.85;white-space:nowrap;grid-column:1/-1;grid-row:2}
+#pinned-backtest-concept .pb-run-profit{font-size:14px;font-weight:500;grid-column:2;grid-row:1}
+#pinned-backtest-concept .pb-check{font-size:11px}
+#pinned-backtest-concept .pb-context{display:none}
+#pinned-backtest-concept .pb-current{color:var(--pb-fg)}
+#pinned-backtest-concept .pb-scroll{height:450px;overflow:auto;padding:18px 20px 30px;scrollbar-gutter:stable}
+#pinned-backtest-concept .pb-view{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px;min-height:650px;align-items:start}
+#pinned-backtest-concept .pb-view[hidden]{display:none}
+#pinned-backtest-concept .pb-panel{min-width:0}
+#pinned-backtest-concept .pb-panel-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+#pinned-backtest-concept .pb-demo{font-size:11px;color:var(--pb-muted)}
+#pinned-backtest-concept .pb-code{background:var(--pb-code);border:1px solid var(--pb-line);border-radius:8px;padding:12px;margin-top:10px;min-height:188px;font:12px/1.9 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--pb-fg)}
+#pinned-backtest-concept .pb-code .pb-keyword{color:var(--pb-accent)}
+#pinned-backtest-concept .pb-editor-tab{color:var(--pb-accent);border-bottom:2px solid var(--pb-accent);padding:7px 0;display:inline-block;font:12px Consolas,monospace}
+#pinned-backtest-concept .pb-action{border:1px solid var(--pb-line);border-radius:6px;background:var(--pb-surface);padding:8px 10px;margin-top:12px;width:100%}
+#pinned-backtest-concept .pb-action:disabled{cursor:default;opacity:.7}
+#pinned-backtest-concept .pb-note{font-size:12px;color:var(--pb-muted);margin-top:12px}
+#pinned-backtest-concept .pb-chart{width:100%;height:195px;display:block;color:var(--pb-accent);margin-bottom:24px}
+#pinned-backtest-concept .pb-chart .pb-grid{stroke:var(--pb-line);opacity:.45;stroke-width:1}
+#pinned-backtest-concept .pb-chart text{font:11px system-ui,sans-serif;fill:var(--pb-muted)}
+#pinned-backtest-concept .pb-chart .pb-curve{fill:none;stroke:currentColor;stroke-width:2}
+#pinned-backtest-concept .pb-divider{border:0;border-top:1px solid var(--pb-line);margin:18px 0}
+#pinned-backtest-concept .pb-table-wrap{overflow-x:auto;margin-top:12px}
+#pinned-backtest-concept table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#pinned-backtest-concept th{background:var(--pb-soft);font-weight:500;text-align:center;padding:10px 8px;border:1px solid var(--pb-line)}
+#pinned-backtest-concept td{padding:10px 8px;border:1px solid var(--pb-line);text-align:right;background:var(--pb-surface)}
+#pinned-backtest-concept td:first-child{text-align:left}
+#pinned-backtest-concept button:focus-visible,#pinned-backtest-concept select:focus-visible,#pinned-backtest-concept input:focus-visible{outline:2px solid var(--pb-accent);outline-offset:3px}
+@media(max-width:760px){#pinned-backtest-concept .pb-shell{grid-template-columns:minmax(0,1fr)}#pinned-backtest-concept .pb-sidebar{border-right:0;border-bottom:1px solid var(--pb-line);padding:8px 12px}#pinned-backtest-concept .pb-rail-label,#pinned-backtest-concept .pb-rail-foot{display:none}#pinned-backtest-concept .pb-nav{flex-direction:row;flex-wrap:wrap;gap:3px}#pinned-backtest-concept .pb-nav button{padding:8px;font-size:12px}#pinned-backtest-concept .pb-dock{padding:14px}#pinned-backtest-concept .pb-runs{grid-template-columns:repeat(5,minmax(0,1fr))}#pinned-backtest-concept .pb-value{font-size:21px}#pinned-backtest-concept .pb-run{padding:8px 6px}#pinned-backtest-concept .pb-run-time{font-size:11px}#pinned-backtest-concept .pb-appbar small{display:none}}
+@media(max-width:510px){#pinned-backtest-concept .pb-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#pinned-backtest-concept .pb-runs{grid-template-columns:repeat(2,minmax(0,1fr))}#pinned-backtest-concept .pb-view{grid-template-columns:minmax(0,1fr)}#pinned-backtest-concept .pb-scroll{padding:16px 14px}#pinned-backtest-concept .pb-heading-side{gap:6px}#pinned-backtest-concept .pb-appbar{padding:12px 14px}#pinned-backtest-concept h1{font-size:21px}#pinned-backtest-concept .pb-context{align-items:flex-start;gap:5px}}
+@media(max-width:850px){#pinned-backtest-concept .pb-appbar{flex-wrap:wrap;gap:8px}#pinned-backtest-concept .pb-nav{order:3;flex-basis:100%}#pinned-backtest-concept .pb-theme{margin-left:auto}}
+</style>
+<section class="pb-app">
+  <header class="pb-appbar">
+    <div class="pb-brand"><i data-lucide="chart-no-axes-combined" aria-hidden="true"></i>策略回測工作區<small>test2.py</small></div>
+      <nav class="pb-nav" aria-label="分析主題">
+        <button type="button" data-pb-topic="workspace" aria-pressed="true">回測工作區與績效</button>
+        <button type="button" data-pb-topic="statistics" aria-pressed="false">年度／月份與條件統計</button>
+        <button type="button" data-pb-topic="trades" aria-pressed="false">交易與 KBar 分析</button>
+      </nav>
+    <div class="pb-tools">
+      <label class="pb-theme"><span class="pb-demo">外觀 </span><select data-pb-theme aria-label="預覽外觀"><option value="auto">跟隨外觀</option><option value="light">淺色</option><option value="dark">OLED 深色</option></select></label>
+      <div class="pb-settings-anchor">
+        <button class="pb-settings-toggle" type="button" aria-label="開啟資料來源與快取設定" aria-expanded="false" aria-controls="pb-settings-panel" data-pb-settings-toggle>⋯</button>
+        <section class="pb-settings" id="pb-settings-panel" role="dialog" aria-labelledby="pb-settings-title" hidden>
+          <div class="pb-settings-head"><h2 id="pb-settings-title">資料來源與快取</h2><button class="pb-settings-close" type="button" aria-label="關閉設定" data-pb-settings-close>×</button></div>
+          <label class="pb-setting-field">策略工作區<input type="text" value="test2.py" aria-label="策略工作區路徑" spellcheck="false"></label>
+          <label class="pb-setting-field">本地快照<input type="text" value="runtime/backtester/latest.pkl" aria-label="本地快照路徑" spellcheck="false"></label>
+          <div class="pb-settings-actions"><button type="button" class="pb-settings-action" data-pb-settings-action="reload">重新讀取快照</button><button type="button" class="pb-settings-action" data-pb-settings-action="release">釋放回測快取</button></div>
+          <p class="pb-settings-note" data-pb-settings-note aria-live="polite">更新資料集後，請到工作區重新初始化並回測。</p>
+        </section>
+      </div>
+    </div>
+  </header>
+  <div class="pb-shell">
+    <main class="pb-main">
+      <section class="pb-dock" aria-label="跨分頁置頂回測結果">
+        <div class="pb-metrics" aria-live="polite">
+          <div class="pb-metric"><div class="pb-metric-label">回測總損益</div><div class="pb-value" data-pb-metric="profit">476,499</div></div>
+          <div class="pb-metric"><div class="pb-metric-label">勝率</div><div class="pb-value" data-pb-metric="win">56.46%</div></div>
+          <div class="pb-metric"><div class="pb-metric-label">盈虧比</div><div class="pb-value" data-pb-metric="ratio">5.02</div></div>
+          <div class="pb-metric"><div class="pb-metric-label">回測交易筆數</div><div class="pb-value" data-pb-metric="trades">2,127</div></div>
+        </div>
+        <div class="pb-heading">
+          <h1>最近 <span data-pb-count-label>5</span> 次回測</h1>
+          <div class="pb-heading-side"><label>顯示 <select data-pb-count aria-label="預覽最近幾次回測"><option selected>5</option><option>10</option><option>20</option></select> 次</label></div>
+        </div>
+        <div class="pb-runs" aria-label="選取回測紀錄"></div>
+        <div class="pb-context"><span class="pb-current" data-pb-current aria-live="polite">檢視中：回測 01</span><span>三個主題同步切換</span></div>
+      </section>
+      <div class="pb-scroll" aria-label="可捲動的分析內容區">
+        <section class="pb-view" data-pb-view="workspace" aria-label="回測工作區與績效預覽">
+          <div class="pb-panel"><div class="pb-panel-title"><h2>策略編輯器</h2></div><span class="pb-editor-tab">ExamineOpen</span><pre class="pb-code"><span class="pb-keyword">class</span> ExamineOpen:
+    @staticmethod
+    <span class="pb-keyword">def</span> check(trade, price,
+              reasons, *args):
+        atr = trade.get('ATR', 0)
+        close = trade['Close']
+        <span class="pb-keyword">return</span> close &gt; price</pre><button class="pb-action" type="button" disabled>執行回測</button><div class="pb-note">目前工作腳本</div><hr class="pb-divider"><h3>選取結果的完整 Summary</h3><div class="pb-table-wrap" data-pb-summary></div></div>
+          <div class="pb-panel"><div class="pb-panel-title"><h2>績效圖表</h2><span class="pb-demo">示意走勢</span></div><h3>日 K 線與均線</h3><svg class="pb-chart" data-pb-chart="price" role="img" aria-label="共用回測資料集的價格走勢示意"></svg><h3>累積損益</h3><svg class="pb-chart" data-pb-chart="profit" role="img" aria-label="選取回測的累積損益示意"></svg><h3>每日回撤</h3><svg class="pb-chart" data-pb-chart="drawdown" role="img" aria-label="選取回測的回撤示意"></svg></div>
+        </section>
+        <section class="pb-view" data-pb-view="statistics" aria-label="年度月份與條件統計預覽" hidden>
+          <div class="pb-panel"><div class="pb-panel-title"><h2>年度／月份統計</h2></div><div class="pb-table-wrap" data-pb-annual></div></div>
+          <div class="pb-panel"><div class="pb-panel-title"><h2>進出場條件統計</h2><span class="pb-demo" data-pb-selection></span></div><div class="pb-table-wrap" data-pb-reasons></div></div>
+        </section>
+        <section class="pb-view" data-pb-view="trades" aria-label="交易與 KBar 分析預覽" hidden>
+          <div class="pb-panel"><div class="pb-panel-title"><h2>回測交易明細</h2></div><div class="pb-table-wrap" data-pb-transactions></div></div>
+          <div class="pb-panel"><div class="pb-panel-title"><h2>KBar 與技術指標</h2><span class="pb-demo">示意走勢</span></div><h3>價格</h3><svg class="pb-chart" data-pb-chart="price" role="img" aria-label="共用資料集的價格走勢示意"></svg><h3>成交量</h3><svg class="pb-chart" data-pb-chart="volume" role="img" aria-label="共用資料集的成交量示意"></svg><h3>ATR</h3><svg class="pb-chart" data-pb-chart="atr" role="img" aria-label="共用資料集的 ATR 示意"></svg></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</section>
+<script>
+(() => {
+const root=document.getElementById('pinned-backtest-concept');
+const saved=window.openai?.widgetState?.privateContent||{};
+const state={count:String(saved.count||'5'),selected:Number(saved.selected)||0,topic:saved.topic||'workspace',theme:saved.theme||'auto'};
+const profits=[476499,468320,451780,431300,433570,400578,391245,385630,372810,360570,352450,346780,335790,328420,320580,312460,309430,297850,286740,272450];
+const fmt=value=>new Intl.NumberFormat('en-US').format(value);
+const settings=root.querySelector('.pb-settings'),settingsToggle=root.querySelector('[data-pb-settings-toggle]');
+function toggleSettings(open){settings.hidden=!open;settingsToggle.setAttribute('aria-expanded',String(open));if(open)settings.querySelector('input').focus();else settingsToggle.focus();}
+const table=(heads,rows)=>'<table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+function persist(){window.openai?.setWidgetState?.({modelContent:{preview:'pinned-backtest-header',count:+state.count,selectedRun:state.selected+1,topic:state.topic},privateContent:state}).catch(()=>{});}
+function chart(svg){
+ const kind=svg.dataset.pbChart,variant=(kind==='profit'||kind==='drawdown')?state.selected:0;
+ const x=[44,68,90,114,138,162,186,210,234,258,282,306,330,354,378,402,426,450,474,498];
+ const values=x.map((_,i)=>kind==='drawdown'?46+Math.abs(Math.sin(i*1.7+variant))*(30+i%4*15):kind==='atr'?90+Math.sin(i*.8)*17:kind==='volume'?134-Math.abs(Math.sin(i*1.4))*80:153-i*5.5-Math.sin(i*1.25+variant*.2)*9);
+ svg.setAttribute('viewBox','0 0 530 195');svg.setAttribute('preserveAspectRatio','none');
+ svg.innerHTML='<title>'+svg.getAttribute('aria-label')+'</title>'+[40,90,140].map(y=>'<line class="pb-grid" x1="40" y1="'+y+'" x2="510" y2="'+y+'"/>').join('')+'<text x="40" y="183">2024</text><text x="250" y="183">2025</text><text x="480" y="183">2026</text><polyline class="pb-curve" points="'+x.map((v,i)=>v+','+values[i]).join(' ')+'"/>';
+}
+function render(){
+ if(!['5','10','20'].includes(state.count))state.count='5';
+ if(state.selected>=+state.count)state.selected=0;
+ if(!['workspace','statistics','trades'].includes(state.topic))state.topic='workspace';
+ const id=state.selected,r=profits[id],win=+(56.46-id*.31).toFixed(2),ratio=+(5.02-id*.07).toFixed(2),trades=2127-id*27;
+ root.style.colorScheme=state.theme==='auto'?'inherit':state.theme;
+ root.querySelector('[data-pb-theme]').value=state.theme;
+ root.querySelector('[data-pb-count]').value=state.count;
+ root.querySelector('[data-pb-count-label]').textContent=state.count;
+ Object.entries({profit:fmt(r),win:win.toFixed(2)+'%',ratio:ratio.toFixed(2),trades:fmt(trades)}).forEach(([key,value])=>root.querySelector('[data-pb-metric='+key+']').textContent=value);
+ root.querySelector('.pb-runs').innerHTML=profits.slice(0,+state.count).map((profit,i)=>'<button type="button" class="pb-run" data-run="'+i+'" aria-pressed="'+(i===id)+'"><span class="pb-run-name">回測 '+String(i+1).padStart(2,'0')+'<span class="pb-check">'+(i===id?'✓':i===0?'最新':'')+'</span></span><span class="pb-run-time">11/27 '+String(11-Math.floor(i/8)).padStart(2,'0')+':'+String(57-i%8*4).padStart(2,'0')+' · short</span><span class="pb-run-profit">'+fmt(profit)+'</span></button>').join('');
+ root.querySelector('[data-pb-current]').textContent='檢視中：回測 '+String(id+1).padStart(2,'0')+' · short';
+ root.querySelectorAll('[data-pb-topic]').forEach(button=>button.setAttribute('aria-pressed',button.dataset.pbTopic===state.topic));
+ root.querySelectorAll('[data-pb-view]').forEach(panel=>panel.hidden=panel.dataset.pbView!==state.topic);
+ root.querySelector('[data-pb-summary]').innerHTML=table(['指標','值'],[['TotalProfit',fmt(r)],['WinRate',win+'%'],['ProfitRatio',ratio.toFixed(2)],['TotalTrade',fmt(trades)],['Wins',fmt(Math.round(trades*win/100))]]);
+ root.querySelector('[data-pb-annual]').innerHTML=table(['年度','損益','筆數'],[2023,2024,2025,2026].map((year,i)=>[year,fmt(Math.round(r*[.01,.16,.18,.65][i])),Math.round(trades*[.02,.22,.23,.53][i])]));
+ root.querySelector('[data-pb-selection]').textContent='回測 '+String(id+1).padStart(2,'0');
+ root.querySelector('[data-pb-reasons]').innerHTML=table(['進場條件','筆數','損益','勝率'],[1,2,3,4,5,6,7,8].map(i=>['建倉 - c'+i,Math.round(trades/(i+5)),fmt(Math.round(r/(i+5))),(win-i*.4).toFixed(1)+'%']));
+ root.querySelector('[data-pb-transactions]').innerHTML=table(['交易','日期','損益'],Array.from({length:12},(_,i)=>[i+1,'11/'+String(10+i).padStart(2,'0'),fmt(Math.round((i%4===0?-1:1)*(120+id*11+i*23)))]));
+ root.querySelectorAll('[data-pb-chart]').forEach(chart);
+}
+root.addEventListener('click',event=>{const run=event.target.closest('[data-run]'),topic=event.target.closest('[data-pb-topic]');if(run){state.selected=+run.dataset.run;render();persist();}if(topic){state.topic=topic.dataset.pbTopic;root.querySelector('.pb-scroll').scrollTop=0;render();persist();}});
+root.querySelector('[data-pb-count]').onchange=event=>{state.count=event.target.value;render();persist();};
+root.querySelector('[data-pb-theme]').onchange=event=>{state.theme=event.target.value;render();persist();};
+settingsToggle.onclick=()=>toggleSettings(settings.hidden);
+root.querySelector('[data-pb-settings-close]').onclick=()=>toggleSettings(false);
+root.addEventListener('keydown',event=>{if(event.key==='Escape'&&!settings.hidden){event.preventDefault();toggleSettings(false);}});
+root.addEventListener('click',event=>{
+ if(!settings.hidden&&!event.target.closest('.pb-settings-anchor')){settings.hidden=true;settingsToggle.setAttribute('aria-expanded','false');}
+ const action=event.target.closest('[data-pb-settings-action]');
+ if(action)root.querySelector('[data-pb-settings-note]').textContent=action.dataset.pbSettingsAction==='reload'?'設計預覽：正式頁面將重新讀取指定的快照。':'設計預覽：正式頁面將釋放回測快取，下次回測重新初始化。';
+});
+window.addEventListener('openai:set_globals',event=>{const restored=event.detail?.globals?.widgetState?.privateContent;if(restored){Object.assign(state,restored);render();}});
+render();
+if(globalThis.Tweak){const tweak=new Tweak({container:root.querySelector('.pb-dock'),onChange:render});tweak.addSelect(state,'count',{label:'置頂回測紀錄筆數',options:['5','10','20']});}
+})();
+</script>
+</div>

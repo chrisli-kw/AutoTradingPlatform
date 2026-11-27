@@ -1,0 +1,120 @@
+"""Persist applied source paths and appearance across browser sessions."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import math
+from threading import RLock
+
+from data import ROOT
+
+PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
+_LOCK = RLock()
+
+
+def _load_preferences():
+    try:
+        values = json.loads(PREFERENCES_PATH.read_text(encoding='utf-8'))
+        result = {key: value for key, value in values.items()
+                if key in ('workspace_path', 'snapshot_path', 'appearance') and isinstance(value, str) and value.strip()}
+        limit = values.get('history_limit')
+        if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
+            result['history_limit'] = limit
+        for key, default in (('loss_threshold_pct', 1.5), ('drawdown_threshold_pct', -10.)):
+            value = values.get(key, default)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                if (key == 'loss_threshold_pct' and 0 < value <= 100) or (key == 'drawdown_threshold_pct' and value < 0):
+                    result[key] = float(value)
+        return result
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def load_source_paths():
+    return {key: value for key, value in _load_preferences().items() if key in ('workspace_path', 'snapshot_path')}
+
+
+def load_history_limit(default=None):
+    return _load_preferences().get('history_limit', default)
+
+
+def load_risk_thresholds():
+    values = _load_preferences()
+    return dict(loss_threshold_pct=values.get('loss_threshold_pct', 1.5),
+                drawdown_threshold_pct=values.get('drawdown_threshold_pct', -10.))
+
+
+def save_application_settings(workspace, snapshot, history_limit, engine_settings, appearance,
+                              loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+    """Save the settings form together; restore engine settings if preferences fail."""
+    import engine_runtime
+    if isinstance(history_limit, bool) or not isinstance(history_limit, int) or not 1 <= history_limit <= 100:
+        raise ValueError('保存回測次數必須是 1–100 的整數')
+    if appearance not in ('light', 'oled'):
+        raise ValueError('appearance must be light or oled')
+    if (isinstance(loss_threshold_pct, bool) or not isinstance(loss_threshold_pct, (int, float))
+            or not math.isfinite(loss_threshold_pct) or not 0 < loss_threshold_pct <= 100):
+        raise ValueError('虧損門檻必須大於 0 且不超過 100%')
+    if (isinstance(drawdown_threshold_pct, bool) or not isinstance(drawdown_threshold_pct, (int, float))
+            or not math.isfinite(drawdown_threshold_pct) or drawdown_threshold_pct >= 0):
+        raise ValueError('MDD 門檻必須是負數')
+    engine_settings = engine_runtime.validate_settings(engine_settings)
+    with _LOCK:
+        path = engine_runtime.SETTINGS_PATH
+        previous = path.read_bytes() if path.exists() else None
+        try:
+            changed = engine_runtime.validate_settings(json.loads(previous.decode('utf-8'))) != engine_settings
+        except (ValueError, AttributeError):
+            changed = True
+        if previous is None:
+            changed = True
+        if changed:
+            engine_runtime.save_settings(engine_settings)
+        try:
+            _write_preferences({**_load_preferences(), 'workspace_path': str(workspace), 'snapshot_path': str(snapshot),
+                                'history_limit': history_limit, 'appearance': appearance,
+                                'loss_threshold_pct': float(loss_threshold_pct), 'drawdown_threshold_pct': float(drawdown_threshold_pct)})
+        except Exception:
+            if changed:
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    engine_runtime._write_settings_bytes(previous)
+            raise
+        return changed
+
+
+def load_appearance():
+    appearance = _load_preferences().get('appearance')
+    return appearance if appearance in ('light', 'oled') else 'light'
+
+
+def save_appearance(appearance):
+    if appearance not in ('light', 'oled'):
+        raise ValueError('appearance must be light or oled')
+    _update_preferences(appearance=appearance)
+
+
+def save_source_paths(workspace, snapshot):
+    _update_preferences(workspace_path=str(workspace), snapshot_path=str(snapshot))
+
+
+def _update_preferences(**updates):
+    with _LOCK:
+        values = {**_load_preferences(), **updates}
+        _write_preferences(values)
+
+
+def _write_preferences(values):
+    path = Path(PREFERENCES_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as handle:
+            temporary = handle.name
+            json.dump(values, handle, ensure_ascii=False, indent=2)
+            handle.write('\n')
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)

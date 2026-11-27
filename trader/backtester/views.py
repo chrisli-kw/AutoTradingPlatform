@@ -1,0 +1,186 @@
+"""Transaction and KBar views shared by the topic tabs."""
+import pandas as pd
+import streamlit as st
+import hashlib
+from data import build_chart, indicator_snapshot, normalize_bars, trade_window, trade_records
+from ui import style_figure, dataframe
+from chart_controls import chart_controls
+
+
+def render_transactions(data, path):
+    records = data['Records'].reset_index(drop=True)
+    selected = None
+    st.subheader('回測交易明細')
+    if records.empty:
+        st.info('本次沒有交易，仍可瀏覽 KBar 與技術指標。')
+    else:
+        def clear_trade():
+            st.session_state['trade_selection_epoch'] = st.session_state.get('trade_selection_epoch', 0)+1
+            for key in list(st.session_state):
+                if key.startswith('dates-'):
+                    del st.session_state[key]
+        st.button('顯示全部 K 線／清除選取', on_click=clear_trade, use_container_width=True)
+        profit_filter = st.radio('交易篩選', ['全部', '獲利', '虧損'], horizontal=True)
+        filtered = records.copy()
+        filtered.insert(0, '交易編號', range(len(records)))
+        if profit_filter != '全部' and 'profit' in filtered:
+            filtered = filtered.loc[filtered.profit > 0] if profit_filter == '獲利' else filtered.loc[filtered.profit < 0]
+        with st.expander('交易欄位'):
+            columns = st.multiselect('明細欄位', filtered.columns.tolist(),
+                                     default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
+        event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
+                             hide_index=True, use_container_width=True,
+                             key=f"trades-{path.stat().st_mtime_ns}-{profit_filter}-{st.session_state.get('trade_selection_epoch', 0)}")
+        st.download_button('下載交易 CSV', records.to_csv(index=False).encode('utf-8-sig'),
+                           'backtest-records.csv', 'text/csv')
+        selected_rows = event['selection']['rows']
+        if selected_rows:
+            selected = filtered.iloc[selected_rows].copy()
+            st.caption(f"已選取 {len(selected)} 筆交易："+', '.join(selected['交易編號'].astype(str)))
+        else:
+            st.caption('可點選多列或勾選交易，右圖將疊加各筆進出場；再次點選可取消。')
+
+    return selected
+
+
+def overview_bars(frame, indicators=(), limit=5000):
+    """Cover the entire time range; aggregate OHLCV only when it is too large to draw."""
+    columns = [c for c in frame if str(c).lower() in ['time', 'open', 'high', 'low', 'close', 'volume'] or c in indicators]
+    frame = normalize_bars(frame[columns])
+    if len(frame) <= limit:
+        return frame, None
+    minutes = max(1, int((frame.Time.iloc[-1]-frame.Time.iloc[0]).total_seconds()/60/limit)+1)
+    frequency = f'{minutes}min'
+    aggregations = {c: {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}.get(c, 'last')
+                    for c in frame if c != 'Time'}
+    reduced = frame.set_index('Time').resample(frequency).agg(aggregations)
+    price = next((c for c in ['close', 'open'] if c in reduced), None)
+    reduced = reduced.dropna(subset=[price]) if price else reduced.dropna(how='all')
+    return reduced.reset_index(), frequency
+
+
+@st.cache_resource(max_entries=4, show_spinner=False)
+def cached_overview(token, source, scale, name, indicators, limit, _frame):
+    return overview_bars(_frame, indicators, limit)
+
+
+def render_kbars(data, selected):
+    selected_frame = pd.DataFrame(trade_records(selected))
+    selected = selected_frame if not selected_frame.empty else None
+    sources = [key for key in ['KBars_short', 'KBars_long'] if data.get(key)]
+    if not sources:
+        st.warning('快照沒有 KBar 資料')
+        return
+    st.subheader('KBar 與技術指標')
+    source_column, scale_column = st.columns(2)
+    with source_column:
+        source = st.selectbox('資料集', sources, index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
+    if selected is not None and source != 'KBars_'+data['mode']:
+        st.info('目前檢視另一資料集；交易標記來自原回測，該資料集可能不包含成交期間。')
+    scales = data[source]
+    with scale_column:
+        scale = st.selectbox('K 線週期', list(scales))
+    frame = scales[scale]
+    name = None
+    if 'name' in frame:
+        names = frame.name.dropna().unique().tolist()
+        if selected is not None and 'name' in selected:
+            selected_names = selected['name'].dropna().unique().tolist()
+            name = st.selectbox('交易商品', selected_names) if len(selected_names) > 1 else selected_names[0]
+            selected = selected.loc[selected.name == name]
+            if len(names) != 1 or names[0] != name:
+                frame = frame.loc[frame.name == name]
+            st.caption(f"交易商品：{name} ｜ 疊加 {len(selected)} 筆交易")
+        elif names:
+            name = st.selectbox('商品', names)
+            if len(names) > 1:
+                frame = frame.loc[frame.name == name]
+    if frame.empty:
+        st.info('此資料集沒有對應商品資料。')
+        return
+    try:
+        # Standard engine frames are already datetime-sorted. Normalize only the displayed
+        # slice rather than copying/sorting every indicator across the entire dataset.
+        if ('Time' not in frame or not pd.api.types.is_datetime64_any_dtype(frame.Time)
+                or not frame.Time.is_monotonic_increasing):
+            frame = normalize_bars(frame)
+        schema = normalize_bars(frame.iloc[:0])
+    except ValueError as error:
+        st.error(str(error))
+        return
+
+    fields = [c for c in schema if c not in ['open', 'high', 'low', 'close', 'volume', 'Time', 'name']]
+    numeric = [c for c in fields if pd.api.types.is_numeric_dtype(schema[c])]
+    indicators = st.multiselect('折線指標（各自使用獨立縱軸）', numeric,
+                               default=[c for c in ['ATR', 'sma360'] if c in numeric], key=f'indicators-{source}-{scale}')
+    settings = st.expander('圖表設定')
+    identifiers = selected['交易編號'].astype(str).tolist() if selected is not None and '交易編號' in selected else []
+    selection_key = hashlib.sha256(','.join(identifiers).encode()).hexdigest()[:12] if selected is not None else 'all'
+    follow = settings.checkbox('依選取交易定位', value=selected is not None, disabled=selected is None,
+                         key=f'follow-{selection_key}')
+    trade = selected if follow else None
+    if trade is not None:
+        context = settings.number_input('進出場前後 K 棒數', 1, 10000, 100)
+        visible = trade_window(frame, trade, context=int(context))
+    else:
+        dates = settings.date_input('瀏覽日期', value=(frame.Time.iloc[0].date(), frame.Time.iloc[-1].date()),
+                              key=f'dates-{source}-{scale}')
+        if len(dates) != 2:
+            st.info('請選擇完整起訖日期')
+            return
+        visible = trade_window(frame, start=dates[0], end=dates[1])
+    if visible.empty:
+        st.info('選取範圍沒有 KBar。')
+        return
+    limit = int(settings.number_input('最多顯示 K 棒數', 100, 100000, 10000, step=100))
+    if trade is None:
+        visible, frequency = cached_overview(
+            (data.get('bars_file', data['created_at']), str(dates)), source, scale, name,
+            tuple(indicators), limit, _frame=visible)
+        if frequency:
+            st.caption(f'完整區間共 {len(frame):,} 根 K 棒；概覽以 {frequency} 彙整 OHLCV，指標取區間末值，未截斷日期。')
+    else:
+        visible = normalize_bars(visible)
+    if len(visible) > limit and trade is not None:
+        st.warning(f'範圍有 {len(visible):,} 根 K 棒，請縮小日期／前後棒數或提高上限，避免省略成交與指標資料。')
+    else:
+        default_padding = max(5., float(visible.high.max()-visible.low.min())*.08) if trade is not None and {'high', 'low'}.issubset(visible) else 1000.
+        padding = settings.number_input('價格 Y 軸下方留白（點）', min_value=0., value=float(default_padding),
+                                  key=f'padding-{source}-{scale}-{selection_key}')
+        compress_gaps = settings.checkbox('壓縮休市時間', value=trade is not None)
+        figure = build_chart(visible, indicators, selected, price_padding=padding, compress_gaps=compress_gaps)
+        style_figure(figure, st.session_state.get('studio_appearance', 'light'))
+        with st.container(key='kbar_figure', border=True):
+            st.plotly_chart(figure, theme=None, use_container_width=True,
+                            key=f'kbar-chart-{source}-{scale}-{selection_key}')
+            chart_controls('kbar_figure', f"{data['created_at']}:{source}:{scale}:{selection_key}:{visible.Time.min()}:{visible.Time.max()}:{indicators}")
+    if selected is not None:
+        with st.expander('進出場指標對照', expanded=True):
+            st.caption('策略以 tOpen／tTime 成交。訊號列與成交所在列分開呈現；跨週期資料需依原回測可用時間解讀。')
+            parts = []
+            for index, item in selected.iterrows():
+                part = indicator_snapshot(frame, item)
+                part.insert(0, '交易編號', item.get('交易編號', index))
+                if len(selected) > 1:
+                    part.index = [f"交易 {item.get('交易編號', index)} · {label}" for label in part.index]
+                parts.append(part)
+            comparison = pd.concat(parts) if parts else pd.DataFrame()
+            columns = [c for c in ['交易編號', 'Time', 'tTime', 'open', 'close', *indicators] if c in comparison]
+            dataframe(comparison[columns], use_container_width=True, key='indicator_compare')
+    with st.expander('KBar 原始欄位'):
+        if st.checkbox('顯示原始 KBar 預覽'):
+            columns = st.multiselect('表格欄位（包含非數值欄位）', schema.columns.tolist(),
+                                     default=['Time', *indicators], key=f'fields-{source}-{scale}')
+            raw = trade_window(frame, trade, int(context)) if trade is not None else trade_window(frame, start=dates[0], end=dates[1])
+            preview = normalize_bars(raw.head(1000))[columns]
+            st.caption('原始資料前 1,000 列；圖表的概覽彙整不會修改原始資料。')
+            dataframe(preview, use_container_width=True, key=f'raw_preview_{source}_{scale}')
+            st.download_button('下載原始預覽 CSV', preview.to_csv(index=False).encode('utf-8-sig'),
+                               'kbars-preview.csv', 'text/csv')
+            csv_token = (data['created_at'], source, scale, str(raw.Time.iloc[0]), str(raw.Time.iloc[-1]), tuple(columns))
+            if st.button('產生完整區間 CSV'):
+                export = normalize_bars(raw)[columns].to_csv(index=False).encode('utf-8-sig')
+                st.session_state['kbar_csv'] = (csv_token, export)
+            export = st.session_state.get('kbar_csv')
+            if export and export[0] == csv_token:
+                st.download_button('下載完整區間 CSV', export[1], 'kbars.csv', 'text/csv')
