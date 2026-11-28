@@ -8,23 +8,77 @@
   editor.session.setFoldStyle('markbeginend');
   let revision = null, syncing = false, height = 500, chordUntil = 0;
   let storageKey = null, persistQueued = false;
+  let viewKey=null,lastVisibleView=null,pendingView=null,restoringView=false,changingFolds=false,lastFoldLevel=null;
+  let persistTimer=0,cachedHash=null;
+  const visible=()=>{const r=window.frameElement?.getBoundingClientRect();return !r||r.width>0&&r.height>0;};
+  function sourceHash(){
+    if(cachedHash!==null)return cachedHash;
+    const code=editor.getValue();let hash=2166136261;
+    for(let i=0;i<code.length;i++)hash=Math.imul(hash^code.charCodeAt(i),16777619);
+    return cachedHash=code.length+':'+(hash>>>0).toString(16);
+  }
+  function encodeFold(fold){return {start:{...fold.start},end:{...fold.end},placeholder:fold.placeholder,
+    collapseChildren:!!fold.collapseChildren,children:(fold.subFolds||[]).map(encodeFold)};}
+  function captureView(){
+    if(pendingView)return pendingView;
+    if(!visible()&&lastVisibleView?.hash===sourceHash())return lastVisibleView;
+    const view={hash:sourceHash(),folds:editor.session.getAllFolds().map(encodeFold),level:lastFoldLevel,
+      selection:editor.selection.toJSON(),scrollTop:editor.session.getScrollTop(),scrollLeft:editor.session.getScrollLeft()};
+    if(visible())lastVisibleView=view;
+    return view;
+  }
+  function decodeFold(data){
+    const Range=ace.require('ace/range').Range,Fold=ace.require('ace/edit_session/fold').Fold;
+    for(const point of [data.start,data.end])if(!point||!Number.isInteger(point.row)||!Number.isInteger(point.column)||point.row<0||point.column<0)throw Error('Invalid fold');
+    const fold=new Fold(new Range(data.start.row,data.start.column,data.end.row,data.end.column),data.placeholder||' … ');
+    fold.collapseChildren=!!data.collapseChildren;
+    fold.subFolds.push(...(data.children||[]).map(decodeFold));return fold;
+  }
+  function restoreView(view){
+    if(!view||typeof view!=='object')return;
+    restoringView=true;
+    try{
+      editor.session.unfold();
+      if(view.hash===sourceHash()){
+        for(const data of view.folds||[]){try{editor.session.addFold(decodeFold(data));}catch(_){}}
+        lastFoldLevel=view.level||null;
+      }else if([1,2,3,4].includes(view.level))foldLevel(view.level,false);
+      if(view.selection){try{editor.selection.fromJSON(view.selection);}catch(_){}}
+      pendingView={...view,hash:sourceHash(),folds:editor.session.getAllFolds().map(encodeFold),level:lastFoldLevel};
+    }finally{restoringView=false;}
+  }
+  function applyPendingView(){
+    if(!pendingView||!visible())return;
+    restoringView=true;
+    const view=pendingView;pendingView=null;
+    try{
+      editor.resize(true);
+      if(view.selection){try{editor.selection.fromJSON(view.selection);}catch(_){}}
+      editor.session.setScrollTop(Number.isFinite(view.scrollTop)?Math.max(0,view.scrollTop):0);
+      editor.session.setScrollLeft(Number.isFinite(view.scrollLeft)?Math.max(0,view.scrollLeft):0);
+      lastVisibleView=captureView();
+    }finally{restoringView=false;}
+    queueHistory();
+  }
   function saveHistory() {
-    if (syncing || !storageKey) return;
+    if (syncing || restoringView || !storageKey) return;
     const manager=editor.session.getUndoManager();
-    const state={revision,code:editor.getValue(),history:manager.toJSON(),
+    const view=captureView();
+    const state={revision,baseSource:window.__backtestEditorSavedCode,code:editor.getValue(),history:manager.toJSON(),view,
       rev:manager.$rev,maxRev:manager.$maxRev,redoBase:manager.$redoStackBaseRev,
-      mark:manager.mark,selections:manager.selections,selection:editor.selection.toJSON(),
-      scrollTop:editor.session.getScrollTop(),scrollLeft:editor.session.getScrollLeft()};
+      mark:manager.mark,selections:manager.selections,selection:view.selection,
+      scrollTop:view.scrollTop,scrollLeft:view.scrollLeft};
     // Tab-scoped storage survives component remounts and is cleared when the tab closes.
     try {
       const serialized=JSON.stringify(state);
       parent.__backtestEditorHistory=parent.__backtestEditorHistory || new Map();
       parent.__backtestEditorHistory.set(storageKey,serialized);
       try { parent.sessionStorage.setItem(storageKey,serialized); } catch (_) {}
+      try { parent.localStorage.setItem(viewKey,JSON.stringify(view)); } catch (_) {}
     } catch (_) { /* Keep native undo usable if browser storage is unavailable. */ }
   }
   function queueHistory() {
-    if (syncing || persistQueued) return;
+    if (syncing || restoringView || persistQueued) return;
     persistQueued=true;
     queueMicrotask(()=>{persistQueued=false;saveHistory()});
   }
@@ -41,6 +95,8 @@
     editor.session.setScrollLeft(state.scrollLeft || 0);
   }
   let overlayFrame = null, previousFrameStyle = null, floating=null, floatingObserver=null, backdrop=null;
+  let floatingSummary=null, resizeShield=null;
+  let externalFloating=false,floatingTabs=null;
   let preferredHeight=null;
   const message = (type, rest={}) => window.parent.postMessage({...(type.startsWith('streamlit:')?{isStreamlitMessage:true}:{}), type, ...rest}, '*');
   const publish = () => {
@@ -49,10 +105,11 @@
     message('backtester:dirty', {editor_id:storageKey, dirty:editor.getValue() !== window.__backtestEditorSavedCode});
   };
   const resize = () => {
-    if (!document.fullscreenElement && !overlayFrame) message('streamlit:setFrameHeight', {height});
+    if (!document.fullscreenElement && !overlayFrame && !externalFloating) message('streamlit:setFrameHeight', {height});
     editor.resize(true);
   };
-  function foldLevel(level) {
+  function foldLevel(level,focus=true) {
+    changingFolds=true;
     editor.session.unfold();
     // Python block indentation corresponds to the VS Code fold-level commands.
     for (let row=editor.session.getLength()-1; row>=0; row--) {
@@ -65,9 +122,13 @@
         }
       }
     }
-    editor.focus();
+    lastFoldLevel=level;changingFolds=false;queueHistory();
+    if(focus)editor.focus();
   }
+  function unfoldAll(){lastFoldLevel=null;editor.session.unfold();queueHistory();editor.focus();}
   function expand() {
+    const existing=parent.__backtestFloatingEditor;
+    if(existing){if(existing.frame===window.frameElement)existing.close();else existing.select(document.getElementById('label').textContent);return;}
     if (overlayFrame) { collapseOverlay(); return; }
     if (parent===window) return;
     document.body.classList.add('expanded');
@@ -77,7 +138,14 @@
     floating=doc.createElement('section');floating.dataset.editorWindow='true';floating.setAttribute('role','dialog');floating.setAttribute('aria-label','策略編輯器');
     floating.style.cssText='position:fixed;left:12px;top:12px;width:calc(100vw - 24px);height:calc(100dvh - 24px);min-width:300px;min-height:280px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);resize:none;overflow:hidden;z-index:2147483646;background:var(--studio-surface,#fff);border:1px solid var(--studio-border,#8495ab);border-radius:9px;box-shadow:0 10px 40px #0005';
     const bar=doc.createElement('header');bar.style.cssText='height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--studio-foreground,#182337);cursor:move;user-select:none;touch-action:none';
-    const title=doc.createElement('span');title.textContent=document.getElementById('label').textContent+' · 拖曳移動／右下角調整大小';title.style.cssText='font:12px system-ui;flex:1';bar.append(title);
+    const title=doc.createElement('span');title.dataset.editorWindowTitle='true';title.style.cssText='flex:1';bar.append(title);
+    const modes=doc.createElement('div');modes.dataset.editorModes='true';modes.setAttribute('role','group');modes.setAttribute('aria-label','回測 mode');modes.style.cssText='display:flex;align-items:center;gap:14px;flex-shrink:0';
+    const modeSwitch=doc.createElement('button');modeSwitch.type='button';modeSwitch.dataset.editorModeSwitch='true';modeSwitch.setAttribute('role','switch');
+    modeSwitch.style.cssText='position:relative;display:block;width:38px;min-width:38px;height:22px;min-height:22px;padding:0;border:0;border-radius:11px;cursor:pointer;flex-shrink:0';
+    const thumb=doc.createElement('span');thumb.dataset.editorModeThumb='true';thumb.setAttribute('aria-hidden','true');thumb.style.cssText='position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;pointer-events:none';modeSwitch.append(thumb);
+    const modeLabel=doc.createElement('span');modeLabel.dataset.editorModeLabel='true';modeLabel.style.cssText='font:12px system-ui;color:var(--studio-foreground);min-width:31px';
+    modeSwitch.onclick=()=>message('backtester:set-execution-mode',{mode:modeSwitch.getAttribute('aria-checked')==='true'?'short':'long'});modes.append(modeSwitch,modeLabel);
+    bar.append(modes);
     let restored=null;
     for(const [text,action] of [['最大化／還原',()=>{
       if(restored){floating.style.cssText=restored;restored=null;}else{restored=floating.style.cssText;Object.assign(floating.style,{left:'6px',top:'6px',width:'calc(100vw - 12px)',height:'calc(100dvh - 12px)'});}syncFloating();
@@ -92,28 +160,131 @@
     };
     const grip=doc.createElement('span');grip.dataset.windowResize='editor';grip.setAttribute('role','separator');grip.setAttribute('aria-label','調整編輯視窗大小');grip.textContent='◢';
     grip.style.cssText='position:absolute;right:0;bottom:0;width:18px;height:18px;line-height:18px;text-align:right;color:var(--studio-muted);font-size:14px;cursor:nwse-resize;touch-action:none;user-select:none';
-    grip.onpointerdown=event=>{
-      event.preventDefault();const r=floating.getBoundingClientRect(),x=event.clientX,y=event.clientY;
-      const shield=doc.createElement('div');shield.style.cssText='position:fixed;inset:0;z-index:2147483647;cursor:nwse-resize;touch-action:none';doc.body.append(shield);
-      shield.onpointermove=e=>{floating.style.width=Math.max(300,Math.min(parent.innerWidth-r.left-6,r.width+e.clientX-x))+'px';floating.style.height=Math.max(280,Math.min(parent.innerHeight-r.top-6,r.height+e.clientY-y))+'px';syncFloating();};
-      shield.onpointerup=shield.onpointercancel=()=>shield.remove();
-    };
-    floating.append(bar,grip);doc.body.append(floating);
+    grip.onpointerdown=event=>startWindowResize(event,'se');
+    floatingSummary=doc.createElement('div');floatingSummary.dataset.editorSummary='true';floatingSummary.setAttribute('aria-live','polite');
+    floatingSummary.style.cssText='padding:9px 12px;border-bottom:1px solid var(--studio-border);color:var(--studio-foreground);background:var(--studio-surface)';
+    floatingTabs=doc.createElement('nav');floatingTabs.dataset.floatingEditorTabs='true';floatingTabs.setAttribute('role','tablist');floatingTabs.setAttribute('aria-label','放大策略編輯分頁');
+    floatingTabs.style.cssText='display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;padding:6px 9px;border-bottom:1px solid var(--studio-border)';
+    for(const name of ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']){
+      const tab=doc.createElement('button');tab.type='button';tab.dataset.floatingEditorTab=name;tab.setAttribute('role','tab');tab.textContent=name;tab.style.cssText='font:12px system-ui;white-space:nowrap;flex-shrink:0;padding:5px 9px;border:1px solid var(--studio-border);border-radius:5px;cursor:pointer';tab.onclick=()=>selectFloatingTab(name);floatingTabs.append(tab);
+    }
+    floating.append(floatingSummary,bar,floatingTabs,grip);
+    for(const edge of ['n','e','s','w']){
+      const handle=doc.createElement('span');handle.dataset.editorResizeEdge=edge;handle.setAttribute('role','separator');handle.setAttribute('aria-label','調整編輯視窗'+({n:'上',e:'右',s:'下',w:'左'}[edge])+'邊界');
+      handle.style.cssText='position:absolute;z-index:12;touch-action:none;'+({n:'top:0;left:8px;right:8px;height:8px;cursor:ns-resize',s:'bottom:0;left:8px;right:18px;height:8px;cursor:ns-resize',e:'right:0;top:8px;bottom:18px;width:8px;cursor:ew-resize',w:'left:0;top:8px;bottom:8px;width:8px;cursor:ew-resize'}[edge]);
+      handle.onpointerdown=event=>startWindowResize(event,edge);floating.append(handle);
+    }
+    parent.__backtestFloatingEditor={frame:overlayFrame,close:collapseOverlay,select:selectFloatingTab,refresh:updateFloatingTabs,progress:updateFloatingProgress};
+    doc.body.append(floating);updateFloatingSummary(parent.__backtestLatestSummary);updateModeControls(parent.__backtestExecutionMode||'short');updateFloatingTabs();
     floatingObserver=new parent.ResizeObserver(syncFloating);floatingObserver.observe(floating);
     parent.document.addEventListener('keydown',overlayEscape,true);parent.addEventListener('resize',syncFloating);
     document.getElementById('shell').style.height='100vh';syncFloating();
     editor.focus(); resize();
   }
+  function floatingFrame(name){
+    const ownId=window.__backtestEditorId||'',prefix=ownId.slice(0,ownId.lastIndexOf(':')+1);
+    return Array.from(parent.document.querySelectorAll('iframe')).find(frame=>{
+      try{return frame.contentWindow.__backtestEditorId===prefix+name&&frame.contentWindow.__backtestEditorUI;}catch(_){return false;}
+    });
+  }
+  function updateFloatingTabs(){
+    if(!floatingTabs||!overlayFrame)return;
+    const name=overlayFrame.contentDocument.getElementById('label').textContent;
+    floatingTabs.querySelectorAll('[data-floating-editor-tab]').forEach(tab=>{
+      const active=tab.dataset.floatingEditorTab===name;tab.setAttribute('aria-selected',String(active));
+      tab.disabled=!active&&!floatingFrame(tab.dataset.floatingEditorTab);
+      tab.style.setProperty('background',active?'#d6a66d':'var(--studio-surface)','important');
+      tab.style.setProperty('color',active?'#241b10':'var(--studio-foreground)','important');
+      tab.style.setProperty('border-color',active?'#b47e3c':'var(--studio-border)','important');
+      tab.style.fontWeight=active?'700':'400';
+    });
+  }
+  function selectFloatingTab(name){
+    if(!floating||!overlayFrame)return;
+    const target=floatingFrame(name);
+    if(!target)return;
+    if(target===overlayFrame){target.contentWindow.__backtestEditorUI.focus();return;}
+    const tab=Array.from(parent.document.querySelectorAll('.st-key-strategy_tabs button[role=tab]')).find(node=>node.textContent.trim()===name);
+    if(!tab)return;
+    const old=overlayFrame;
+    old.contentWindow.__backtestEditorUI.save();
+    if(previousFrameStyle===null)old.removeAttribute('style');else old.setAttribute('style',previousFrameStyle);
+    old.contentWindow.__backtestEditorUI.setFloating(false);
+    previousFrameStyle=target.getAttribute('style');overlayFrame=target;
+    parent.__backtestFloatingEditor.frame=target;
+    tab.click();target.contentWindow.__backtestEditorUI.setFloating(true);
+    updateFloatingTabs();syncFloating();
+    parent.requestAnimationFrame(()=>{if(overlayFrame!==target)return;syncFloating();target.contentWindow.__backtestEditorUI.focus();});
+  }
+  function startWindowResize(event,edge){
+    if(!floating)return;event.preventDefault();event.stopPropagation();
+    const r=floating.getBoundingClientRect(),x=event.clientX,y=event.clientY,doc=parent.document;
+    const shield=resizeShield=doc.createElement('div');shield.dataset.editorResizeShield='true';
+    shield.style.cssText='position:fixed;inset:0;z-index:2147483647;touch-action:none;cursor:'+(edge==='se'?'nwse-resize':['e','w'].includes(edge)?'ew-resize':'ns-resize');doc.body.append(shield);
+    shield.onpointermove=e=>{
+      let left=r.left,right=r.right,top=r.top,bottom=r.bottom;
+      const minW=Math.min(300,parent.innerWidth-12),minH=Math.min(280,parent.innerHeight-12),dx=e.clientX-x,dy=e.clientY-y;
+      if(edge.includes('e'))right=Math.max(left+minW,Math.min(parent.innerWidth-6,r.right+dx));
+      if(edge.includes('w'))left=Math.max(6,Math.min(right-minW,r.left+dx));
+      if(edge.includes('s'))bottom=Math.max(top+minH,Math.min(parent.innerHeight-6,r.bottom+dy));
+      if(edge.includes('n'))top=Math.max(6,Math.min(bottom-minH,r.top+dy));
+      Object.assign(floating.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});syncFloating();
+    };
+    shield.onpointerup=shield.onpointercancel=()=>{shield.remove();if(resizeShield===shield)resizeShield=null;};
+  }
+  function updateFloatingSummary(payload){
+    if(!floatingSummary)return;
+    floatingSummary.replaceChildren();
+    const title=parent.document.createElement('div');let label=payload?.label||'';const [timestamp,mode]=label.split(' · ');if(timestamp&&Number.isFinite(Date.parse(timestamp)))label=new Date(timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+' · '+(mode||'');title.textContent='最新一次回測'+(label?' · '+label:'');title.style.cssText='font:11px system-ui;color:var(--studio-muted);margin-bottom:6px';floatingSummary.append(title);
+    const grid=parent.document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px 12px';
+    for(const item of payload?.items||[]){
+      const cell=parent.document.createElement('div'),label=parent.document.createElement('span'),value=parent.document.createElement('strong');
+      cell.dataset.editorMetric=item.key;cell.style.cssText='display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font:12px system-ui';label.textContent=item.label;label.style.color='var(--studio-muted)';value.textContent=item.value;value.style.cssText='font-size:16px;font-weight:500;font-variant-numeric:tabular-nums';value.dataset.summaryChange=String(item.change||0);value.dataset.recordHigh=String(!!item.record_high);value.style.color=item.record_high?'#d6a66d':item.change>0?'var(--studio-down)':item.change<0?'var(--studio-up)':'var(--studio-foreground)';cell.append(label,value);grid.append(cell);
+    }
+    if(!payload?.items?.length)grid.textContent='尚無回測結果';
+    floatingSummary.append(grid);
+    const progress=parent.document.createElement('div');progress.dataset.editorProgress='true';floatingSummary.append(progress);
+    updateFloatingProgress();syncFloating();
+  }
+  function updateFloatingProgress(){
+    const target=floatingSummary?.querySelector('[data-editor-progress]');if(!target)return;
+    const source=parent.document.querySelector('.st-key-backtest_progress [data-testid="stProgress"]');
+    const html=source?.outerHTML||'';
+    if(target.__progressHTML===html)return;target.__progressHTML=html;
+    target.replaceChildren();target.style.marginTop=html?'8px':'0';
+    if(source){const copy=source.cloneNode(true);copy.querySelectorAll('[role="progressbar"]>div>div,[data-testid="stProgressBar"]>div').forEach(node=>node.style.backgroundColor='#35956b');target.append(copy);}
+    syncFloating();
+  }
+  function updateModeControls(mode){
+    const inline=document.getElementById('inline-mode-switch'),isLong=mode==='long';
+    inline.setAttribute('aria-checked',String(isLong));
+    inline.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(isLong?'short':'long'));
+    inline.title='切換回測資料集；目前為 '+mode;
+    inline.style.background=isLong?'#35956b':'var(--modeoff,#536178)';
+    document.getElementById('inline-mode-thumb').style.transform=isLong?'translateX(16px)':'translateX(0)';
+    document.getElementById('inline-mode-label').textContent=mode;
+    if(!floating)return;
+    const button=floating.querySelector('[data-editor-mode-switch]'),long=mode==='long';
+    button.setAttribute('aria-checked',String(long));button.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(long?'short':'long'));button.title='切換回測資料集；目前為 '+mode;
+    button.style.background=long?'#35956b':'var(--studio-border)';
+    floating.querySelector('[data-editor-mode-thumb]').style.transform=long?'translateX(16px)':'translateX(0)';
+    floating.querySelector('[data-editor-mode-label]').textContent=mode;
+  }
   function syncFloating(){
     if(!floating||!overlayFrame)return;
     const r=floating.getBoundingClientRect();
-    overlayFrame.style.cssText=`position:fixed!important;left:${r.left+1}px!important;top:${r.top+38}px!important;width:${r.width-2}px!important;height:${r.height-54}px!important;z-index:2147483647!important;border:0!important;`;
-    editor.resize(true);
+    const heading=(floatingSummary?.getBoundingClientRect().height||0)+38+(floatingTabs?.getBoundingClientRect().height||0);
+    overlayFrame.style.cssText=`position:fixed!important;left:${r.left+9}px!important;top:${r.top+heading+1}px!important;width:${r.width-18}px!important;height:${Math.max(80,r.height-heading-17)}px!important;z-index:2147483647!important;border:0!important;`;
+    overlayFrame.contentWindow.__backtestEditorUI?.resize();
   }
   function overlayEscape(event){if(event.key==='Escape'&&overlayFrame){event.preventDefault();collapseOverlay();}}
   function collapseOverlay() {
+    const active=overlayFrame;
+    if(parent.__backtestFloatingEditor?.close===collapseOverlay)delete parent.__backtestFloatingEditor;
+    if(active)active.contentWindow.__backtestEditorUI?.save();
+    if(resizeShield)resizeShield.remove();resizeShield=null;floatingSummary=null;
     if(floatingObserver)floatingObserver.disconnect();floatingObserver=null;
-    if(floating)floating.remove();floating=null;
+    if(floating)floating.remove();floating=null;floatingTabs=null;
     if(backdrop)backdrop.remove();backdrop=null;
     parent.document.removeEventListener('keydown',overlayEscape,true);parent.removeEventListener('resize',syncFloating);
     if (overlayFrame) {
@@ -121,10 +292,17 @@
       else overlayFrame.setAttribute('style', previousFrameStyle);
       overlayFrame = null;
     }
+    if(active)active.contentWindow.__backtestEditorUI?.setFloating(false);
     document.getElementById('shell').style.height=height+'px';
-    document.body.classList.remove('expanded'); resize(); editor.focus();
+    document.body.classList.remove('expanded'); resize();if(active)active.contentWindow.__backtestEditorUI?.focus();
   }
   window.addEventListener('message', event => {
+    if(['backtester:execution-mode','backtester:mode-complete'].includes(event.data.type)&&(event.source===parent||Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source&&frame.src.includes('backtest_layout_shell')))){
+      updateModeControls(parent.__backtestExecutionMode||'short');if(event.data.type==='backtester:mode-complete')parent.__backtestFloatingEditor?.frame?.contentWindow.__backtestEditorUI?.focus();return;
+    }
+    if(event.data.type==='backtester:latest-summary'&&(event.source===parent||Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source&&frame.src.includes('backtest_layout_shell')))){
+      updateFloatingSummary(event.data);return;
+    }
     if(event.data.type==='backtester:flush' && (event.source===parent || Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source && frame.src.includes('backtest_layout_shell')))){
       // Submitting a form must not dismiss the user's floating editor.
       publish();saveHistory();
@@ -140,19 +318,23 @@
     const dark = args.appearance ? args.appearance === 'oled'
       : (theme ? theme.base === 'dark' || /^#0|^#1|^#2/i.test(theme.backgroundColor || '') : true);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    const palette = dark ? {bg:'#06080c',panel:'#101318',fg:'#f3f6fc',muted:'#a8b4c7',line:'#303744'}
-      : {bg:'#f8faff',panel:'#f8f9fc',fg:'#182337',muted:'#5d6b80',line:'#dfe5ef'};
+    const palette = dark ? {bg:'#06080c',panel:'#101318',fg:'#f3f6fc',muted:'#a8b4c7',line:'#303744',modeoff:'#536178'}
+      : {bg:'#f8faff',panel:'#f8f9fc',fg:'#182337',muted:'#5d6b80',line:'#dfe5ef',modeoff:'#94abc9'};
     Object.entries(palette).forEach(([key,value]) => document.documentElement.style.setProperty('--'+key,value));
     editor.setTheme(dark ? 'ace/theme/tomorrow_night' : 'ace/theme/textmate');
     if (revision !== args.revision) {
       syncing = true;
       revision = args.revision;
       storageKey='backtester-editor-v1:'+(args.editor_id || args.label);
+      viewKey='backtester-editor-view-v1:'+(args.editor_id || args.label);
+      lastVisibleView=null;pendingView=null;lastFoldLevel=null;cachedHash=null;
       let saved=null;
       try { saved=JSON.parse(parent.__backtestEditorHistory?.get(storageKey) || parent.sessionStorage.getItem(storageKey)); } catch (_) {}
+      let view=saved?.view;
+      if(!view){try{view=JSON.parse(parent.localStorage.getItem(viewKey));}catch(_){}}
       if (saved && typeof saved.code==='string' && saved.history) {
         restoreHistory(saved);
-        if (saved.revision!==revision && editor.getValue()!==(args.code || '')) {
+        if (saved.revision!==revision && saved.baseSource!==window.__backtestEditorSavedCode && editor.getValue()!==(args.code || '')) {
           // Explicit source reload is an undoable replacement, not a history reset.
           editor.session.markUndoGroup();
           editor.session.doc.setValue(args.code || '');
@@ -164,16 +346,24 @@
         // Loading the initial script must never create an undo step to an empty file.
         editor.session.getUndoManager().reset();
       }
-      editor.session.unfold();
+      cachedHash=null;
+      restoreView(view);
       syncing = false;
       saveHistory();
       publish();
     }
-    if (!overlayFrame && !document.fullscreenElement) document.getElementById('shell').style.height = height+'px';
+    if (!overlayFrame && !externalFloating && !document.fullscreenElement) document.getElementById('shell').style.height = height+'px';
     resize();
+    applyPendingView();
+    updateModeControls(parent.__backtestExecutionMode||'short');
   });
-  editor.session.on('change', () => {publish();queueHistory()});
+  editor.session.on('change', () => {cachedHash=null;if(!syncing)pendingView=null;publish();queueHistory()});
+  editor.session.on('changeFold',()=>{if(!syncing&&!restoringView&&!changingFolds)lastFoldLevel=null;queueHistory();});
+  for(const event of ['changeScrollTop','changeScrollLeft'])editor.session.on(event,()=>{
+    if(syncing||restoringView)return;clearTimeout(persistTimer);persistTimer=setTimeout(saveHistory,120);
+  });
   editor.commands.on('afterExec', queueHistory);
+  editor.on('blur',saveHistory);
   editor.commands.addCommand({name:'redoHistory',bindKey:{win:'Ctrl-Y|Ctrl-Shift-Z',mac:'Command-Shift-Z'},exec:()=>editor.redo()});
   editor.selection.on('changeCursor', () => {
     const position=editor.getCursorPosition();
@@ -181,8 +371,10 @@
     queueHistory();
   });
   document.querySelectorAll('[data-level]').forEach(button => button.onclick=() => foldLevel(+button.dataset.level));
-  document.getElementById('unfold').onclick=() => { editor.session.unfold(); editor.focus(); };
+  document.getElementById('unfold').onclick=unfoldAll;
+  document.getElementById('inline-mode-switch').onclick=event=>message('backtester:set-execution-mode',{mode:event.currentTarget.getAttribute('aria-checked')==='true'?'short':'long'});
   document.getElementById('expand').onclick=expand;
+  document.getElementById('expand-top').onclick=expand;
   const grip=document.getElementById('height-grip');
   grip.onpointerdown=event=>{
     const start=event.clientY+(window.frameElement?.getBoundingClientRect().top||0),initial=height;event.preventDefault();
@@ -206,7 +398,8 @@
       message('backtester:action',{action:key==='enter'?'run':'save'});return;
     }
     if (key==='escape') {
-      if (overlayFrame) { event.preventDefault(); collapseOverlay(); }
+      if(parent.__backtestFloatingEditor?.frame===window.frameElement){event.preventDefault();parent.__backtestFloatingEditor.close();}
+      else if (overlayFrame) { event.preventDefault(); collapseOverlay(); }
       if (document.fullscreenElement) document.exitFullscreen();
       chordUntil=0; return;
     }
@@ -215,7 +408,7 @@
     }
     if (Date.now()<chordUntil && /^[1-4j]$/.test(key)) {
       event.preventDefault(); event.stopImmediatePropagation(); chordUntil=0;
-      if (key==='j') editor.session.unfold(); else foldLevel(+key);
+      if (key==='j') unfoldAll(); else foldLevel(+key);
     }
   }, true);
   document.addEventListener('fullscreenchange', () => {
@@ -224,7 +417,12 @@
     resize();
   });
   window.addEventListener('resize', resize);
-  window.addEventListener('pagehide', () => {saveHistory();publish();if(overlayFrame)collapseOverlay()});
+  let wasVisible=visible();
+  const visibilityObserver=new ResizeObserver(()=>{const nowVisible=visible();if(!nowVisible&&wasVisible&&lastVisibleView)pendingView=lastVisibleView;wasVisible=nowVisible;applyPendingView();});visibilityObserver.observe(document.getElementById('editor'));
+  parent.addEventListener('pagehide',saveHistory);
+  window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();});
+  window.__backtestEditorUI={save:saveHistory,focus:()=>editor.focus(),resize:()=>{editor.resize(true);applyPendingView();},
+    setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();}};
   // Standalone preview for local browser checks.
   if (window.parent === window) {
     editor.setValue('class StrategyConfig:\n    def examineOpen(self, trade):\n        if trade["Close"] > 16799:\n            return True\n        return False\n', -1);

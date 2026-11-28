@@ -109,6 +109,14 @@ def render_kbars(data, selected):
         st.error(str(error))
         return
 
+    topic = st.radio('KBar 檢視', ['走勢與進出場', '欄位研究'], horizontal=True, key='kbar_view')
+    if topic == '欄位研究':
+        from research_ui import render_research
+        research_fields = [c for c in schema if c not in ('Time', 'tTime', 'name')
+                           and pd.api.types.is_numeric_dtype(schema[c])]
+        render_research(frame, research_fields, data, selected, source, scale, name)
+        return
+
     fields = [c for c in schema if c not in ['open', 'high', 'low', 'close', 'volume', 'Time', 'name']]
     numeric = [c for c in fields if pd.api.types.is_numeric_dtype(schema[c])]
     indicators = st.multiselect('折線指標（各自使用獨立縱軸）', numeric,

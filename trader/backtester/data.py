@@ -100,6 +100,79 @@ def history_for_mode(payload, mode=None, limit=None):
     return history[:limit] if limit is not None else history
 
 
+def delete_history(path, created_at):
+    """Remove one local result atomically; preserve bars referenced by other runs."""
+    path = Path(path)
+    payload = load_snapshot(path, include_bars=False)
+    history = [dict(item) for item in history_for_mode(payload)]
+    if not any(item['created_at'] == created_at for item in history):
+        return False
+    for item in history:
+        if item['created_at'] == payload['created_at']:
+            for key in ('Summary', 'Records', 'metadata', 'bars_file', 'KBars_long', 'KBars_short'):
+                if key in payload:
+                    item.setdefault(key, payload[key])
+    remaining = [item for item in history if item['created_at'] != created_at]
+    old_references = {item.get('bars_file') for item in history} | {payload.get('bars_file')}
+    if payload['created_at'] == created_at:
+        for key in ('Summary', 'Records', 'metadata', 'bars_file', 'KBars_long', 'KBars_short', 'records_available', 'marked', 'marked_at'):
+            payload.pop(key, None)
+        if remaining:
+            newest = remaining[0]
+            payload.update({key: value for key, value in newest.items() if key != 'history'})
+            payload['records_available'] = isinstance(newest.get('Records'), pd.DataFrame)
+            payload.setdefault('Records', pd.DataFrame())
+            payload['version'] = 1 if 'KBars_long' in newest or 'KBars_short' in newest else 2
+        else:
+            payload.update(version=2, Summary={}, Records=pd.DataFrame(), records_available=False)
+    payload['history'] = remaining
+    _atomic_pickle(payload, path)
+    retained = {item.get('bars_file') for item in remaining} | {payload.get('bars_file')}
+    cache_directory = (path.parent/(path.stem+'.kbars')).resolve()
+    for reference in old_references-retained-{None}:
+        candidate = (path.parent/reference).resolve()
+        if candidate.parent == cache_directory and candidate.suffix == '.pkl':
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError:
+                pass  # A reader may still hold the file; the saved history is authoritative.
+    return True
+
+
+def set_history_mark(path, created_at, marked):
+    """Persist one exclusive bookmark across modes without changing result ordering."""
+    if not isinstance(marked, bool):
+        raise ValueError('marked 必須是布林值')
+    path = Path(path)
+    payload = load_snapshot(path, include_bars=False)
+    history = [dict(item) for item in history_for_mode(payload)]
+    chosen = next((item for item in history if item['created_at'] == created_at), None)
+    if chosen is None:
+        return False
+    if not marked and not chosen.get('marked'):
+        return True
+    chosen['marked'] = marked
+    if marked:
+        chosen['marked_at'] = datetime.now(timezone.utc).isoformat()
+        for item in history:
+            if item is not chosen:
+                item['marked'] = False
+    payload['history'] = history
+    payload['marked'] = any(item.get('marked') and item['created_at'] == payload['created_at'] for item in history)
+    _atomic_pickle(payload, path)
+    return True
+
+
+def previous_latest_result(payload, result):
+    """Compare only the latest selected result against its previous same-mode run."""
+    if not result:
+        return None
+    history = history_for_mode(payload, result.get('mode', 'short'))
+    if len(history) > 1 and history[0]['created_at'] == result['created_at']:
+        return history[1]
+    return None
+
+
 def select_result(payload, created_at=None, mode=None):
     """Select one complete run without mixing its trades with another run's bars."""
     if mode is not None:
@@ -109,12 +182,12 @@ def select_result(payload, created_at=None, mode=None):
         if created_at not in [item['created_at'] for item in history]:
             created_at = history[0]['created_at']
     if created_at is None or created_at == payload['created_at']:
-        return {**payload, 'history_available': True}
+        return {**payload, 'history_available': payload.get('records_available', True)}
     chosen = next((item for item in payload.get('history', []) if item['created_at'] == created_at), None)
     if chosen is None:
         return {**payload, 'history_available': True}
     selected = {key: value for key, value in payload.items()
-                if key not in ('KBars_long', 'KBars_short', 'bars_file', 'Records')}
+                if key not in ('KBars_long', 'KBars_short', 'bars_file', 'Records', 'marked', 'marked_at')}
     selected.update(chosen)
     selected['history_available'] = isinstance(chosen.get('Records'), pd.DataFrame)
     selected.setdefault('Records', pd.DataFrame())
@@ -129,7 +202,14 @@ def load_snapshot(path=DEFAULT_SNAPSHOT, include_bars=True):
         raise ValueError('不支援的快照版本')
     if not isinstance(payload.get('Records'), pd.DataFrame):
         raise ValueError('Records 必須是 DataFrame')
-    if payload['version'] == 2 and include_bars:
+    marked = [item for item in payload.get('history', []) if item.get('marked')]
+    if len(marked) > 1:
+        timed = [item for item in marked if item.get('marked_at')]
+        keep = max(timed, key=lambda item: item['marked_at']) if timed else marked[0]
+        for item in marked:
+            item['marked'] = item is keep
+        payload['marked'] = keep['created_at'] == payload['created_at']
+    if payload['version'] == 2 and include_bars and payload.get('bars_file'):
         with (Path(path).parent / payload['bars_file']).open('rb') as handle:
             payload.update(pickle.load(handle))
     return payload

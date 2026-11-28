@@ -1,5 +1,40 @@
 """Standalone record statistics; no strategy/workspace or backtest execution imports."""
 import pandas as pd
+from decimal import Decimal, InvalidOperation
+
+
+def is_highest_profit(summary, history):
+    """Highlight a retained maximum across both modes; ignore unavailable values."""
+    def number(value):
+        try:
+            value = Decimal(str(value).replace(',', ''))
+            return value if value.is_finite() else None
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+    current = number(summary.get('TotalProfit'))
+    profits = [number(item.get('Summary', {}).get('TotalProfit')) for item in history or []]
+    profits = [value for value in profits if value is not None]
+    return current is not None and bool(profits) and current >= max(profits)
+
+
+def summary_changes(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+    """Numeric direction at displayed precision; unavailable baselines stay neutral."""
+    keys = ['TotalProfit', 'WinRate', 'ProfitRatio', 'TotalTrade', 'LossBelowThreshold', 'DrawdownEpisodes']
+    current = {**summary, **risk_counts(records, loss_threshold_pct, drawdown_threshold_pct)}
+    baseline = ({**previous.get('Summary', {}),
+                 **risk_counts(previous.get('Records'), loss_threshold_pct, drawdown_threshold_pct)} if previous else {})
+    changes = dict.fromkeys(keys, 0)
+    for key in keys:
+        precision = Decimal('.01') if key in ('WinRate', 'ProfitRatio') else Decimal('1')
+        try:
+            now = Decimal(str(current.get(key)).replace(',', ''))
+            before = Decimal(str(baseline.get(key)).replace(',', ''))
+            if now.is_finite() and before.is_finite():
+                now, before = now.quantize(precision), before.quantize(precision)
+                changes[key] = int(now > before)-int(now < before)
+        except (InvalidOperation, ValueError, TypeError):
+            pass
+    return changes
 
 
 def risk_counts(records, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):

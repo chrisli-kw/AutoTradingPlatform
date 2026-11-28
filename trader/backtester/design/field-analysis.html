@@ -1,0 +1,178 @@
+<section id="kbar-field-study" aria-label="KBar 欄位研究設計草圖">
+<style>
+#kbar-field-study{--fa-bg:light-dark(#f4f6fa,#000000);--fa-panel:light-dark(#ffffff,#080a0e);--fa-soft:light-dark(#eef2f8,#121923);--fa-text:light-dark(#182337,#f3f6fc);--fa-muted:light-dark(#526781,#a8b4c7);--fa-line:light-dark(#c8d4e4,#3b495c);--fa-accent:light-dark(#526f98,#9cacc3);--fa-on:light-dark(#ffffff,#07152d);--fa-plot:light-dark(#526f98,#a9c3e6);--fa-positive:light-dark(#137b62,#79e3bd);--fa-negative:light-dark(#a7515b,#f2a2ab);font:14px/1.5 system-ui,"Microsoft JhengHei",sans-serif;color:var(--fa-text);background:var(--fa-bg);border:1px solid var(--fa-line);border-radius:10px;overflow:hidden;color-scheme:inherit}
+#kbar-field-study *{box-sizing:border-box}
+#kbar-field-study h1,#kbar-field-study h2,#kbar-field-study h3,#kbar-field-study p{margin:0;font-weight:400}
+#kbar-field-study h1{font-size:14px;font-weight:500;white-space:nowrap}
+#kbar-field-study h2{font-size:19px;font-weight:500}
+#kbar-field-study h3{font-size:14px;font-weight:500}
+#kbar-field-study button,#kbar-field-study input,#kbar-field-study select{font:inherit;color:var(--fa-text);background:var(--fa-panel);border:1px solid var(--fa-line);border-radius:6px;padding:7px 10px;max-width:100%;min-width:0}
+#kbar-field-study button{white-space:nowrap}
+#kbar-field-study button:hover{background:var(--fa-soft)}
+#kbar-field-study button[aria-pressed=true],#kbar-field-study button.fa-primary{background:var(--fa-accent);color:var(--fa-on);border-color:var(--fa-accent)}
+#kbar-field-study button:disabled{opacity:.45;cursor:default}
+#kbar-field-study input[type=checkbox]{accent-color:var(--fa-accent)}
+#kbar-field-study button:focus-visible,#kbar-field-study select:focus-visible,#kbar-field-study input:focus-visible{outline:2px solid var(--fa-accent);outline-offset:2px}
+#kbar-field-study .fa-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 108px 12px 14px;background:var(--fa-panel);border-bottom:1px solid var(--fa-line)}
+#kbar-field-study .fa-file,#kbar-field-study .fa-muted{color:var(--fa-muted);font-size:12px}
+#kbar-field-study .fa-nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#kbar-field-study .fa-nav span{padding:6px 8px;font-size:12px}
+#kbar-field-study .fa-nav .fa-current{background:var(--fa-soft);border-radius:6px;font-weight:500}
+#kbar-field-study .fa-theme{margin-left:auto}
+#kbar-field-study .fa-run{display:flex;align-items:center;gap:15px;flex-wrap:wrap;background:var(--fa-panel);padding:9px 14px;font-size:12px;border-bottom:1px solid var(--fa-line)}
+#kbar-field-study .fa-run strong{font-weight:500;font-size:16px}
+#kbar-field-study .fa-tag{padding:3px 7px;border-radius:4px;background:var(--fa-soft);color:var(--fa-muted);font-size:12px}
+#kbar-field-study .fa-demo{margin-left:auto}
+#kbar-field-study .fa-main{display:grid;grid-template-columns:minmax(0,var(--fa-left,27%)) minmax(0,1fr);gap:18px;padding:16px 14px;align-items:start}
+#kbar-field-study .fa-trades{padding-right:16px;border-right:1px solid var(--fa-line);min-width:0}
+#kbar-field-study .fa-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+#kbar-field-study .fa-trades table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;background:var(--fa-panel)}
+#kbar-field-study th{font-weight:500;text-align:left;color:var(--fa-muted);background:var(--fa-soft)}
+#kbar-field-study .fa-trades td,#kbar-field-study .fa-trades th{padding:10px 5px;border-bottom:1px solid var(--fa-line)}
+#kbar-field-study .fa-trades td:last-child,#kbar-field-study .fa-trades th:last-child{text-align:right}
+#kbar-field-study .fa-trades label{display:flex;gap:5px;align-items:center}
+#kbar-field-study .fa-date{display:block;font-size:11px;color:var(--fa-muted)}
+#kbar-field-study .fa-selected-row{background:var(--fa-soft)}
+#kbar-field-study .fa-trade-actions{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+#kbar-field-study .fa-right{min-width:0}
+#kbar-field-study .fa-viewnav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--fa-line);padding-bottom:9px;margin-bottom:12px}
+#kbar-field-study .fa-viewnav button{font-size:12px}
+#kbar-field-study .fa-filter{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin-bottom:10px}
+#kbar-field-study label.fa-label{display:flex;flex-direction:column;gap:5px;color:var(--fa-muted);font-size:12px}
+#kbar-field-study .fa-range{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}
+#kbar-field-study .fa-range input{font-size:12px;width:100%}
+#kbar-field-study .fa-presets{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+#kbar-field-study .fa-presets button{padding:4px 8px;font-size:12px}
+#kbar-field-study .fa-quality{display:flex;gap:6px 16px;flex-wrap:wrap;border-top:1px solid var(--fa-line);border-bottom:1px solid var(--fa-line);padding:10px 0;margin:12px 0;font-size:12px;color:var(--fa-muted);font-variant-numeric:tabular-nums}
+#kbar-field-study .fa-quality strong{font-weight:500;color:var(--fa-text)}
+#kbar-field-study .fa-plot-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
+#kbar-field-study .fa-timeline,#kbar-field-study .fa-svg{display:block;width:100%;background:var(--fa-panel);border-radius:6px;overflow:visible}
+#kbar-field-study .fa-timeline{touch-action:none;cursor:crosshair}
+#kbar-field-study .fa-chart-note{color:var(--fa-muted);font-size:11px;margin-top:5px}
+#kbar-field-study .fa-tabs{display:flex;gap:5px;flex-wrap:wrap;margin:14px 0 12px}
+#kbar-field-study .fa-tabs button{padding:6px 10px;font-size:12px}
+#kbar-field-study .fa-overview{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px}
+#kbar-field-study .fa-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:5px 0 9px;font-size:12px;color:var(--fa-muted)}
+#kbar-field-study .fa-controls select,#kbar-field-study .fa-controls input[type=number]{padding:4px 7px;width:76px}
+#kbar-field-study .fa-controls input[type=range]{width:110px;accent-color:var(--fa-accent);padding:0}
+#kbar-field-study .fa-desc{border-collapse:collapse;width:100%;font-size:12px;background:var(--fa-panel);font-variant-numeric:tabular-nums}
+#kbar-field-study .fa-desc th,#kbar-field-study .fa-desc td{padding:6px 9px;border-bottom:1px solid var(--fa-line)}
+#kbar-field-study .fa-desc td:last-child,#kbar-field-study .fa-desc th:last-child{text-align:right}
+#kbar-field-study .fa-boxwrap{margin-top:13px}
+#kbar-field-study .fa-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--fa-line);margin-top:14px;padding-top:9px;color:var(--fa-muted);font-size:11px}
+#kbar-field-study .fa-hidden{display:none!important}
+#kbar-field-study .fa-positive{color:var(--fa-positive)}
+#kbar-field-study .fa-negative{color:var(--fa-negative)}
+#kbar-field-study .fa-toast{font-size:12px;color:var(--fa-muted);min-height:18px}
+@media(max-width:820px){#kbar-field-study .fa-main{grid-template-columns:1fr}#kbar-field-study .fa-trades{border-right:0;border-bottom:1px solid var(--fa-line);padding:0 0 16px}#kbar-field-study .fa-trades table{width:100%}#kbar-field-study .fa-trade-actions{flex-direction:row;flex-wrap:wrap}#kbar-field-study .fa-top{padding-right:108px}#kbar-field-study .fa-overview{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:520px){#kbar-field-study .fa-filter{grid-template-columns:1fr 1fr}#kbar-field-study .fa-filter>label:last-child{grid-column:1/-1}#kbar-field-study .fa-range{grid-template-columns:1fr}#kbar-field-study .fa-overview{grid-template-columns:1fr}#kbar-field-study .fa-top{gap:6px}#kbar-field-study .fa-main{padding:12px 10px}#kbar-field-study .fa-quality{gap:6px 12px}#kbar-field-study input,#kbar-field-study select{font-size:16px}#kbar-field-study .fa-range input{font-size:14px}}
+@media(pointer:coarse){#kbar-field-study button,#kbar-field-study select{min-height:44px}}
+</style>
+<header class="fa-top"><h1>策略回測工作區</h1><span class="fa-file">default_strategy.py</span><nav class="fa-nav" aria-label="功能主題"><span>回測工作區與績效</span><span>年度／月份與條件統計</span><span class="fa-current">交易與 KBar 分析</span></nav><button class="fa-theme" type="button" data-theme-toggle>OLED 深色</button></header>
+<div class="fa-run"><span class="fa-tag">short · 回測 02</span><span>回測總損益 <strong>551,674</strong></span><span>勝率 54.26%</span><span>盈虧比 3.69</span><span class="fa-demo fa-tag">設計草圖 · 示意資料</span></div>
+<div class="fa-main">
+<aside class="fa-trades" aria-label="交易明細與選取"><div class="fa-heading"><h2>交易明細</h2><span class="fa-tag">6 筆示意</span></div><table><thead><tr><th>交易／進場</th><th>損益</th></tr></thead><tbody data-trades></tbody></table><div class="fa-trade-actions"><button type="button" data-locate disabled>分析所選交易時段</button><button type="button" data-clear>清除選取</button></div><p class="fa-muted" style="margin-top:12px">選取交易可帶入時間範圍；多筆時取區間聯集。</p></aside>
+<main class="fa-right"><div class="fa-heading"><h2>KBar 與技術指標</h2><span class="fa-tag">新增：欄位研究</span></div>
+<nav class="fa-viewnav" aria-label="KBar 主題"><button type="button" data-area="price" aria-pressed="false">走勢與進出場</button><button type="button" data-area="study" aria-pressed="true">欄位研究</button><button type="button" data-area="raw" aria-pressed="false">原始資料</button></nav>
+<div class="fa-filter"><label class="fa-label">資料集<select data-source><option>KBars_short</option><option>KBars_long</option></select></label><label class="fa-label">單一欄位<select data-field><option value="ATR">ATR</option><option value="RSI">RSI</option><option value="std15">std15</option></select></label><label class="fa-label">統計母體<select data-scope><option value="all">區間內全部 K 棒</option><option value="entry">進場訊號 K 棒（去重）</option><option value="trades">選取交易時段（聯集）</option></select></label></div>
+<div class="fa-range"><label class="fa-label">起始時間 · 台北<input type="datetime-local" data-from value="2026-11-19T09:00"></label><label class="fa-label">結束時間 · 台北<input type="datetime-local" data-to value="2026-11-20T13:00"></label><button class="fa-primary" type="button" data-apply>套用區間</button></div>
+<div class="fa-presets"><button type="button" data-period="all">全部資料</button><button type="button" data-period="day">最近 24 小時</button><span class="fa-muted">1T · TX</span><span class="fa-toast" data-message aria-live="polite"></span></div>
+<div class="fa-quality" aria-live="polite" data-quality></div>
+<section aria-label="完整時間走勢與統計區間"><div class="fa-plot-head"><h3 data-trend-title>ATR · 全部資料走勢</h3><span class="fa-muted">拖曳框選時間區間</span></div><svg class="fa-timeline" data-timeline role="img" aria-label="指標全時段折線圖，底色顯示目前統計區間"></svg><div class="fa-chart-note">走勢縮圖抽點；統計使用選定區間全部原始觀測值，缺失值保留在筆數報告中。</div></section>
+<div class="fa-tabs" aria-label="單欄位分析檢視"><button type="button" data-view="overview" aria-pressed="true">總覽</button><button type="button" data-view="describe" aria-pressed="false">describe</button><button type="button" data-view="box" aria-pressed="false">箱型圖</button><button type="button" data-view="density" aria-pressed="false">直方圖＋KDE</button><button type="button" data-view="ecdf" aria-pressed="false">ECDF 累積分布</button></div>
+<div class="fa-overview" data-analysis><section data-distribution-section><div class="fa-plot-head"><h3 data-distribution-title>分布 · 直方圖＋KDE</h3><span class="fa-muted" data-units></span></div><div class="fa-controls" data-density-controls><label>分箱 <select data-bins><option>10</option><option selected>20</option><option>40</option></select></label><label>KDE 頻寬 <input type="range" min="0.5" max="2" step="0.1" value="1" data-bandwidth></label><output data-bandwidth-value>Scott × 1.0</output></div><div class="fa-controls fa-hidden" data-ecdf-controls><label>查詢門檻 <input type="number" step="1" value="35" data-threshold></label><output data-ecdf-value></output></div><svg class="fa-svg" data-distribution role="img" aria-label="所選欄位的直方圖與核密度估計"></svg><div class="fa-chart-note" data-density-note>直方圖與 KDE 共用密度軸；保留離群值。</div><div class="fa-boxwrap" data-box-section><h3>四分位數與離群值</h3><svg class="fa-svg" data-box role="img" aria-label="箱型圖，顯示第一四分位數、中位數、第三四分位數與離群值"></svg></div></section><section data-describe-section><div class="fa-plot-head"><h3>describe</h3><span class="fa-muted">有效數值</span></div><table class="fa-desc"><thead><tr><th>統計量</th><th data-value-heading>ATR</th></tr></thead><tbody data-description></tbody></table></section></div>
+<section class="fa-hidden" data-raw><h3>原始欄位預覽</h3><table class="fa-desc"><thead><tr><th>Time</th><th data-raw-field>ATR</th></tr></thead><tbody data-raw-rows></tbody></table></section>
+<footer class="fa-foot"><span data-range-caption></span><span>統計與圖表共用同一篩選範圍</span></footer>
+</main></div>
+<script>
+(()=>{
+const root=document.getElementById('kbar-field-study');
+const $=s=>root.querySelector(s),$$=s=>Array.from(root.querySelectorAll(s));
+const fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:5});
+const f=n=>Number.isFinite(n)?fmt.format(n):'—';
+const start=new Date(2026,10,16,9).getTime(),N=6001;
+const rows=Array.from({length:N},(_,i)=>{const wave=28+7*Math.sin(i/251)+4*Math.sin(i/31)+3*Math.cos(i/13);return {i,t:start+i*60000,ATR:i%113===0?null:Math.max(3,wave+(i%173===0?24:0)),RSI:i%179===0?null:Math.max(0,Math.min(100,51+23*Math.sin(i/180)+8*Math.cos(i/23))),std15:i%131===0?null:Math.max(.1,16+8*Math.sin(i/211)+4*Math.cos(i/33)+(i%223===0?25:0))}});
+const trades=[{id:1,a:180,b:280,p:120},{id:2,a:1160,b:1235,p:-48},{id:3,a:2200,b:2420,p:242},{id:4,a:3650,b:3760,p:-65},{id:5,a:4495,b:4590,p:186},{id:6,a:5680,b:5780,p:94}];
+const state={field:'ATR',source:'KBars_short',scope:'all',a:new Date(2026,10,19,9).getTime(),b:rows.at(-1).t,view:'overview',area:'study',bins:20,bw:1,selected:new Set(),left:27,showTrades:true,contextHeight:150};
+const dateValue=t=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())};
+const stamp=t=>dateValue(t).replace('T',' '),short=t=>stamp(t).slice(5);
+const quantile=(a,p)=>{if(!a.length)return NaN;const x=(a.length-1)*p,j=Math.floor(x);return a[j]+(a[Math.min(j+1,a.length-1)]-a[j])*(x-j)};
+function value(row){const v=row[state.field];return v===null?null:v*(state.source==='KBars_long'&&state.field!=='RSI'?1.18:1)}
+function sample(){const chosen=trades.filter(t=>state.selected.has(t.id));return rows.filter(r=>r.t>=state.a&&r.t<=state.b&&(state.scope==='entry'?trades.some(t=>(!chosen.length||state.selected.has(t.id))&&r.i===t.a-1):state.scope==='trades'?chosen.some(t=>r.i>=t.a&&r.i<=t.b):true))}
+function stats(sampleRows){const a=sampleRows.map(value).filter(Number.isFinite).sort((a,b)=>a-b),n=a.length,mean=n?a.reduce((s,v)=>s+v,0)/n:NaN;return {a,n,mean,std:n>1?Math.sqrt(a.reduce((s,v)=>s+(v-mean)**2,0)/(n-1)):NaN,min:a[0],max:a.at(-1),q1:quantile(a,.25),med:quantile(a,.5),q3:quantile(a,.75),p5:quantile(a,.05),p95:quantile(a,.95)}}
+const svg=(node,h,content)=>{const w=Math.max(240,node.getBoundingClientRect().width||600);node.setAttribute('viewBox',`0 0 ${w} ${h}`);node.setAttribute('height',h);node.innerHTML=content;return w};
+const colorProbe=document.createElement('span');colorProbe.hidden=true;root.append(colorProbe);
+const color=key=>{colorProbe.style.color='var(--fa-'+key+')';return getComputedStyle(colorProbe).color};
+const text=(x,y,label,anchor='start')=>`<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${color('muted')}" font-size="11">${label}</text>`;
+function drawTimeline(){const node=$('[data-timeline]'),w=Math.max(240,node.getBoundingClientRect().width||600),h=state.contextHeight,l=76,r=14,top=12,bottom=34;
+const valid=rows.map(value).filter(Number.isFinite),mn=Math.min(...valid),mx=Math.max(...valid),span=mx-mn||1,x=t=>l+(t-start)/(rows.at(-1).t-start)*(w-l-r),y=v=>top+(mx-v)/span*(h-top-bottom);let s='';
+for(let j=0;j<3;j++){const v=mn+span*j/2,yy=y(v);s+=`<line x1="${l}" x2="${w-r}" y1="${yy}" y2="${yy}" stroke="${color('line')}" stroke-width=".7"/>`+text(l-6,yy+4,f(v),'end')}
+const ranges=state.scope==='trades'?trades.filter(t=>state.selected.has(t.id)).map(t=>[rows[t.a].t,rows[t.b].t]):[[state.a,state.b]];
+for(const [a,b] of ranges)s+=`<rect x="${x(Math.max(start,a))}" y="${top}" width="${Math.max(1,x(Math.min(rows.at(-1).t,b))-x(Math.max(start,a)))}" height="${h-top-bottom}" fill="${color('plot')}" opacity=".12"/>`;
+let path='',on=false;for(let i=0;i<rows.length;i+=10){const v=value(rows[i]);if(!Number.isFinite(v)){on=false;continue}path+=(on?'L':'M')+x(rows[i].t).toFixed(2)+','+y(v).toFixed(2);on=true}
+s+=`<path d="${path}" fill="none" stroke="${color('plot')}" stroke-width="1.4"/>`;
+for(let j=0;j<3;j++){const t=start+(rows.at(-1).t-start)*j/2;s+=text(x(t),h-15,short(t),j===0?'start':j===2?'end':'middle')}
+svg(node,h,s);
+node.onpointerdown=e=>{if(e.button!==0)return;const rect=node.getBoundingClientRect(),initial=Math.max(l,Math.min(w-r,e.clientX-rect.left));node.setPointerCapture(e.pointerId);let end=initial;node.onpointermove=ev=>{end=Math.max(l,Math.min(w-r,ev.clientX-rect.left))};node.onpointerup=()=>{node.onpointermove=null;if(Math.abs(end-initial)<5)return;state.a=Math.round((start+(Math.min(initial,end)-l)/(w-l-r)*(rows.at(-1).t-start))/60000)*60000;state.b=Math.round((start+(Math.max(initial,end)-l)/(w-l-r)*(rows.at(-1).t-start))/60000)*60000;state.scope='all';$('[data-scope]').value='all';syncDates();render()}};
+}
+function drawDistribution(st){const node=$('[data-distribution]'),w=Math.max(240,node.getBoundingClientRect().width||550),h=state.view==='density'||state.view==='ecdf'?250:205,l=76,r=30,top=12,bottom=35;
+if(!st.n){svg(node,h,text(w/2,h/2,'所選區間無有效數值','middle'));return}
+const pad=(st.max-st.min)*.04||1,lo=st.min-pad,hi=st.max+pad,x=v=>l+(v-lo)/(hi-lo)*(w-l-r);
+if(state.view==='ecdf'){const y=v=>top+(1-v)*(h-top-bottom);let s='';for(const p of [0,.5,1])s+=`<line x1="${l}" x2="${w-r}" y1="${y(p)}" y2="${y(p)}" stroke="${color('line')}" stroke-width=".7"/>`+text(l-6,y(p)+4,(p*100)+'%','end');let d='M'+x(st.min)+','+y(0);for(let i=0;i<st.n;i+=Math.max(1,Math.floor(st.n/200)))d+='H'+x(st.a[i])+'V'+y((i+1)/st.n);d+='H'+x(st.max)+'V'+y(1);s+=`<path d="${d}" stroke="${color('plot')}" stroke-width="1.6" fill="none"/>`;for(let j=0;j<3;j++){const v=lo+(hi-lo)*j/2;s+=text(x(v),h-15,f(v),'middle')}svg(node,h,s);return}
+const width=(hi-lo)/state.bins,counts=Array(state.bins).fill(0);for(const v of st.a)counts[Math.min(state.bins-1,Math.floor((v-lo)/width))]++;
+const bandwidth=st.std>0?st.std*Math.pow(st.n,-.2)*state.bw:0,curve=Array.from({length:75},(_,i)=>{const xx=lo+(hi-lo)*i/74;return [xx,bandwidth?st.a.reduce((sum,v)=>sum+Math.exp(-.5*((xx-v)/bandwidth)**2),0)/(st.n*bandwidth*Math.sqrt(2*Math.PI)):0]});
+const maxY=Math.max(...counts.map(c=>c/st.n/width),...curve.map(p=>p[1]))*1.12||1,y=v=>top+(1-v/maxY)*(h-top-bottom);let s='';
+for(let j=0;j<3;j++){const v=maxY*j/2;s+=`<line x1="${l}" x2="${w-r}" y1="${y(v)}" y2="${y(v)}" stroke="${color('line')}" stroke-width=".7"/>`+text(l-6,y(v)+4,f(v),'end')}
+counts.forEach((c,i)=>{const xx=x(lo+i*width),yy=y(c/st.n/width);s+=`<rect x="${xx+1}" y="${yy}" width="${Math.max(1,x(lo+(i+1)*width)-xx-2)}" height="${y(0)-yy}" fill="${color('plot')}" opacity=".28"><title>${state.field} ${f(lo+i*width)}–${f(lo+(i+1)*width)}：${f(c)} 筆</title></rect>`});
+if(bandwidth)s+=`<path d="${curve.map((p,i)=>(i?'L':'M')+x(p[0]).toFixed(2)+','+y(p[1]).toFixed(2)).join('')}" fill="none" stroke="${color('plot')}" stroke-width="2"/>`;
+for(let j=0;j<3;j++){const v=lo+(hi-lo)*j/2;s+=text(x(v),h-15,f(v),'middle')}svg(node,h,s);
+}
+function drawBox(st){const node=$('[data-box]'),w=Math.max(240,node.getBoundingClientRect().width||550),h=state.view==='box'?210:105,l=30,r=25,y=state.view==='box'?95:35;
+if(!st.n){svg(node,h,text(w/2,h/2,'無有效數值','middle'));return}
+const spread=st.max-st.min||1,x=v=>l+.04*(w-l-r)+(v-st.min)/spread*.92*(w-l-r),iqr=st.q3-st.q1,inside=st.a.filter(v=>v>=st.q1-1.5*iqr&&v<=st.q3+1.5*iqr),a=inside[0],b=inside.at(-1);let s=`<line x1="${x(a)}" x2="${x(b)}" y1="${y}" y2="${y}" stroke="${color('plot')}"/><line x1="${x(a)}" x2="${x(a)}" y1="${y-10}" y2="${y+10}" stroke="${color('plot')}"/><line x1="${x(b)}" x2="${x(b)}" y1="${y-10}" y2="${y+10}" stroke="${color('plot')}"/><rect x="${x(st.q1)}" y="${y-17}" width="${Math.max(1,x(st.q3)-x(st.q1))}" height="34" fill="${color('plot')}" fill-opacity=".16" stroke="${color('plot')}"/><line x1="${x(st.med)}" x2="${x(st.med)}" y1="${y-17}" y2="${y+17}" stroke="${color('text')}" stroke-width="2"/>`;
+const out=st.a.filter(v=>v<a||v>b);out.filter((_,i)=>i%Math.max(1,Math.ceil(out.length/30))===0).forEach((v,i)=>s+=`<circle cx="${x(v)}" cy="${y+(i%3-1)*5}" r="2.3" fill="${color('plot')}"><title>離群值 ${f(v)}</title></circle>`);
+s+=w<430?text(l,h-45,'Q1 '+f(st.q1))+text(w-r,h-45,'Q3 '+f(st.q3),'end')+text(w/2,h-27,'中位數 '+f(st.med),'middle'):text(l,h-27,'Q1 '+f(st.q1))+text(w/2,h-27,'中位數 '+f(st.med),'middle')+text(w-r,h-27,'Q3 '+f(st.q3),'end');s+=text(w/2,h-9,'鬚：1.5 × IQR · 離群值 '+f(out.length)+' 筆','middle');svg(node,h,s);
+}
+function syncDates(){$('[data-from]').value=dateValue(state.a);$('[data-to]').value=dateValue(state.b)}
+function render(){root.style.setProperty('--fa-left',state.left+'%');$('.fa-trades').classList.toggle('fa-hidden',!state.showTrades);$('.fa-main').style.gridTemplateColumns=state.showTrades?'':'minmax(0,1fr)';
+const selected=sample(),st=stats(selected),missing=selected.filter(r=>value(r)===null).length;
+$('[data-quality]').innerHTML=`<span>總筆數 <strong>${f(selected.length)}</strong></span><span>有效 <strong>${f(st.n)}</strong></span><span>缺失 <strong>${f(missing)} (${selected.length?f(100*missing/selected.length):0}%)</strong></span><span>非有限 <strong>${f(selected.length-st.n-missing)}</strong></span>`;
+$('[data-trend-title]').textContent=state.field+' · 全部資料走勢';$('[data-units]').textContent=state.field==='RSI'?'0–100':'點';$('[data-value-heading]').textContent=state.field;
+const values=[['count',st.n],['mean',st.mean],['std',st.std],['min',st.min],['5%',st.p5],['25% · Q1',st.q1],['50% · 中位數',st.med],['75% · Q3',st.q3],['95%',st.p95],['max',st.max]];
+$('[data-description]').innerHTML=values.map(([label,v])=>`<tr><td>${label}</td><td>${f(v)}</td></tr>`).join('');
+const overview=state.view==='overview',raw=state.area==='raw';
+$('[data-analysis]').classList.toggle('fa-hidden',raw);$('[data-raw]').classList.toggle('fa-hidden',!raw);$('.fa-tabs').classList.toggle('fa-hidden',state.area!=='study');
+$('[data-distribution-section]').classList.toggle('fa-hidden',state.view==='describe');$('[data-describe-section]').classList.toggle('fa-hidden',!overview&&state.view!=='describe');$('[data-box-section]').classList.toggle('fa-hidden',!overview&&state.view!=='box');
+$('[data-analysis]').style.gridTemplateColumns=overview?'':'minmax(0,1fr)';$('[data-distribution]').classList.toggle('fa-hidden',state.view==='box');$('[data-density-controls]').classList.toggle('fa-hidden',state.view==='box'||state.view==='ecdf');$('[data-ecdf-controls]').classList.toggle('fa-hidden',state.view!=='ecdf');$('[data-density-note]').classList.toggle('fa-hidden',state.view==='box');
+$('[data-distribution-title]').textContent=state.view==='box'?'箱型圖':state.view==='ecdf'?'ECDF · 累積比例':'分布 · 直方圖＋KDE';
+$('[data-density-note]').textContent=state.view==='ecdf'?'累積比例依全部有效樣本計算。':st.n<30?'樣本少於 30 筆，分布僅供探索。':st.std===0?'數值皆相同，停止 KDE 估計。':'直方圖與 KDE 共用密度軸；保留離群值。';
+$('[data-bandwidth-value]').textContent='Scott × '+state.bw.toFixed(1);
+const threshold=Number($('[data-threshold]').value);$('[data-ecdf-value]').textContent=state.field+' ≤ '+f(threshold)+'：'+(st.n?f(100*st.a.filter(v=>v<=threshold).length/st.n):'—')+'%';
+$('[data-raw-field]').textContent=state.field;$('[data-raw-rows]').innerHTML=selected.slice(0,10).map(r=>`<tr><td>${stamp(r.t)}</td><td>${f(value(r))}</td></tr>`).join('');
+$('[data-range-caption]').textContent=stamp(state.a)+' → '+stamp(state.b)+' · '+({all:'區間內全部 K 棒',entry:'進場訊號 K 棒（去重）',trades:'選取交易時段（聯集）'}[state.scope]);
+$$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===state.view)));$$('[data-area]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.area===state.area)));
+drawTimeline();if(state.view!=='describe'&&state.view!=='box'&&!raw)drawDistribution(st);if((overview||state.view==='box')&&!raw)drawBox(st);
+}
+$('[data-trades]').innerHTML=trades.map(t=>`<tr data-trade-row="${t.id}"><td><label><input type="checkbox" data-trade="${t.id}" aria-label="選取交易 ${t.id}"><span>${String(t.id).padStart(2,'0')}<span class="fa-date">${short(rows[t.a].t)}</span></span></label></td><td class="${t.p>=0?'fa-positive':'fa-negative'}">${t.p>0?'+':''}${t.p}</td></tr>`).join('');
+$$('[data-trade]').forEach(box=>box.onchange=()=>{const id=Number(box.dataset.trade);box.checked?state.selected.add(id):state.selected.delete(id);box.closest('tr').classList.toggle('fa-selected-row',box.checked);$('[data-locate]').disabled=!state.selected.size;if(state.scope==='trades')render()});
+$('[data-clear]').onclick=()=>{$$('[data-trade]').forEach(b=>{b.checked=false;b.closest('tr').classList.remove('fa-selected-row')});state.selected.clear();$('[data-locate]').disabled=true;if(state.scope==='trades'){state.scope='all';$('[data-scope]').value='all';render()}};
+$('[data-locate]').onclick=()=>{const a=trades.filter(t=>state.selected.has(t.id));if(!a.length)return;state.a=rows[Math.min(...a.map(t=>t.a))].t;state.b=rows[Math.max(...a.map(t=>t.b))].t;state.scope='trades';$('[data-scope]').value='trades';syncDates();render()};
+$('[data-apply]').onclick=()=>{const a=new Date($('[data-from]').value).getTime(),b=new Date($('[data-to]').value).getTime();if(!Number.isFinite(a)||!Number.isFinite(b)||a>b){$('[data-message]').textContent='請選擇有效的起訖時間';return}const lo=Math.max(start,a),hi=Math.min(rows.at(-1).t,b);if(lo>hi){$('[data-message]').textContent='所選區間沒有資料';return}if($('[data-scope]').value==='trades'&&!state.selected.size){$('[data-message]').textContent='請先選取交易';return}state.a=lo;state.b=hi;state.scope=$('[data-scope]').value;state.field=$('[data-field]').value;state.source=$('[data-source]').value;$('[data-message]').textContent='已更新統計區間';syncDates();render()};
+$$('[data-period]').forEach(button=>button.onclick=()=>{state.a=button.dataset.period==='all'?start:rows.at(-1).t-24*3600000;state.b=rows.at(-1).t;state.scope='all';$('[data-scope]').value='all';syncDates();render()});
+$$('[data-view]').forEach(button=>button.onclick=()=>{state.view=button.dataset.view;render()});
+$$('[data-area]').forEach(button=>button.onclick=()=>{state.area=button.dataset.area;if(state.area==='price'){state.view='overview';$('[data-message]').textContent='草圖展示指標走勢；正式版沿用現有 K 線與進出場圖。'}else $('[data-message]').textContent='';render()});
+$('[data-field]').onchange=()=>{state.field=$('[data-field]').value;render()};$('[data-source]').onchange=()=>{state.source=$('[data-source]').value;render()};
+$('[data-bins]').onchange=()=>{state.bins=Number($('[data-bins]').value);render()};$('[data-bandwidth]').oninput=()=>{state.bw=Number($('[data-bandwidth]').value);render()};$('[data-threshold]').oninput=render;
+$('[data-theme-toggle]').onclick=()=>{const dark=getComputedStyle(root).colorScheme==='dark';root.style.colorScheme=dark?'light':'dark';$('[data-theme-toggle]').textContent=dark?'OLED 深色':'淺色';render()};
+let lastWidth=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==lastWidth){lastWidth=w;render()}}).observe(root);
+window.__kbarFieldStudy={state,rows,stats,sample,render};
+function restore(saved){const s=saved?.privateContent?.fieldStudy||saved?.fieldStudy;if(!s)return;for(const [key,allowed] of Object.entries({field:['ATR','RSI','std15'],source:['KBars_short','KBars_long'],scope:['all','entry','trades'],view:['overview','describe','box','density','ecdf'],area:['study','price','raw']}))if(allowed.includes(s[key]))state[key]=s[key];if(Number.isFinite(s.a)&&Number.isFinite(s.b)&&s.a<=s.b&&s.a>=start&&s.b<=rows.at(-1).t){state.a=s.a;state.b=s.b}state.selected=new Set((s.selected||[]).filter(id=>trades.some(t=>t.id===id)));if([10,20,40].includes(s.bins))state.bins=s.bins;if(s.bw>=.5&&s.bw<=2)state.bw=s.bw;for(const key of ['field','source','scope','bins'])$('[data-'+key+']').value=state[key];$('[data-bandwidth]').value=state.bw;$$('[data-trade]').forEach(b=>{b.checked=state.selected.has(Number(b.dataset.trade));b.closest('tr').classList.toggle('fa-selected-row',b.checked)});$('[data-locate]').disabled=!state.selected.size;syncDates();render()}
+function remember(){if(!window.openai?.setWidgetState)return;window.openai.setWidgetState({modelContent:{field:state.field,source:state.source,scope:state.scope,from:stamp(state.a),to:stamp(state.b),view:state.view},privateContent:{fieldStudy:{field:state.field,source:state.source,scope:state.scope,a:state.a,b:state.b,view:state.view,area:state.area,bins:state.bins,bw:state.bw,selected:[...state.selected]}}}).catch(()=>{})}
+for(const event of ['change','click','pointerup'])root.addEventListener(event,()=>queueMicrotask(remember));
+window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState)});
+syncDates();render();
+restore(window.openai?.widgetState);
+if(globalThis.Tweak){const tweak=new Tweak({container:root,onChange:render});tweak.addSlider(state,'left',{label:'交易區寬度',min:22,max:38,step:1,unit:'%'});tweak.addToggle(state,'showTrades',{label:'顯示交易明細'});tweak.addSlider(state,'contextHeight',{label:'全區間走勢高度',min:120,max:220,step:10,unit:'px'})}
+})();
+</script>
+</section>

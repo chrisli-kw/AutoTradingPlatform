@@ -7,9 +7,10 @@ from worker import BacktestWorker
 from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
 from views import render_transactions, render_kbars
 from analytics import render_analytics, cached_daily_catalog
-from data import DEFAULT_SNAPSHOT, ROOT, load_snapshot, select_result, history_for_mode
+from data import (DEFAULT_SNAPSHOT, ROOT, load_snapshot, select_result, history_for_mode,
+                  delete_history, set_history_mark, previous_latest_result)
 from preferences import load_source_paths, load_appearance, save_appearance, load_history_limit, save_application_settings, load_risk_thresholds
-from result_statistics import risk_counts
+from result_statistics import risk_counts, summary_changes, is_highest_profit
 from runner import workspace_plan
 from strategy_loader import DEFAULT_STRATEGY
 import engine_runtime
@@ -30,17 +31,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 st.set_page_config(page_title='策略回測工作區', page_icon='📈', layout='wide')
 
 
-def display_summary(summary, records=None):
+def summary_items(summary, records=None, previous=None, history=None):
     loss_threshold = st.session_state.get('loss_threshold_pct', 1.5)
     drawdown_threshold = st.session_state.get('drawdown_threshold_pct', -10.)
+    changes = summary_changes(summary, records, previous, loss_threshold, drawdown_threshold)
     summary = {**summary, **risk_counts(records, loss_threshold, drawdown_threshold)}
     labels = {'TotalProfit': '回測總損益', 'WinRate': '勝率',
               'ProfitRatio': '盈虧比', 'TotalTrade': '回測交易筆數',
               'LossBelowThreshold': f'虧損 < -{format_summary_value(loss_threshold)}%',
               'DrawdownEpisodes': f'MDD < {format_summary_value(drawdown_threshold)}%'}
-    metric_columns = st.columns(6, gap='small')
-    for index, key in enumerate(labels):
-        column = metric_columns[index]
+    items = []
+    for key in labels:
         value = summary.get(key)
         try:
             number = float(value)
@@ -50,8 +51,19 @@ def display_summary(summary, records=None):
                 value += '%'
         except (TypeError, ValueError):
             value = '—' if value is None else str(value)
-        with column, st.container(key='metric_'+key):
-            st.metric(labels[key], value)
+        items.append({'key': key, 'label': labels[key], 'value': value, 'change': changes[key],
+                      'record_high': key == 'TotalProfit' and is_highest_profit(summary, history)})
+    return items
+
+
+def display_summary(summary, records=None, previous=None, history=None):
+    items = summary_items(summary, records, previous, history)
+    colors = {1: 'var(--studio-down)', -1: 'var(--studio-up)', 0: 'var(--studio-foreground)'}
+    rules = ''.join(f'.st-key-metric_{item["key"]} [data-testid="stMetricValue"]{{color:{"#d6a66d" if item["record_high"] else colors[item["change"]]}!important}}' for item in items)
+    st.markdown('<style>'+rules+'</style>', unsafe_allow_html=True)
+    for column, item in zip(st.columns(6, gap='small'), items):
+        with column, st.container(key='metric_'+item['key']):
+            st.metric(item['label'], item['value'])
 
 
 def execute_backtest(workspace, snapshot_path, mode, fresh_data):
@@ -133,19 +145,25 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
     st.caption('回測由 backtester 統一執行；資料、帳號與期間使用右上角的「回測初始化設定」。所選腳本只載入策略與相關 helper。')
     with st.form('strategy_editor', enter_to_submit=False):
         replacements = {}
-        for tab, name in zip(st.tabs(list(STRATEGY_CLASSES)), STRATEGY_CLASSES):
-            with tab:
-                replacements[name] = strategy_editor(name, st.session_state['strategy_'+name],
-                                                     bundle['editor_revision'], key='_ace_'+name,
-                                                     appearance=appearance, identity=identity+':'+name,
-                                                     saved_source=bundle['classes'][name])
-                st.session_state['strategy_'+name] = replacements[name]
+        with st.container(key='strategy_tabs'):
+            for tab, name in zip(st.tabs(list(STRATEGY_CLASSES)), STRATEGY_CLASSES):
+                with tab:
+                    replacements[name] = strategy_editor(name, st.session_state['strategy_'+name],
+                                                         bundle['editor_revision'], key='_ace_'+name,
+                                                         appearance=appearance, identity=identity+':'+name,
+                                                         saved_source=bundle['classes'][name])
+                    st.session_state['strategy_'+name] = replacements[name]
         with st.container(key='editor_toolbar'):
             st.markdown('<span class="studio-editor-status" role="status">已儲存</span>', unsafe_allow_html=True)
             mode_column, save, execute = st.columns([1, 1.3, 1.5], vertical_alignment='bottom', gap='small')
             with mode_column:
-                mode = st.selectbox('回測 mode', ['short', 'long'],
-                                    help='選擇資料集；不改變 StrategyConfig.mode 的交易方向。')
+                with st.container(key='execution_mode'):
+                    st.markdown('<div class="studio-mode-title">回測 mode</div>', unsafe_allow_html=True)
+                    st.session_state.setdefault('execution_mode_long', st.session_state.get('execution_mode') == 'long')
+                    long_mode = st.toggle('long', key='execution_mode_long',
+                                          help='關閉：short；開啟：long。選擇資料集；不改變 StrategyConfig.mode 的交易方向。')
+                    mode = 'long' if long_mode else 'short'
+                    st.session_state['execution_mode'] = mode
             with save:
                 with st.container(key='editor_save'):
                     save_only = st.form_submit_button('儲存策略腳本', help='Ctrl+S：只儲存五個策略區塊，不執行回測。', use_container_width=True)
@@ -160,7 +178,7 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
                     st.caption('資料集或特徵設定更新後，才需要重新初始化。此操作沒有快捷鍵。')
                     fresh = st.form_submit_button('重新初始化並回測', use_container_width=True)
             progress_slot = st.container(key='backtest_progress')
-    st.caption('五個策略區塊的修改都沿用既有資料／特徵；修改 add_features、Features、週期或資料設定後，需手動按「重新初始化並回測」才會更新特徵。編輯器：Ctrl+K，再按 Ctrl+1～4 折疊；右下角放大，Esc 退出。')
+    st.caption('五個策略區塊的修改都沿用既有資料／特徵；修改 add_features、Features、週期或資料設定後，需手動按「重新初始化並回測」才會更新特徵。編輯器：Ctrl+K，再按 Ctrl+1～4 折疊；上下方 ⤢ 圖示放大，Esc 退出。')
     if save_only or run or fresh:
         try:
             bundle['hash'] = save_workspace(
@@ -179,14 +197,19 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
 def render_history(data):
     limit = st.session_state.get('history_limit', 5)
     def change_mode():
-        st.session_state['history_selection'] = st.session_state.get('history_selections', {}).get(st.session_state['history_mode'])
+        mode = 'long' if st.session_state['history_mode_long'] else 'short'
+        st.session_state['history_mode'] = mode
+        st.session_state['history_selection'] = st.session_state.get('history_selections', {}).get(mode)
+        st.session_state['execution_mode'] = mode
+        st.session_state['execution_mode_long'] = mode == 'long'
     with st.container(key='history_heading'):
         title, switch = st.columns([5, 1], gap='small', vertical_alignment='center')
         with title:
             st.markdown(f'<h1 class="studio-history-title">最近 {limit} 次回測</h1>', unsafe_allow_html=True)
-        with switch:
-            st.radio('回測紀錄模式', ['short', 'long'], key='history_mode', horizontal=True,
-                     label_visibility='collapsed', on_change=change_mode)
+        with switch, st.container(key='history_mode'):
+            st.session_state['history_mode_long'] = st.session_state['history_mode'] == 'long'
+            st.toggle('long', key='history_mode_long', on_change=change_mode,
+                      help='切換 short／long 回測紀錄，並同步回測 mode；不執行回測。')
     mode = st.session_state['history_mode']
     history = history_for_mode(data, mode, limit)
     if not history:
@@ -219,7 +242,7 @@ def render_history(data):
 def history_previews(data):
     if not data:
         return []
-    return [dict(id=result['created_at'], title=f"回測 {index+1:02d} · {result['mode']}",
+    return [dict(id=result['created_at'], title=f"回測 {index+1:02d} · {result['mode']}", marked=bool(result.get('marked')),
                  rows=[[str(key), format_summary_value(value)] for key, value in result['Summary'].items()])
             for index, result in enumerate(history_for_mode(data, st.session_state['history_mode'], st.session_state.get('history_limit', 5)))]
 
@@ -468,12 +491,33 @@ if header:
 
 
 with summary_slot:
-    display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None)
+    display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
+                    previous_latest_result(header, data), history_for_mode(header))
 with history_slot:
     render_history(header)
 with shell_slot:
     bundle = st.session_state.get('editor_bundle', {})
-    pinned_header(history_previews(header), {bundle['path']+':'+name: code for name, code in bundle.get('classes', {}).items()})
+    action = pinned_header(history_previews(header), {bundle['path']+':'+name: code for name, code in bundle.get('classes', {}).items()},
+                           latest_summary=summary_items(header['Summary'], header['Records'], previous_latest_result(header, header), history_for_mode(header)) if history_for_mode(header) else [],
+                           latest_label=(header['created_at']+' · '+header['mode']) if history_for_mode(header) else '尚無回測結果',
+                           snapshot_context=str(path.resolve()), editor_workspace=bundle.get('path', ''), history_mode=st.session_state['history_mode'])
+    if isinstance(action, dict) and action.get('type') in ('delete_history', 'set_history_mark') and action.get('token') != st.session_state.get('_history_action_token'):
+        st.session_state['_history_action_token'] = action.get('token')
+        if action.get('context') == str(path.resolve()):
+            try:
+                deleting = action['type'] == 'delete_history'
+                changed = delete_history(path, action.get('id')) if deleting else set_history_mark(path, action.get('id'), action.get('marked'))
+                if changed:
+                    st.session_state.pop('snapshot_cache', None)
+                    if deleting and st.session_state.get('history_selection') == action['id']:
+                        st.session_state.pop('history_selection', None)
+                    if deleting:
+                        selections = st.session_state.get('history_selections', {})
+                        st.session_state['history_selections'] = {mode: value for mode, value in selections.items() if value != action['id']}
+                    st.toast('已刪除回測紀錄' if deleting else ('已標記回測紀錄' if action.get('marked') else '已取消標記'))
+                    st.rerun()
+            except (OSError, ValueError) as error:
+                st.error(f'無法更新回測紀錄：{error}')
 
 if data is None:
     st.info(f"{st.session_state['history_mode']} 尚無回測紀錄，請切換模式或執行回測。" if header else '尚無回測快照。請在回測工作區執行回測，或重新讀取已匯出的快照。')

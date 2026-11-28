@@ -57,6 +57,21 @@ class CDP:
     async def click(self, selector):
         await self.click_element('document.querySelector('+json.dumps(selector)+')')
 
+    async def delete_history_card(self):
+        await self.evaluate('document.querySelector("[data-history-delete]").scrollIntoView({block:"nearest"})')
+        point=await self.evaluate('(()=>{const r=document.querySelector("[data-history-delete]").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+        await self.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
+        await self.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="1"')
+        await self.click('[data-history-delete]')
+
+    async def mark_history_card(self, index=0):
+        target='document.querySelectorAll("[data-history-mark]")['+str(index)+']'
+        await self.evaluate(target+'.scrollIntoView({block:"nearest"})')
+        point=await self.evaluate('(()=>{const r='+target+'.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+        await self.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
+        await self.wait_for('getComputedStyle('+target+').opacity==="1"')
+        await self.click_element(target)
+
     async def choose_appearance(self, label):
         await self.click('.st-key-appearance_control [data-baseweb=select]')
         await self.click_element('Array.from(document.querySelectorAll("[role=option]")).find(option=>option.textContent.trim()==='+json.dumps(label)+')')
@@ -91,6 +106,15 @@ class CDP:
         await self.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,x=rect['left']+width-4,y=rect['top']+height-4)
         await asyncio.sleep(.3)
 
+    async def resize_edge(self, selector, dx=0, dy=0):
+        rect=await self.evaluate('document.querySelector('+json.dumps(selector)+').getBoundingClientRect().toJSON()')
+        point=dict(x=rect['left']+rect['width']/2,y=rect['top']+rect['height']/2)
+        await self.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
+        await self.call('Input.dispatchMouseEvent',type='mousePressed',button='left',buttons=1,clickCount=1,**point)
+        await self.call('Input.dispatchMouseEvent',type='mouseMoved',buttons=1,x=point['x']+dx,y=point['y']+dy)
+        await self.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,x=point['x']+dx,y=point['y']+dy)
+        await asyncio.sleep(.2)
+
     async def check_chart_controls(self, key):
         card='document.querySelector(".st-key-'+key+'")'
         plot=card+'.querySelector(".js-plotly-plot")'
@@ -115,6 +139,10 @@ class CDP:
         await self.resize_box(card, 1000, 850)
         assert abs(await self.evaluate(card+'.getBoundingClientRect().width')-1000)<12
         assert abs(await self.evaluate(card+'.getBoundingClientRect().height')-850)<12
+        for edge,dx,dy,dimension,delta in [('w',20,0,'width',-20),('e',-20,0,'width',-20),('n',0,15,'height',-15),('s',0,-15,'height',-15)]:
+            before=await self.evaluate(card+'.getBoundingClientRect().'+dimension)
+            await self.resize_edge('.st-key-'+key+' [data-chart-resize-edge='+edge+']',dx,dy)
+            assert abs(await self.evaluate(card+'.getBoundingClientRect().'+dimension)-before-delta)<3
         await self.drag('.st-key-'+key+' .studio-chart-toolbar',40)
         # Fullscreen changes both pane geometry and Plotly height; wait until
         # those resize events settle before sending a physical pointer move.
@@ -159,9 +187,132 @@ class CDP:
         print('Independent wheel scrolling:',layout,'left / right / boundary containment passed')
 
 
+async def self_check_editor_persistence(cdp, strategy):
+    """A saved strategy plus local view state must survive a new browser tab."""
+    body = ('    value = 88\n    def first(self):\n        if True:\n            for i in range(3):\n'
+            '                marker = i\n        return 1\n\n    def second(self):\n' +
+            ''.join(f'        marker_{i} = {i}\n' for i in range(180))+'        return marker_179\n')
+    strategy.write_text(''.join('class '+name+':\n'+body+'\n' for name in
+        ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']),encoding='utf-8')
+    await cdp.call('Page.navigate',url='about:blank')
+    await cdp.wait_for('location.href==="about:blank"')
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
+    editor=frame+'.contentWindow.ace.edit("editor")'
+    active='document.querySelector(".st-key-strategy_tabs [role=tab][aria-selected=true]")?.textContent.trim()'
+    async def select(name):
+        await cdp.wait_for('!!document.querySelector(".st-key-strategy_tabs [role=tab]")')
+        await cdp.wait_for('typeof window.__backtestExecutionMode==="string"')
+        await cdp.click_element('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(b=>b.textContent.trim()==='+json.dumps(name)+')')
+        await asyncio.sleep(.3)
+        await cdp.wait_for(active+'==='+json.dumps(name)+' && '+editor+'.getValue().includes("marker_179")')
+    async def snapshot():
+        return await cdp.evaluate('(()=>{const e='+editor+';const fold=f=>({start:f.start,end:f.end,children:f.subFolds.map(fold)});return {folds:e.session.getAllFolds().map(fold),selection:e.selection.toJSON(),top:e.session.getScrollTop(),left:e.session.getScrollLeft()}})()')
+    async def verify(expected):
+        await cdp.wait_for('!!'+frame+' && '+editor+'.session.getScrollTop()>'+str(expected['top']-2))
+        current=await snapshot()
+        assert current['folds']==expected['folds'], (current['folds'],expected['folds'])
+        for key in ['start','end']:
+            assert current['selection'][key]==expected['selection'][key], (current['selection'],expected['selection'])
+        if expected['selection']['start']!=expected['selection']['end']:
+            assert current['selection']['isBackwards']==expected['selection']['isBackwards']
+        assert abs(current['top']-expected['top'])<2, (current['top'],expected['top'])
+    await select('StopLoss')
+    assert await cdp.evaluate('(()=>{const d='+frame+'.contentDocument;return ["expand-top","expand"].every(id=>d.getElementById(id).textContent.trim()==="⤢" && d.getElementById(id).hasAttribute("aria-label"))})()')
+    await cdp.evaluate('(()=>{const e='+editor+';e.session.unfold();e.session.addFold(" … ",e.session.getFoldWidgetRange(4));e.session.addFold(" … ",e.session.getFoldWidgetRange(3));e.session.insert({row:e.session.getLength()-1,column:e.session.getLine(e.session.getLength()-1).length},"\\n    persisted_marker = 123\\n");e.gotoLine(130,8,true);e.session.setScrollTop(1000)})()')
+    await asyncio.sleep(.25)
+    expected=await snapshot()
+    assert len(expected['folds'])==1 and len(expected['folds'][0]['children'])==1
+    await cdp.call('Page.reload')
+    await cdp.wait_for(active+'==="StopLoss" && '+editor+'.getValue().includes("persisted_marker")')
+    await verify(expected)
+    # Save the draft, then a genuinely new tab has no session undo/draft storage.
+    await cdp.evaluate(editor+'.focus()')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='s',code='KeyS',windowsVirtualKeyCode=83)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='s',code='KeyS',windowsVirtualKeyCode=83)
+    await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("\u5df2\u5132\u5b58") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+    assert 'persisted_marker' in strategy.read_text(encoding='utf-8')
+    await select('RaisePosition')
+    await cdp.evaluate(frame+'.contentDocument.querySelector("[data-level=\\"2\\"]").click()')
+    await cdp.evaluate(editor+'.gotoLine(2,7,true)')
+    await asyncio.sleep(.2)
+    other=await snapshot()
+    assert len(other['folds'])==2
+    await select('StopLoss')
+    await verify(expected)
+    for button in ['expand-top','expand']:
+        await cdp.evaluate(frame+'.contentDocument.getElementById('+json.dumps(button)+').click()')
+        await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
+        assert await cdp.evaluate('document.querySelector("[data-editor-window-title]").textContent===""')
+        assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-floating-editor-tab][aria-selected=true]")).backgroundColor==="rgb(214, 166, 109)"')
+        assert await cdp.evaluate('document.querySelectorAll("[data-floating-editor-tab]").length===5')
+        if button=='expand-top':
+            bounds=await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().toJSON()')
+            for name in ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']:
+                await cdp.click('[data-floating-editor-tab='+name+']')
+                await cdp.wait_for('document.querySelector("[data-floating-editor-tab='+name+']").getAttribute("aria-selected")==="true" && '+active+'==='+json.dumps(name)+' && '+frame+'.contentDocument.getElementById("label").textContent==='+json.dumps(name))
+                assert await cdp.evaluate('document.querySelectorAll("[data-editor-window]").length===1')
+                now=await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().toJSON()')
+                assert all(abs(now[key]-bounds[key])<2 for key in ['left','top','width','height'])
+                if name=='ExamineOpen':
+                    await cdp.evaluate(editor+'.session.markUndoGroup();'+editor+'.session.insert({row:1,column:'+editor+'.session.getLine(1).length}," # floating edit");'+editor+'.session.markUndoGroup()')
+                elif name=='RaisePosition':
+                    await verify(other)
+                elif name=='StopLoss':
+                    await verify(expected)
+            await cdp.click('[data-floating-editor-tab=ExamineOpen]')
+            await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="ExamineOpen"')
+            assert await cdp.evaluate(editor+'.getValue().includes("floating edit")')
+            await cdp.evaluate(editor+'.undo()')
+            assert not await cdp.evaluate(editor+'.getValue().includes("floating edit")')
+            await cdp.evaluate(editor+'.redo()')
+            assert await cdp.evaluate(editor+'.getValue().includes("floating edit")')
+            await cdp.evaluate(editor+'.focus()')
+            await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='s',code='KeyS',windowsVirtualKeyCode=83)
+            await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='s',code='KeyS',windowsVirtualKeyCode=83)
+            await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("\u5df2\u5132\u5b58") && !!document.querySelector("[data-editor-window]")')
+            assert 'floating edit' in strategy.read_text(encoding='utf-8')
+            await cdp.click('[data-floating-editor-tab=StopLoss]')
+            await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="StopLoss"')
+        await cdp.evaluate(frame+'.contentDocument.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
+        await cdp.wait_for('!document.querySelector("[data-editor-window]")')
+    old_target=(await cdp.call('Target.getTargetInfo'))['targetInfo']['targetId']
+    new_target=(await cdp.call('Target.createTarget',url='about:blank'))['targetId']
+    pages=json.load(urllib.request.urlopen('http://127.0.0.1:19225/json',timeout=2))
+    page=next(p for p in pages if p['id']==new_target)
+    fresh=CDP(await websocket_connect(page['webSocketDebuggerUrl']))
+    await fresh.call('Page.enable')
+    await fresh.call('Target.closeTarget',targetId=old_target)
+    cdp.socket.close();cdp.socket=fresh.socket;cdp.number=fresh.number
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await cdp.wait_for(active+'==="StopLoss" && '+editor+'.getValue().includes("persisted_marker")')
+    await verify(expected)
+    await select('RaisePosition')
+    await verify(other)
+    print('Editor persistence: five floating tabs retain independent drafts/undo/folds/cursor/scroll and geometry; both icons, Ctrl+S, Esc, F5 and reopening passed')
+
+
 async def self_check_editor_workflow(cdp, strategy):
     frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
     editor=frame+'.contentWindow.ace.edit("editor")'
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(b=>b.textContent.trim()==="StopProfit")')
+    await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="StopProfit"')
+    for mode in ['long','short']:
+        await cdp.click('.st-key-execution_mode label[data-baseweb=checkbox]')
+        await cdp.wait_for('window.__backtestExecutionMode==='+json.dumps(mode))
+        await cdp.wait_for('!window.__backtestModeChanging && window.__backtestHistoryMode==='+json.dumps(mode)+' && document.querySelector(".st-key-history_mode input[type=checkbox]").checked==='+str(mode=='long').lower())
+        assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-execution_mode [data-testid=stWidgetLabel] p"),"::after").content')=='"'+mode+'"'
+        assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions')=='0'
+    for mode in ['long','short']:
+        await cdp.evaluate(frame+'.contentDocument.getElementById("inline-mode-switch").click()')
+        await cdp.wait_for('window.__backtestExecutionMode==='+json.dumps(mode))
+        await cdp.wait_for('!window.__backtestModeChanging && window.__backtestHistoryMode==='+json.dumps(mode)+' && document.querySelector(".st-key-history_mode input[type=checkbox]").checked==='+str(mode=='long').lower())
+        await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).filter(f=>f.contentWindow.__backtestEditorId).every(f=>f.contentDocument.getElementById("inline-mode-label").textContent==='+json.dumps(mode)+')')
+        assert await cdp.evaluate('document.querySelector(".st-key-execution_mode input[type=checkbox]").checked') == (mode=='long')
+        assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions')=='0'
+    assert await cdp.evaluate('(()=>{const d='+frame+'.contentDocument;return d.getElementById("inline-mode-control").compareDocumentPosition(d.querySelector(".fold-caption")) & Node.DOCUMENT_POSITION_FOLLOWING})()')
     await cdp.evaluate(frame+'.scrollIntoView({block:"center"})')
     before=await cdp.evaluate(frame+'.getBoundingClientRect().height')
     point=await cdp.evaluate('(()=>{const f='+frame+',r=f.getBoundingClientRect(),g=f.contentDocument.getElementById("height-grip").getBoundingClientRect();return {x:r.x+g.x+g.width/2,y:r.y+g.y+g.height/2}})()')
@@ -173,12 +324,32 @@ async def self_check_editor_workflow(cdp, strategy):
     await cdp.wait_for(frame+'.getBoundingClientRect().height>'+str(before+60))
     await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
     await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
+    assert await cdp.evaluate('document.querySelector("[data-editor-window-title]").textContent===""')
+    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-floating-editor-tab][aria-selected=true]")).backgroundColor==="rgb(214, 166, 109)"')
+    await cdp.wait_for('document.querySelectorAll("[data-floating-editor-tab]").length===5')
+    await cdp.click('[data-floating-editor-tab=ExamineOpen]')
+    await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="ExamineOpen"')
+    await cdp.wait_for('document.querySelector("[data-editor-mode-switch]")?.getAttribute("aria-checked")==="false" && document.querySelector("[data-editor-mode-label]").textContent==="short"')
+    assert await cdp.evaluate('getComputedStyle('+frame+'.contentDocument.getElementById("inline-mode-control")).display==="none"')
+    assert await cdp.evaluate('document.querySelectorAll("[data-editor-modes] button").length===1 && document.querySelector("[data-editor-mode-switch]").getAttribute("role")==="switch"')
+    assert await cdp.evaluate('document.querySelector("[data-editor-modes]").getBoundingClientRect().right <= document.querySelector("[data-editor-window] header>button").getBoundingClientRect().left')
+    await cdp.click('[data-editor-mode-switch]')
+    await cdp.wait_for('document.querySelector(".st-key-execution_mode input[type=checkbox]").checked && document.querySelector("[data-editor-mode-switch]").getAttribute("aria-checked")==="true" && document.querySelector("[data-editor-mode-label]").textContent==="long"')
+    await cdp.wait_for('!window.__backtestModeChanging && window.__backtestHistoryMode==="long" && document.querySelector(".st-key-history_mode input[type=checkbox]").checked===true')
     await cdp.resize_box('document.querySelector("[data-editor-window]")',1000,800)
     assert abs(await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')-1000)<12
+    await cdp.wait_for('document.querySelectorAll("[data-editor-metric]").length===6')
+    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-editor-metric=TotalProfit] strong")).color==="rgb(214, 166, 109)"')
+    before_profit=await cdp.evaluate('document.querySelector("[data-editor-metric=TotalProfit] strong").textContent')
+    for edge,dx,dy,dimension,delta in [('w',20,0,'width',-20),('e',-20,0,'width',-20),('n',0,15,'height',-15),('s',0,-15,'height',-15)]:
+        before=await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().'+dimension)
+        await cdp.resize_edge('[data-editor-resize-edge='+edge+']',dx,dy)
+        assert abs(await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().'+dimension)-before-delta)<3
+    await cdp.resize_box('document.querySelector("[data-editor-window]")',1000,800)
     await cdp.drag('[data-editor-window] header',40)
-    await cdp.evaluate('document.querySelector("[data-editor-window] button").click()')
+    await cdp.evaluate('document.querySelector("[data-editor-window] header>button").click()')
     assert await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')>1400
-    await cdp.evaluate('document.querySelector("[data-editor-window] button").click()')
+    await cdp.evaluate('document.querySelector("[data-editor-window] header>button").click()')
     assert abs(await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')-1000)<12
     # Change all five frames and submit immediately from the focused editor.
     # The real form must receive even hidden tabs' latest values.
@@ -189,6 +360,10 @@ async def self_check_editor_workflow(cdp, strategy):
     await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("\u5df2\u5132\u5b58") && !!document.querySelector("[data-editor-window]")')
     assert strategy.read_text(encoding='utf-8').count('value = 19')==5
     assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions')=='0'
+    await cdp.wait_for('document.querySelector("[data-qa-mode]")?.dataset.qaMode==="long"')
+    await cdp.click('[data-editor-mode-switch]')
+    await cdp.wait_for('!document.querySelector(".st-key-execution_mode input[type=checkbox]").checked && document.querySelector("[data-editor-mode-switch]").getAttribute("aria-checked")==="false" && document.querySelector("[data-editor-mode-label]").textContent==="short"')
+    await cdp.wait_for('!window.__backtestModeChanging && window.__backtestHistoryMode==="short" && document.querySelector(".st-key-history_mode input[type=checkbox]").checked===false')
     # Last keystroke, immediately followed by Ctrl+Enter, must be present on disk.
     source='class ExamineOpen:\n    value = 23\n'+'    # keep editor position\n'*160+'    marker = 0\n'
     await cdp.evaluate(editor+'.setValue('+json.dumps(source)+',-1);'+editor+'.gotoLine(121,8,true);'+editor+'.focus()')
@@ -202,6 +377,10 @@ async def self_check_editor_workflow(cdp, strategy):
     assert await cdp.evaluate('document.querySelector("[data-qa-fresh-executions]").dataset.qaFreshExecutions')=='0'
     assert await cdp.evaluate('document.querySelector(".st-key-backtest_progress").textContent.includes("\u56de\u6e2c\u5b8c\u6210")')
     assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
+    await cdp.wait_for('document.querySelector("[data-editor-metric=TotalProfit] strong").textContent!=='+json.dumps(before_profit))
+    await cdp.wait_for('!!document.querySelector("[data-editor-progress] [role=progressbar]")')
+    assert await cdp.evaluate('document.querySelector("[data-editor-progress]").getBoundingClientRect().top >= document.querySelector("[data-editor-metric=TotalProfit]").getBoundingClientRect().bottom')
+    assert await cdp.evaluate('document.querySelector("[data-editor-metric=TotalProfit] strong").textContent === document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]").textContent.trim()')
     assert await cdp.evaluate(editor+'.selection.toJSON()') == editor_state['selection']
     assert abs(await cdp.evaluate(editor+'.session.getScrollTop()')-editor_state['scroll'])<2
     current_rect=await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().toJSON()')
@@ -270,7 +449,7 @@ async def check():
             '        st.session_state["saved"]=value\n'
             'st.code(st.session_state.get("saved", "No saved code"))\n')
         import pandas as pd
-        from data import save_snapshot
+        from data import save_snapshot, load_snapshot
         strategy = temporary/'strategy.py'
         strategy.write_text(''.join(f'class {name}:\n    value = 1\n\n' for name in
             ['ExamineOpen', 'RaisePosition', 'StopLoss', 'StopProfit', 'StrategyConfig']), encoding='utf-8')
@@ -330,6 +509,11 @@ async def check():
             '        log.write_text("fixture run", encoding="utf-8")\n'
             '        progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
             '        self.calls=getattr(self,"calls",[])+[bool(fresh_data)]\n'
+            '        from data import load_snapshot, _atomic_pickle\n'
+            '        payload=load_snapshot(output,include_bars=False)\n'
+            '        payload["Summary"]["TotalProfit"]+=1\n'
+            '        payload["history"][0]["Summary"]=dict(payload["Summary"])\n'
+            '        _atomic_pickle(payload,output)\n'
             '        return {"timings":{"worker_total":.2},"reused_features":True}\n'
             'if st.query_params.get("studio") == "1":\n'
             '    import preferences\n'
@@ -347,6 +531,7 @@ async def check():
             '    st.markdown(f\'<span data-qa-runs="{st.session_state["_qa_runs"]}" hidden></span>\',unsafe_allow_html=True)\n'
             '    st.markdown(f\'<span data-qa-executions="{len(getattr(st.session_state["backtest_worker"],"calls",[]))}" hidden></span>\',unsafe_allow_html=True)\n'
             '    st.markdown(f\'<span data-qa-fresh-executions="{sum(getattr(st.session_state["backtest_worker"],"calls",[]))}" hidden></span>\',unsafe_allow_html=True)\n'
+            '    st.markdown(f\'<span data-qa-mode="{st.session_state.get("execution_mode", "short")}" hidden></span>\',unsafe_allow_html=True)\n'
             'elif "table_rows" in st.query_params:\n'
             '    import pandas as pd\n'
             '    from ui import dataframe\n'
@@ -379,6 +564,9 @@ async def check():
                 raise RuntimeError('Edge remote debugging did not start')
             cdp = CDP(await websocket_connect(page['webSocketDebuggerUrl']))
             await cdp.call('Page.enable')
+            if '--editor-persistence-only' in sys.argv:
+                await self_check_editor_persistence(cdp,strategy)
+                return
             await cdp.call('Page.navigate', url=(Path(__file__).with_name('editor')/'index.html').as_uri())
             await cdp.wait_for('typeof ace !== "undefined" && !!ace.edit("editor").getValue()')
             sample = 'class StrategyConfig:\n    def check(self):\n        if True:\n            for i in range(3):\n                print(i)\n        return True\n'
@@ -463,13 +651,25 @@ async def check():
             await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1200, deviceScaleFactor=1, mobile=False)
             await cdp.wait_for('document.body.innerText.includes("\u7b56\u7565\u56de\u6e2c\u5de5\u4f5c\u5340") && document.querySelectorAll("[data-testid=stMetric]").length===6')
             await cdp.wait_for('document.querySelectorAll("[data-resizable-layout=workspace]>.studio-panel-resizer").length===1')
-            await cdp.wait_for('!!document.querySelector("[data-summary-pin]")')
-            await cdp.click('[data-summary-pin]')
+            await cdp.wait_for('!!document.querySelector("[data-history-delete]")')
+            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(24, 35, 55)"')
+            assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p");return t.getBoundingClientRect().width===38 && t.getBoundingClientRect().height===22 && getComputedStyle(p,"::after").content===\'"short"\'})()')
+            await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
+            await cdp.evaluate('document.activeElement?.blur()')
+            await cdp.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="0"')
+            hover_point=await cdp.evaluate('(()=>{const r=document.querySelector("[data-history-delete]").parentElement.getBoundingClientRect();return {x:r.left+30,y:r.top+r.height/2}})()')
+            await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**hover_point)
+            await cdp.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="1"')
+            assert await cdp.evaluate('(()=>{const d=document.querySelector("[data-history-delete]"),c=d.parentElement.querySelector("[data-history-card]"),r=d.getBoundingClientRect(),s=c.getBoundingClientRect();return Math.abs(r.top+r.height/2-s.top-s.height/2)<1 && r.height===24 && parseFloat(getComputedStyle(c).paddingRight)>=66})()')
+            assert await cdp.evaluate('(()=>{const d=document.querySelector("[data-history-delete]").getBoundingClientRect(),p=document.querySelector("[data-history-mark]").getBoundingClientRect();return d.right<p.left && Math.abs(d.top-p.top)<1})()')
+            await cdp.click('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])')
             await cdp.wait_for('!!document.querySelector(".studio-summary-preview")')
+            assert await cdp.evaluate('(()=>{const p=document.querySelector(".studio-summary-preview").getBoundingClientRect(),r=document.querySelector(".st-key-history_records").getBoundingClientRect();return p.top-r.bottom>=4 && p.top-r.bottom<=8})()')
             assert await cdp.evaluate('document.querySelector(".studio-summary-preview").textContent.includes("476,503") && document.querySelector(".studio-summary-preview").textContent.includes("2,127")')
             await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
             await cdp.wait_for('!document.querySelector(".studio-summary-preview")')
-            first_card='document.querySelector(".st-key-history_records .stButton>button:not([data-summary-pin])")'
+            await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
+            first_card='document.querySelector(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])")'
             point=await cdp.evaluate('(()=>{const r=('+first_card+').getBoundingClientRect();return {x:r.left+30,y:r.top+12}})()')
             await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
             await cdp.wait_for('!!document.querySelector(".studio-summary-preview")')
@@ -491,7 +691,7 @@ async def check():
             assert await cdp.evaluate('document.querySelector(".st-key-global_summary").getBoundingClientRect().top > document.querySelector(".st-key-global_history").getBoundingClientRect().bottom')
             assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-global_summary")).borderTopWidth') == '1px'
             assert await cdp.evaluate('document.querySelector(".st-key-history_records").getBoundingClientRect().top >= document.querySelector(".studio-history-title").getBoundingClientRect().bottom+5')
-            assert await cdp.evaluate('new Set(Array.from(document.querySelectorAll(".st-key-history_records .stButton>button:not([data-summary-pin])")).map(button=>button.getBoundingClientRect().top)).size') == 1
+            assert await cdp.evaluate('new Set(Array.from(document.querySelectorAll(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])")).map(button=>button.getBoundingClientRect().top)).size') == 1
             top_before=await cdp.evaluate('document.querySelector(".st-key-global_header").getBoundingClientRect().top')
             await cdp.evaluate('document.querySelector("[data-testid=stMain]").scrollTop=500')
             assert abs(await cdp.evaluate('document.querySelector(".st-key-global_header").getBoundingClientRect().top')-top_before)<1
@@ -560,7 +760,7 @@ async def check():
                 expected_button = 'rgb(156, 172, 195)' if appearance == 'oled' else 'rgb(82, 111, 152)'
                 await cdp.wait_for('getComputedStyle(Array.from(document.querySelectorAll("button")).find(button=>button.textContent.trim()==="\u57f7\u884c\u56de\u6e2c")).backgroundColor==='+json.dumps(expected_button))
                 assert await cdp.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                tooltip_target = 'Array.from(document.querySelectorAll("[data-testid=stSelectbox]")).find(el=>el.textContent.includes("mode")).querySelector("[data-testid=stTooltipHoverTarget]")'
+                tooltip_target = 'document.querySelector(".st-key-execution_mode [data-testid=stTooltipHoverTarget]")'
                 await cdp.evaluate('('+tooltip_target+').scrollIntoView({block:"center"})')
                 await asyncio.sleep(.2)
                 await cdp.wait_for('(()=>{const el='+tooltip_target+',r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()')
@@ -587,7 +787,8 @@ async def check():
             assert abs(restored['left']/(restored['left']+restored['right'])-expected_ratio)<.005
             assert await cdp.evaluate('document.querySelector(".st-key-appearance_control").getBoundingClientRect().right <= document.querySelector(".st-key-source_settings").getBoundingClientRect().left')
             switch_times=[]
-            for profit, balance in [('476,499',35), ('476,503',39), ('476,499',35), ('476,503',39)]:
+            latest_profit=await cdp.evaluate('document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]").textContent.trim()')
+            for profit, balance in [('476,499',35), (latest_profit,39), ('476,499',35), (latest_profit,39)]:
                 target='Array.from(document.querySelectorAll("button")).find(button=>button.textContent.includes('+json.dumps(profit)+'))'
                 await cdp.evaluate(target+'.scrollIntoView({block:"center"})')
                 prior=int(await cdp.evaluate('document.querySelector("[data-qa-runs]").dataset.qaRuns'))
@@ -598,13 +799,15 @@ async def check():
                 assert int(await cdp.evaluate('document.querySelector("[data-qa-runs]").dataset.qaRuns'))==prior+1
                 switch_times.append(round((time.perf_counter()-start_switch)*1000,1))
             print('History switch browser fixture milliseconds:',switch_times,'one Python rerun per selection')
+            await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+            await cdp.wait_for('!document.querySelector(".studio-summary-preview")')
             await cdp.evaluate('document.querySelector("[data-testid=stMain]").scrollTop=0')
             history_source=await cdp.evaluate(visible_editor+'.getValue()')
             await cdp.evaluate(visible_editor+'.session.markUndoGroup();'+visible_editor+'.navigateFileEnd();'+visible_editor+'.insert("\\n# history across topics");'+visible_editor+'.session.markUndoGroup()')
             await cdp.evaluate('Array.from(document.querySelectorAll("label[data-baseweb=radio]")).find(label=>label.textContent.trim()==="\u5e74\u5ea6\uff0f\u6708\u4efd\u8207\u689d\u4ef6\u7d71\u8a08").click()')
             await cdp.wait_for('!!document.querySelector(".st-key-statistics_left")')
             assert await cdp.evaluate('document.querySelectorAll("[data-testid=stMetric]").length') == 6
-            assert await cdp.evaluate('document.querySelectorAll(".st-key-history_records .stButton>button:not([data-summary-pin])").length') == 5
+            assert await cdp.evaluate('document.querySelectorAll(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])").length') == 5
             table_frame = 'Array.from(document.querySelectorAll("iframe")).find(frame=>frame.getBoundingClientRect().width>0 && frame.contentDocument.querySelector("thead"))'
             await cdp.wait_for(table_frame+'?.contentDocument.querySelector("tbody tr") !== undefined')
             await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
@@ -720,8 +923,8 @@ async def check():
                 assert await cdp.evaluate('new URL(location.href).searchParams.has("theme")') is False
             print('Reopen base URL: OLED and light both persist without URL theme or prior Streamlit session')
             await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&compare=1&view=statistics')
-            await cdp.wait_for('document.querySelectorAll("[data-summary-pin]").length===10')
-            pins='document.querySelectorAll("[data-summary-pin]")'
+            await cdp.wait_for('document.querySelectorAll("[data-history-delete]").length===10')
+            pins='document.querySelectorAll(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])")'
             await cdp.click_element(pins+'[0]')
             await cdp.click_element(pins+'[1]')
             await cdp.wait_for('document.querySelectorAll(".studio-summary-comparison .studio-summary-preview").length===2')
@@ -749,9 +952,9 @@ async def check():
                 await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='a',code='KeyA',windowsVirtualKeyCode=65,modifiers=2)
                 await cdp.call('Input.insertText',text=value)
             assert await cdp.evaluate('document.querySelector(".studio-brand-inline span").textContent') == 'strategy.py'
-            assert await cdp.evaluate('document.querySelectorAll("[data-summary-pin]").length') == 10
+            assert await cdp.evaluate('document.querySelectorAll("[data-history-delete]").length') == 10
             await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.trim()==="\u5132\u5b58")')
-            await cdp.wait_for('document.querySelector(".studio-brand-inline span").textContent === "alternate.py" && document.querySelectorAll("[data-summary-pin]").length===5')
+            await cdp.wait_for('document.querySelector(".studio-brand-inline span").textContent === "alternate.py" && document.querySelectorAll("[data-history-delete]").length===5')
             await cdp.wait_for('document.querySelector(".studio-history-title").textContent.includes("50")')
             await cdp.click_element('Array.from(document.querySelectorAll("label[data-baseweb=radio]")).find(label=>label.textContent.trim()==="\u56de\u6e2c\u5de5\u4f5c\u5340\u8207\u7e3e\u6548")')
             await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).some(f=>f.getBoundingClientRect().width>0 && f.contentWindow.ace?.edit("editor").getValue().includes("value = 88"))')
@@ -762,7 +965,7 @@ async def check():
             await cdp.evaluate('window.__qaBeforeReload=true')
             await cdp.call('Page.reload')
             await cdp.wait_for('window.__qaBeforeReload === undefined')
-            await cdp.wait_for('document.querySelector(".studio-brand-inline span")?.textContent === "alternate.py" && document.querySelectorAll("[data-summary-pin]").length===5')
+            await cdp.wait_for('document.querySelector(".studio-brand-inline span")?.textContent === "alternate.py" && document.querySelectorAll("[data-history-delete]").length===5')
             await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).some(f=>f.getBoundingClientRect().width>0 && f.contentWindow.ace?.edit("editor").getValue().includes("value = 88"))')
             await cdp.click('.st-key-source_settings button')
             await cdp.wait_for('!!document.querySelector(".st-key-workspace_path_draft input")')
@@ -798,10 +1001,12 @@ async def check():
             await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
             await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
             async def switch_mode(mode):
-                await cdp.click_element('Array.from(document.querySelectorAll(".st-key-history_mode label[data-baseweb=radio]")).find(label=>label.textContent.trim()==='+json.dumps(mode)+')')
+                await cdp.click(".st-key-history_mode label[data-baseweb=checkbox]")
+                await cdp.wait_for('window.__backtestExecutionMode==='+json.dumps(mode)+' && document.querySelector(".st-key-execution_mode input[type=checkbox]").checked==='+str(mode=='long').lower())
+                await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).filter(f=>f.contentWindow.__backtestEditorId).length===5 && Array.from(document.querySelectorAll("iframe")).filter(f=>f.contentWindow.__backtestEditorId).every(f=>f.contentDocument.getElementById("inline-mode-label").textContent==='+json.dumps(mode)+')')
             await switch_mode('long')
             await cdp.wait_for(profit_value+'==="9,001" && '+loss_value+'==="0" && '+dd_value+'==="1"')
-            await cdp.click_element('document.querySelectorAll(".st-key-history_records .stButton>button:not([data-summary-pin])")[1]')
+            await cdp.click_element('document.querySelectorAll(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])")[1]')
             await cdp.wait_for(profit_value+'==="9,000"')
             await switch_mode('short');await cdp.wait_for(profit_value+'==="1,001"')
             await switch_mode('long');await cdp.wait_for(profit_value+'==="9,000"')
@@ -812,8 +1017,49 @@ async def check():
             await cdp.wait_for('location.href === "about:blank"')
             await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
             await cdp.wait_for('document.querySelector(".st-key-metric_LossBelowThreshold")?.textContent.includes("-3%") && document.querySelector(".st-key-metric_DrawdownEpisodes")?.textContent.includes("-15%")')
+            await cdp.wait_for('!!document.querySelector("[data-qa-executions]")')
             assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions')=='0'
             print('History modes: short/long cards, all views and six metrics follow selected run; per-mode selection remembered; thresholds survive reopening without a backtest')
+            await cdp.wait_for('document.querySelectorAll("[data-history-mark]").length===2')
+            marked_id=await cdp.evaluate('document.querySelectorAll("[data-history-card]")[1].__summaryItem.id')
+            await cdp.mark_history_card(1)
+            await cdp.wait_for('document.querySelectorAll("[data-history-card]")[1]?.dataset.historyMarked==="true" && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+            assert await cdp.evaluate(profit_value+'==="1,001" && !document.querySelector(".studio-summary-preview")')
+            assert await cdp.evaluate('getComputedStyle(document.querySelectorAll("[data-history-card]")[1]).backgroundColor==="rgb(214, 166, 109)"')
+            assert next(item for item in load_snapshot(mode_snapshot,include_bars=False)['history'] if item['created_at']==marked_id)['marked']
+            image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+            (output/'history-orange-mark.png').write_bytes(base64.b64decode(image['data']))
+            await cdp.call('Page.reload')
+            await cdp.wait_for('document.querySelectorAll("[data-history-card]")[1]?.dataset.historyMarked==="true" && !!document.querySelector("[data-qa-executions]")')
+            assert await cdp.evaluate(profit_value+'==="1,001"')
+            await cdp.mark_history_card(0)
+            await cdp.wait_for('document.querySelectorAll("[data-history-card]")[0]?.dataset.historyMarked==="true" && document.querySelectorAll("[data-history-card]")[1]?.dataset.historyMarked==="false"')
+            assert sum(bool(item.get('marked')) for item in load_snapshot(mode_snapshot,include_bars=False)['history'])==1
+            await cdp.mark_history_card(0)
+            await cdp.wait_for('document.querySelectorAll("[data-history-card]")[1]?.dataset.historyMarked==="false" && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+            assert len(load_snapshot(mode_snapshot,include_bars=False)['history'])==4
+            print('History marks: pin sits to right of X; orange fill persists after reload; unmark keeps selection, results and retention unchanged')
+            await cdp.wait_for('document.querySelectorAll("[data-history-delete]").length===2')
+            shared_file=mode_snapshot.parent/load_snapshot(mode_snapshot,include_bars=False)['bars_file']
+            removed_id=await cdp.evaluate('document.querySelector(".st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])").__summaryItem.id')
+            await cdp.delete_history_card()
+            await cdp.wait_for(profit_value+'==="1,000" && document.querySelectorAll("[data-history-delete]").length===1')
+            assert removed_id not in [item['created_at'] for item in load_snapshot(mode_snapshot,include_bars=False)['history']]
+            assert shared_file.exists()
+            await cdp.delete_history_card()
+            await cdp.wait_for('document.querySelectorAll("[data-history-delete]").length===0 && !document.querySelector(".studio-summary-preview")')
+            await switch_mode('long')
+            await cdp.wait_for('document.querySelectorAll("[data-history-delete]").length===2 && '+profit_value+'==="9,001"')
+            assert shared_file.exists()
+            for remaining in [1,0]:
+                await cdp.delete_history_card()
+                await cdp.wait_for('document.querySelectorAll("[data-history-delete]").length==='+str(remaining)+' && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+            assert load_snapshot(mode_snapshot)['history']==[]
+            assert not shared_file.exists()
+            await cdp.call('Page.reload')
+            await cdp.wait_for('!!document.querySelector("[data-qa-executions]") && document.querySelectorAll("[data-history-delete]").length===0')
+            assert load_snapshot(mode_snapshot)['history']==[]
+            print('History deletion: X removes one result without opening summary; selection fallback, cross-mode shared bars and empty history survive reload')
             for row_count in [17, 25, 201, 202, 2127]:
                 await cdp.call('Page.navigate', url=f'http://127.0.0.1:18502/?table_rows={row_count}')
                 height_frame='Array.from(document.querySelectorAll("iframe")).find(frame=>frame.contentDocument.querySelector("#scroll"))'
@@ -850,6 +1096,7 @@ async def check():
                         await cdp.wait_for(height_frame+'.contentDocument.querySelectorAll("tbody tr").length === 100')
                         await cdp.wait_for(full_height_check)
             print('Tables: 201 total rows expand; 202 / 2,127 total rows paginate; 50 / 100 / last 27 rows fully expand without vertical scrollbars')
+            await self_check_editor_persistence(cdp,alternate_strategy)
             # Inspect both fixed product themes at desktop and mobile widths.
             fragment = Path(__file__).with_name('design').joinpath('backtest-studio.html').read_text(encoding='utf-8')
             preview = temporary/'preview.html'
@@ -868,7 +1115,7 @@ async def check():
         except BaseException:
             if cdp:
                 try:
-                    print('Browser diagnostic:', json.dumps(await cdp.evaluate('({url:location.href,text:document.body.innerText.slice(-1800)})'),ensure_ascii=True))
+                    print('Browser diagnostic:', json.dumps(await cdp.evaluate('({url:location.href,text:document.body.innerText.slice(-1800),historyGlobal:window.__backtestHistoryMode,modeChanging:window.__backtestModeChanging,modeChecked:document.querySelector(".st-key-execution_mode input[type=checkbox]")?.checked,modeGlobal:window.__backtestExecutionMode,modeButtons:Array.from(document.querySelectorAll("[data-editor-mode]")).map(b=>[b.dataset.editorMode,b.getAttribute("aria-pressed")])})'),ensure_ascii=True))
                     image = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=True)
                     (output/'failure.png').write_bytes(base64.b64decode(image['data']))
                 except BaseException:
