@@ -294,6 +294,73 @@ async def self_check_editor_persistence(cdp, strategy):
     print('Editor persistence: five floating tabs retain independent drafts/undo/folds/cursor/scroll and geometry; both icons, Ctrl+S, Esc, F5 and reopening passed')
 
 
+async def check_design_options(cdp, output):
+    from theme_options import COLOR_SCHEMES, UI_STYLES, geometry
+    from ui import palette
+
+    async def choose(key, label):
+        await cdp.click('.st-key-'+key+' [data-baseweb=select]')
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(o=>o.textContent.trim()==='+json.dumps(label)+')')
+
+    for mode, label in [('light', '淺色'), ('oled', 'OLED 深色')]:
+        await cdp.choose_appearance(label)
+        for style, name in UI_STYLES.items():
+            await cdp.click('.st-key-source_settings [data-testid=stPopoverButton]')
+            await choose('ui_style_draft', name)
+            await choose('color_scheme_draft', COLOR_SCHEMES['warm'])
+            await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.trim()==="儲存")')
+            await cdp.wait_for('!!document.querySelector("[data-studio-style='+style+'][data-studio-color=warm]")')
+            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-editor_toolbar [data-testid=stFormSubmitButton] button")).borderRadius') == geometry(style)['button-radius']
+            await cdp.evaluate('document.querySelector(".st-key-source_settings [data-testid=stPopoverButton]").click()')
+            await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody]")')
+            await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).some(f=>f.contentWindow.__backtestEditorId && f.contentDocument.documentElement.dataset.uiStyle==='+json.dumps(style)+')')
+            screenshot = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)
+            (output/f'live-{style}-{mode}.png').write_bytes(base64.b64decode(screenshot['data']))
+    for color, name in COLOR_SCHEMES.items():
+        await cdp.click('.st-key-source_settings [data-testid=stPopoverButton]')
+        await choose('color_scheme_draft', name)
+        await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.trim()==="儲存")')
+        await cdp.wait_for('!!document.querySelector("[data-studio-color='+color+']")')
+        await cdp.evaluate('document.querySelector(".st-key-source_settings [data-testid=stPopoverButton]").click()')
+        await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody]")')
+        await cdp.wait_for('document.querySelector(".js-plotly-plot")?._fullLayout.paper_bgcolor==='+json.dumps(palette('oled', color)['surface']))
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!document.querySelector("[data-studio-color=indigo][data-studio-style=dock][data-studio-appearance=oled]")')
+    await cdp.call('Page.navigate',url='about:blank')
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await cdp.wait_for('!!document.querySelector("[data-studio-color=indigo][data-studio-style=dock][data-studio-appearance=oled]")')
+    assert await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    await cdp.call('Emulation.setDeviceMetricsOverride', width=375, height=1100, deviceScaleFactor=1, mobile=False)
+    await asyncio.sleep(.3)
+    assert await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    print('Design settings: five live styles in light/OLED; four chart palettes; saved settings survive refresh and reopening')
+
+
+async def check_dropdown_keyboard(cdp, appearance):
+    await cdp.click('.st-key-appearance_control [data-baseweb=select]')
+    await cdp.call('Input.dispatchMouseEvent', type='mouseMoved', x=5, y=5)
+    active = 'document.querySelector(".st-key-appearance_control input[role=combobox]").getAttribute("aria-activedescendant")'
+    await cdp.evaluate('document.querySelector(".st-key-appearance_control input[role=combobox]").focus()')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='ArrowDown',code='ArrowDown',windowsVirtualKeyCode=40)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='ArrowDown',code='ArrowDown',windowsVirtualKeyCode=40)
+    await cdp.wait_for(active)
+    await asyncio.sleep(.15)
+    previous = await cdp.evaluate(active)
+    moves = [('ArrowUp',38),('ArrowDown',40)] if previous.endswith('-1') else [('ArrowDown',40),('ArrowUp',38)]
+    for key, number in moves:
+        previous = await cdp.evaluate(active)
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',key=key,code=key,windowsVirtualKeyCode=number)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',key=key,code=key,windowsVirtualKeyCode=number)
+        await cdp.wait_for(active+' && '+active+'!=='+json.dumps(previous))
+        focused = 'document.getElementById('+active+').closest("[role=option]")'
+        await cdp.wait_for(focused+'?.dataset.studioOptionFocus==="true"')
+        expected = 'rgb(53, 46, 36)' if appearance=='oled' else 'rgb(228, 218, 203)'
+        assert await cdp.evaluate('getComputedStyle('+focused+').backgroundColor')==expected
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    print('Dropdown keyboard:',appearance,'ArrowDown / ArrowUp keep the active option visibly highlighted')
+
+
 async def check_search_replace(cdp, floating=False):
     frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
     editor=frame+'.contentWindow.ace.edit("editor")'
@@ -402,7 +469,7 @@ async def self_check_editor_workflow(cdp, strategy):
     await cdp.evaluate('document.querySelector("[data-editor-window] header>button").click()')
     assert await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')>1400
     await cdp.evaluate('document.querySelector("[data-editor-window] header>button").click()')
-    assert abs(await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')-1000)<12
+    assert abs(await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().width')-1000)<12, await cdp.evaluate('document.querySelector("[data-editor-window]").getBoundingClientRect().toJSON()')
     # Change all five frames and submit immediately from the focused editor.
     # The real form must receive even hidden tabs' latest values.
     await cdp.evaluate('Array.from(document.querySelectorAll("iframe")).filter(f=>f.contentWindow.__backtestEditorId).forEach(f=>{const w=f.contentWindow,name=f.contentDocument.getElementById("label").textContent;w.ace.edit("editor").setValue("class "+name+":\\n    value = 19",-1)})')
@@ -711,8 +778,11 @@ async def check():
             await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1200, deviceScaleFactor=1, mobile=False)
             await cdp.wait_for('document.body.innerText.includes("\u7b56\u7565\u56de\u6e2c\u5de5\u4f5c\u5340") && document.querySelectorAll("[data-testid=stMetric]").length===6')
             await cdp.wait_for('document.querySelectorAll("[data-resizable-layout=workspace]>.studio-panel-resizer").length===1')
+            if '--design-options-only' in sys.argv:
+                await check_design_options(cdp, output)
+                return
             await cdp.wait_for('!!document.querySelector("[data-history-delete]")')
-            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(24, 35, 55)"')
+            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(48, 44, 38)"')
             assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p");return t.getBoundingClientRect().width===38 && t.getBoundingClientRect().height===22 && getComputedStyle(p,"::after").content===\'"short"\'})()')
             await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
             await cdp.evaluate('document.activeElement?.blur()')
@@ -762,7 +832,7 @@ async def check():
             await cdp.wait_for('!!document.querySelector("[data-testid=stPopoverBody] input")')
             await cdp.evaluate('Promise.all(document.querySelector("[data-testid=stPopoverBody]").getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{}))).then(()=>true)')
             await cdp.wait_for('getComputedStyle(document.querySelector("[data-testid=stPopoverBody]")).opacity === "1"')
-            assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stPopoverBody]").firstElementChild).backgroundColor') == 'rgb(255, 255, 255)'
+            assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stPopoverBody]").firstElementChild).backgroundColor') == 'rgb(255, 254, 250)'
             assert await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] input")).some(input=>input.value.endsWith("strategy.py"))')
             assert await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] input")).some(input=>input.value.endsWith("latest.pkl"))')
             assert await cdp.evaluate('document.querySelector(".st-key-history_limit_draft input").type') == 'number'
@@ -817,12 +887,13 @@ async def check():
             for appearance, label in [('light', '\u6dfa\u8272'), ('oled', 'OLED \u6df1\u8272')]:
                 await cdp.choose_appearance(label)
                 await cdp.wait_for(f'!!document.querySelector("[data-studio-appearance={appearance}]")')
-                expected = 'rgb(0, 0, 0)' if appearance == 'oled' else 'rgb(244, 246, 250)'
+                expected = 'rgb(0, 0, 0)' if appearance == 'oled' else 'rgb(243, 240, 233)'
                 assert await cdp.evaluate('getComputedStyle(document.querySelector(".stApp")).backgroundColor') == expected
                 await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
-                expected_button = 'rgb(156, 172, 195)' if appearance == 'oled' else 'rgb(82, 111, 152)'
+                expected_button = 'rgb(201, 179, 147)' if appearance == 'oled' else 'rgb(119, 101, 79)'
                 await cdp.wait_for('getComputedStyle(Array.from(document.querySelectorAll("button")).find(button=>button.textContent.trim()==="\u57f7\u884c\u56de\u6e2c")).backgroundColor==='+json.dumps(expected_button))
                 assert await cdp.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                await check_dropdown_keyboard(cdp, appearance)
                 tooltip_target = 'document.querySelector(".st-key-execution_mode [data-testid=stTooltipHoverTarget]")'
                 await cdp.evaluate('('+tooltip_target+').scrollIntoView({block:"center"})')
                 await asyncio.sleep(.2)
@@ -833,20 +904,20 @@ async def check():
                 await cdp.wait_for('!!document.querySelector("[data-testid=stTooltipContent]")')
                 assert await cdp.evaluate('document.querySelector("[data-testid=stTooltipContent]").textContent.includes("StrategyConfig.mode")')
                 if appearance == 'light':
-                    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent]").parentElement).backgroundColor') == 'rgb(255, 255, 255)'
-                    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent] p")).color') == 'rgb(24, 35, 55)'
+                    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent]").parentElement).backgroundColor') == 'rgb(255, 254, 250)'
+                    assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent] p")).color') == 'rgb(48, 44, 38)'
                 image = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)
                 (output/f'app-tooltip-{appearance}.png').write_bytes(base64.b64decode(image['data']))
                 await cdp.call('Input.dispatchMouseEvent', type='mouseMoved', x=5, y=5)
                 heading_help = 'document.querySelector(".st-key-workspace_right [data-testid=stTooltipHoverTarget]")'
-                assert await cdp.evaluate('getComputedStyle('+heading_help+'.querySelector("svg")).fill') == ('rgb(243, 246, 252)' if appearance=='oled' else 'rgb(24, 35, 55)')
+                assert await cdp.evaluate('getComputedStyle('+heading_help+'.querySelector("svg")).fill') == ('rgb(244, 239, 230)' if appearance=='oled' else 'rgb(48, 44, 38)')
                 assert await cdp.evaluate('getComputedStyle('+heading_help+',"::after").content')=='"?"'
                 await cdp.evaluate(heading_help+'.scrollIntoView({block:"center"})')
                 point=await cdp.evaluate('(()=>{const r='+heading_help+'.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
                 await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
                 await cdp.wait_for('document.querySelector("[data-testid=stTooltipContent]")?.textContent.includes("\u56de\u64a4")')
-                assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent]").parentElement).backgroundColor') == ('rgb(8, 10, 14)' if appearance=='oled' else 'rgb(255, 255, 255)')
-                assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent] p")).color') == ('rgb(243, 246, 252)' if appearance=='oled' else 'rgb(24, 35, 55)')
+                assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent]").parentElement).backgroundColor') == ('rgb(13, 12, 9)' if appearance=='oled' else 'rgb(255, 254, 250)')
+                assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent] p")).color') == ('rgb(244, 239, 230)' if appearance=='oled' else 'rgb(48, 44, 38)')
                 assert await cdp.evaluate('getComputedStyle(document.querySelector("[data-testid=stTooltipContent]")).filter') == 'none'
                 assert await cdp.evaluate('(()=>{for(let node=document.querySelector("[data-testid=stTooltipContent]");node&&node!==document.body;node=node.parentElement){if(Number(getComputedStyle(node).opacity)<1)return false;}return true;})()')
                 image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
@@ -857,7 +928,7 @@ async def check():
             if '--appearance-only' in sys.argv:
                 return
             await cdp.wait_for('!!document.querySelector(".js-plotly-plot")?._fullLayout')
-            assert await cdp.evaluate('document.querySelector(".js-plotly-plot")._fullLayout.paper_bgcolor') == '#080a0e'
+            assert await cdp.evaluate('document.querySelector(".js-plotly-plot")._fullLayout.paper_bgcolor') == '#0d0c09'
             restored=await cdp.evaluate(measure)
             print('Panel restore:',json.dumps({'before':centered,'after':restored}))
             expected_ratio=centered['left']/(centered['left']+centered['right'])
@@ -897,7 +968,7 @@ async def check():
             await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
             image = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=True)
             (output/'app-table-light.png').write_bytes(base64.b64decode(image['data']))
-            assert await cdp.evaluate('getComputedStyle('+table_frame+'.contentDocument.querySelector("th")).backgroundColor') == 'rgb(230, 238, 251)'
+            assert await cdp.evaluate('getComputedStyle('+table_frame+'.contentDocument.querySelector("th")).backgroundColor') == 'rgb(238, 231, 218)'
             assert await cdp.evaluate('getComputedStyle('+table_frame+'.contentDocument.querySelector("th button")).textAlign') == 'center'
             assert await cdp.evaluate('getComputedStyle('+table_frame+'.contentDocument.querySelector("td")).borderRightStyle') == 'dashed'
             annual_frame=table_frame

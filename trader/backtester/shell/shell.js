@@ -217,10 +217,21 @@
       if(button){event.preventDefault();event.stopPropagation();button.click();button.focus();}
     }
   }
+  function highlightActiveOption(){
+    const active=new Set();
+    for(const input of doc.querySelectorAll('[aria-activedescendant]')){
+      const target=doc.getElementById(input.getAttribute('aria-activedescendant'));
+      const option=target?.closest('[role="option"]');if(option)active.add(option);
+    }
+    for(const option of doc.querySelectorAll('[data-studio-option-focus="true"]')){
+      if(!active.has(option))delete option.dataset.studioOptionFocus;
+    }
+    for(const option of active){if(option.dataset.studioOptionFocus!=='true')option.dataset.studioOptionFocus='true';}
+  }
   function bind(){
     const doc=parent.document,header=doc.querySelector('.st-key-global_header');
     if(popup&&activeCard&&!doc.contains(activeCard))closePreview();
-    bindPreviews();updateStatus();broadcastMode();restoreEditorTab();parent.__backtestFloatingEditor?.progress?.();
+    bindPreviews();updateStatus();broadcastMode();restoreEditorTab();highlightActiveOption();parent.__backtestFloatingEditor?.progress?.();
     const nextModeControl=doc.querySelector('.st-key-execution_mode');
     if(nextModeControl!==modeControl){if(modeObserver)modeObserver.disconnect();modeControl=nextModeControl;if(modeControl){modeObserver=new MutationObserver(broadcastMode);modeObserver.observe(modeControl,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-checked','checked']});}}
     const running=doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running';
@@ -261,7 +272,7 @@
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
     parent.__backtestLatestSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...parent.__backtestLatestSummary},'*'));
-    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
+    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
   window.addEventListener('pagehide',()=>{closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});

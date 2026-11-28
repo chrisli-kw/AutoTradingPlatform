@@ -7,6 +7,7 @@ import math
 from threading import RLock
 
 from data import ROOT
+from theme_options import COLOR_SCHEMES, UI_STYLES
 
 PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
 _LOCK = RLock()
@@ -16,7 +17,7 @@ def _load_preferences():
     try:
         values = json.loads(PREFERENCES_PATH.read_text(encoding='utf-8'))
         result = {key: value for key, value in values.items()
-                if key in ('workspace_path', 'snapshot_path', 'appearance') and isinstance(value, str) and value.strip()}
+                if key in ('workspace_path', 'snapshot_path', 'appearance', 'color_scheme', 'ui_style') and isinstance(value, str) and value.strip()}
         limit = values.get('history_limit')
         if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
             result['history_limit'] = limit
@@ -45,13 +46,18 @@ def load_risk_thresholds():
 
 
 def save_application_settings(workspace, snapshot, history_limit, engine_settings, appearance,
-                              loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+                              loss_threshold_pct=1.5, drawdown_threshold_pct=-10., color_scheme=None, ui_style=None):
     """Save the settings form together; restore engine settings if preferences fail."""
     import engine_runtime
     if isinstance(history_limit, bool) or not isinstance(history_limit, int) or not 1 <= history_limit <= 100:
         raise ValueError('保存回測次數必須是 1–100 的整數')
     if appearance not in ('light', 'oled'):
         raise ValueError('appearance must be light or oled')
+    design = load_design_preferences()
+    color_scheme = design['color_scheme'] if color_scheme is None else color_scheme
+    ui_style = design['ui_style'] if ui_style is None else ui_style
+    if color_scheme not in COLOR_SCHEMES or ui_style not in UI_STYLES:
+        raise ValueError('無效的配色或按鈕／邊界風格')
     if (isinstance(loss_threshold_pct, bool) or not isinstance(loss_threshold_pct, (int, float))
             or not math.isfinite(loss_threshold_pct) or not 0 < loss_threshold_pct <= 100):
         raise ValueError('虧損門檻必須大於 0 且不超過 100%')
@@ -73,6 +79,7 @@ def save_application_settings(workspace, snapshot, history_limit, engine_setting
         try:
             _write_preferences({**_load_preferences(), 'workspace_path': str(workspace), 'snapshot_path': str(snapshot),
                                 'history_limit': history_limit, 'appearance': appearance,
+                                'color_scheme': color_scheme, 'ui_style': ui_style,
                                 'loss_threshold_pct': float(loss_threshold_pct), 'drawdown_threshold_pct': float(drawdown_threshold_pct)})
         except Exception:
             if changed:
@@ -87,6 +94,12 @@ def save_application_settings(workspace, snapshot, history_limit, engine_setting
 def load_appearance():
     appearance = _load_preferences().get('appearance')
     return appearance if appearance in ('light', 'oled') else 'light'
+
+
+def load_design_preferences():
+    values = _load_preferences()
+    return {'color_scheme': values.get('color_scheme') if values.get('color_scheme') in COLOR_SCHEMES else 'warm',
+            'ui_style': values.get('ui_style') if values.get('ui_style') in UI_STYLES else 'floating'}
 
 
 def save_appearance(appearance):

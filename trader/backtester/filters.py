@@ -164,39 +164,65 @@ def apply_filters(frame, conditions, match='AND'):
     return frame.loc[mask]
 
 
+def remembered_widget(widget, label, *args, key, **kwargs):
+    """Keep a session draft independent of Streamlit's widget cleanup on navigation."""
+    import streamlit as st
+    drafts = st.session_state.setdefault('_filter_widget_drafts', {})
+    if key not in st.session_state and key in drafts:
+        value = drafts[key]
+        kind = getattr(widget, '__name__', '')
+        options = kwargs.get('options', args[0] if args else [])
+        if kind == 'multiselect':
+            value = [item for item in value if item in options]
+        valid = kind not in ('selectbox', 'radio') or value in options
+        if valid:
+            st.session_state[key] = value
+            kwargs.pop('value', None)
+            kwargs.pop('default', None)
+    def remember():
+        st.session_state.setdefault('_filter_widget_drafts', {})[key] = st.session_state[key]
+    value = widget(label, *args, key=key, on_change=remember, **kwargs)
+    drafts[key] = value
+    return value
+
+
 def render_filters(frame, key):
     """Render typed condition rows. Return a cache/selection token with the view."""
     import streamlit as st
     def clear():
         st.session_state[key+'_epoch'] = st.session_state.get(key+'_epoch', 0)+1
+        drafts = st.session_state.get('_filter_widget_drafts', {})
+        for widget_key in list(drafts):
+            if widget_key.startswith(key+':'):
+                drafts.pop(widget_key)
     prefix = f"{key}:{st.session_state.get(key+'_epoch', 0)}"
     conditions, match = [], 'AND'
     with st.expander('欄位條件篩選'):
-        enabled = st.toggle('啟用條件篩選', key=prefix+':enabled',
+        enabled = remembered_widget(st.toggle, '啟用條件篩選', key=prefix+':enabled',
                             help='可設定多欄位或同欄位多條件。只篩選顯示資料，不重算指標。空白條件值不套用；空字串請使用專用運算子。')
         if enabled:
-            match_label = st.radio('條件組合', ['全部符合（AND）', '任一符合（OR）'], horizontal=True, key=prefix+':match')
+            match_label = remembered_widget(st.radio, '條件組合', ['全部符合（AND）', '任一符合（OR）'], horizontal=True, key=prefix+':match')
             match = 'AND' if match_label.startswith('全部') else 'OR'
-            count = st.number_input('條件數量', min_value=1, max_value=20, value=1, step=1, key=prefix+':count')
+            count = remembered_widget(st.number_input, '條件數量', min_value=1, max_value=20, value=1, step=1, key=prefix+':count')
             for index in range(int(count)):
                 row = f'{prefix}:{index}'
                 left, right = st.columns(2)
-                field = left.selectbox(f'條件 {index+1} 欄位', frame.columns.tolist(), key=row+':field')
+                field = remembered_widget(left.selectbox, f'條件 {index+1} 欄位', frame.columns.tolist(), key=row+':field')
                 kind = field_kind(frame[field])
-                op = right.selectbox(f'運算子 · {kind}', operators(kind), key=row+':op:'+kind)
+                op = remembered_widget(right.selectbox, f'運算子 · {kind}', operators(kind), key=row+':op:'+kind)
                 condition = dict(field=field, op=op)
                 if op not in (*NULL_OPS, '為空字串', '非空字串'):
                     help_text = ('日期可輸入 YYYY-MM-DD；等於日期會匹配整天，介於的結束日期包含當天。時間可輸入 YYYY-MM-DD HH:mm:ss；未填時區時採欄位時區。'
                                  if kind == 'datetime' else '文字區分大小寫；包含會直接比較文字。清單以逗號分隔，含逗號的單一值請加雙引號。'
                                  if kind == 'str' else '整數不接受小數部分；清單以逗號分隔。')
                     if kind == 'bool':
-                        value = st.selectbox(f'條件 {index+1} 值', ['true', 'false'], key=row+':value:bool')
+                        value = remembered_widget(st.selectbox, f'條件 {index+1} 值', ['true', 'false'], key=row+':value:bool')
                     else:
-                        value = st.text_input(f'條件 {index+1} 值', key=row+':value:'+kind, help=help_text,
+                        value = remembered_widget(st.text_input, f'條件 {index+1} 值', key=row+':value:'+kind, help=help_text,
                                               placeholder='2026-01-01 09:00:00' if kind == 'datetime' else '輸入條件值')
                     condition['value'] = value
                     if op == '介於':
-                        condition['upper'] = st.text_input(f'條件 {index+1} 上限', key=row+':upper:'+kind, help=help_text)
+                        condition['upper'] = remembered_widget(st.text_input, f'條件 {index+1} 上限', key=row+':upper:'+kind, help=help_text)
                     if not (str(value) if kind == 'str' else str(value).strip()) or (op == '介於' and not condition.get('upper', '').strip()):
                         continue
                 conditions.append(condition)

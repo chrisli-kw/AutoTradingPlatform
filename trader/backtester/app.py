@@ -2,6 +2,8 @@
 from layout_shell import pinned_header
 from split_layout import resizable_panels
 from ui import inject_theme, dataframe, format_summary_value
+from theme_options import COLOR_SCHEMES, UI_STYLES
+from preferences import load_design_preferences
 from code_editor import strategy_editor
 from worker import BacktestWorker
 from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
@@ -274,6 +276,9 @@ def render_diagnostics():
 
 TOPICS = ['回測工作區與績效', '年度／月份與條件統計', '交易與 KBar 分析']
 TOPIC_IDS = ['workspace', 'statistics', 'trades']
+for setting, value in load_design_preferences().items():
+    st.session_state.setdefault('studio_'+setting, value)
+    st.session_state.setdefault(setting+'_draft', st.session_state['studio_'+setting])
 APPEARANCES = {'light': '淺色', 'oled': 'OLED 深色'}
 # Session state is recreated on browser refresh. Keep these display choices
 # in the URL so they are available before the first widget/chart is rendered.
@@ -353,7 +358,8 @@ def apply_application_settings():
             dict(account_name=st.session_state['engine_account'], start_date=st.session_state['engine_start'],
                  end_date=st.session_state['engine_end'], data_path=st.session_state['engine_data']),
             'oled' if st.session_state['appearance'] == APPEARANCES['oled'] else 'light',
-            loss_threshold_pct=st.session_state['loss_threshold_draft'], drawdown_threshold_pct=st.session_state['drawdown_threshold_draft'])
+            loss_threshold_pct=st.session_state['loss_threshold_draft'], drawdown_threshold_pct=st.session_state['drawdown_threshold_draft'],
+            color_scheme=st.session_state['color_scheme_draft'], ui_style=st.session_state['ui_style_draft'])
     except Exception as error:
         st.session_state['_settings_error'] = f'設定未儲存，保留目前設定：{error}'
         return
@@ -362,6 +368,8 @@ def apply_application_settings():
     st.session_state['workspace_path'] = str(workspace)
     st.session_state['snapshot_path'] = str(snapshot)
     st.session_state['history_limit'] = limit
+    st.session_state['studio_color_scheme'] = st.session_state['color_scheme_draft']
+    st.session_state['studio_ui_style'] = st.session_state['ui_style_draft']
     st.session_state['loss_threshold_pct'] = st.session_state['loss_threshold_draft']
     st.session_state['drawdown_threshold_pct'] = st.session_state['drawdown_threshold_draft']
     st.session_state.pop('_settings_error', None)
@@ -435,6 +443,8 @@ with st.container(key='global_header'):
                 except (OSError, ValueError, TypeError):
                     settings = dict(account_name='', start_date=None, end_date='today', data_path=None)
                 with st.form('application_settings', border=False, enter_to_submit=False):
+                    st.selectbox('UI 配色', list(COLOR_SCHEMES), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
+                    st.selectbox('按鈕與邊界風格', list(UI_STYLES), format_func=UI_STYLES.get, key='ui_style_draft')
                     st.text_input('策略工作區', key='workspace_path_draft')
                     st.text_input('本地快照', key='snapshot_path_draft')
                     st.number_input('保存回測次數', min_value=1, max_value=100, step=1, key='history_limit_draft',

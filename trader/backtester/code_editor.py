@@ -1,13 +1,22 @@
 """Offline Ace editor component; changes participate in Streamlit form submission."""
 from pathlib import Path
 import streamlit.components.v1 as components
+import streamlit as st
+from ui import palette
+from theme_options import geometry
 
 _editor = components.declare_component('backtest_strategy_editor', path=Path(__file__).with_name('editor'))
 
 
 def strategy_editor(name, source, revision, key, appearance=None, identity=None, saved_source=None, reset_token=''):
+    colors = palette(appearance or 'light')
+    editor_palette = {'bg': colors['surface'], 'panel': colors['soft'], 'fg': colors['foreground'],
+                      'muted': colors['muted'], 'line': colors['border'], 'modeoff': colors['border'], 'accent': colors['accent']}
+    style = st.session_state.get('studio_ui_style', 'floating')
+    editor_palette.update(geometry(style))
     result = _editor(code=source, revision=revision, label=name, height=500, key=key,
-                     appearance=appearance, editor_id=identity or key, saved_source=source if saved_source is None else saved_source, reset_token=reset_token, default=None)
+                     appearance=appearance, ui_style=style, editor_palette=editor_palette if appearance else None,
+                     editor_id=identity or key, saved_source=source if saved_source is None else saved_source, reset_token=reset_token, default=None)
     if isinstance(result, dict) and result.get('revision') == revision and isinstance(result.get('value'), str):
         return result['value']
     return source

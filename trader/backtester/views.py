@@ -5,7 +5,7 @@ import hashlib
 from data import build_chart, indicator_snapshot, normalize_bars, trade_window, trade_records
 from ui import style_figure, dataframe
 from chart_controls import chart_controls
-from filters import render_filters
+from filters import render_filters, remembered_widget
 
 
 def render_transactions(data, path):
@@ -21,14 +21,14 @@ def render_transactions(data, path):
                 if key.startswith('dates-'):
                     del st.session_state[key]
         st.button('顯示全部 K 線／清除選取', on_click=clear_trade, use_container_width=True)
-        profit_filter = st.radio('交易篩選', ['全部', '獲利', '虧損'], horizontal=True)
+        profit_filter = remembered_widget(st.radio, '交易篩選', ['全部', '獲利', '虧損'], horizontal=True, key='trade_profit_filter')
         filtered = records.copy()
         filtered.insert(0, '交易編號', range(len(records)))
         if profit_filter != '全部' and 'profit' in filtered:
             filtered = filtered.loc[filtered.profit > 0] if profit_filter == '獲利' else filtered.loc[filtered.profit < 0]
         filtered, filter_token = render_filters(filtered, 'trade_filters')
         with st.expander('交易欄位'):
-            columns = st.multiselect('明細欄位', filtered.columns.tolist(),
+            columns = remembered_widget(st.multiselect, '明細欄位', filtered.columns.tolist(), key='trade_display_fields',
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
                              hide_index=True, use_container_width=True,
@@ -74,25 +74,25 @@ def render_kbars(data, selected):
     st.subheader('KBar 與技術指標', help='選擇資料集、週期、商品與技術指標；交易選取會同步標示進出場。\n\n走勢圖支援同步游標、縮放與放大檢視。原始資料與欄位統計可依選定時間區間分析。')
     source_column, scale_column = st.columns(2)
     with source_column:
-        source = st.selectbox('資料集', sources, index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
+        source = remembered_widget(st.selectbox, '資料集', sources, key='kbar_source', index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
     if selected is not None and source != 'KBars_'+data['mode']:
         st.info('目前檢視另一資料集；交易標記來自原回測，該資料集可能不包含成交期間。')
     scales = data[source]
     with scale_column:
-        scale = st.selectbox('K 線週期', list(scales))
+        scale = remembered_widget(st.selectbox, 'K 線週期', list(scales), key=f'kbar_scale-{source}')
     frame = scales[scale]
     name = None
     if 'name' in frame:
         names = frame.name.dropna().unique().tolist()
         if selected is not None and 'name' in selected:
             selected_names = selected['name'].dropna().unique().tolist()
-            name = st.selectbox('交易商品', selected_names) if len(selected_names) > 1 else selected_names[0]
+            name = remembered_widget(st.selectbox, '交易商品', selected_names, key=f'kbar_trade_product-{source}-{scale}') if len(selected_names) > 1 else selected_names[0]
             selected = selected.loc[selected.name == name]
             if len(names) != 1 or names[0] != name:
                 frame = frame.loc[frame.name == name]
             st.caption(f"交易商品：{name} ｜ 疊加 {len(selected)} 筆交易")
         elif names:
-            name = st.selectbox('商品', names)
+            name = remembered_widget(st.selectbox, '商品', names, key=f'kbar_product-{source}-{scale}')
             if len(names) > 1:
                 frame = frame.loc[frame.name == name]
     if frame.empty:
@@ -109,7 +109,7 @@ def render_kbars(data, selected):
         st.error(str(error))
         return
 
-    topic = st.radio('KBar 檢視', ['走勢與進出場', '欄位研究'], horizontal=True, key='kbar_view')
+    topic = remembered_widget(st.radio, 'KBar 檢視', ['走勢與進出場', '欄位研究'], horizontal=True, key='kbar_view')
     if topic == '欄位研究':
         from research_ui import render_research
         research_fields = [c for c in schema if c not in ('Time', 'tTime', 'name')
@@ -124,7 +124,7 @@ def render_kbars(data, selected):
         return
     fields = [c for c in schema if c not in ['open', 'high', 'low', 'close', 'volume', 'Time', 'name']]
     numeric = [c for c in fields if pd.api.types.is_numeric_dtype(schema[c])]
-    indicators = st.multiselect('折線指標（各自使用獨立縱軸）', numeric,
+    indicators = remembered_widget(st.multiselect, '折線指標（各自使用獨立縱軸）', numeric,
                                default=[c for c in ['ATR', 'sma360'] if c in numeric], key=f'indicators-{source}-{scale}')
     settings = st.expander('圖表設定')
     identifiers = selected['交易編號'].astype(str).tolist() if selected is not None and '交易編號' in selected else []

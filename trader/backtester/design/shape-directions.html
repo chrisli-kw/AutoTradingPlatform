@@ -1,0 +1,230 @@
+<div id="backtest-shape-directions" class="viz-carousel" aria-label="暖白石墨五種形狀與邊界設計" data-previous-label="上一款" data-next-label="下一款">
+<section data-variant="精準細框" aria-label="精準細框設計"><div class="bt-product bt-warm bt-crisp" data-theme="light"></div></section>
+<section data-variant="柔圓浮層" aria-label="柔圓浮層設計" hidden><div class="bt-product bt-warm bt-floating" data-theme="light"></div></section>
+<section data-variant="內嵌工作台" aria-label="內嵌工作台設計" hidden><div class="bt-product bt-warm bt-inset" data-theme="light"></div></section>
+<section data-variant="留白分隔" aria-label="留白分隔設計" hidden><div class="bt-product bt-warm bt-open" data-theme="light"></div></section>
+<section data-variant="整合停靠" aria-label="整合停靠設計" hidden><div class="bt-product bt-warm bt-dock" data-theme="light"></div></section>
+</div>
+<style>
+#backtest-shape-directions{width:100%;font-family:Inter,"Segoe UI","Microsoft JhengHei",sans-serif}
+#backtest-shape-directions *{box-sizing:border-box}
+#backtest-shape-directions [hidden]{display:none!important}
+#backtest-shape-directions .bt-product{--p-bg:light-dark(#f2f5f9,#000);--p-paper:light-dark(#fff,#080c12);--p-soft:light-dark(#edf2f8,#101923);--p-fg:light-dark(#203148,#edf2fb);--p-muted:light-dark(#52647b,#becbdc);--p-line:light-dark(#879ab4,#52657d);--p-grid:light-dark(#d4deeb,#263648);--p-accent:light-dark(#526f94,#a4b6ce);--p-on:light-dark(#fff,#101a29);--p-amber:light-dark(#d8ad78,#d8ad78);--p-amber-fg:#322312;--p-green:light-dark(#208365,#6ed6b2);--p-red:light-dark(#c65c61,#f28e94);--p-violet:light-dark(#8a72be,#b398df);--p-orange:light-dark(#bb7b39,#e4b071);--p-cyan:light-dark(#278997,#72c6d2);--radius:8px;color-scheme:light;background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-line);border-radius:var(--radius);min-height:1020px;overflow:hidden;font-size:13px;line-height:1.5;font-weight:400}
+#backtest-shape-directions .bt-product[data-theme="oled"]{color-scheme:dark}
+#backtest-shape-directions .bt-warm{--p-bg:light-dark(#f3f0e9,#000);--p-paper:light-dark(#fffefa,#0d0c09);--p-soft:light-dark(#ece7dd,#1b1813);--p-fg:light-dark(#302c26,#f4efe6);--p-muted:light-dark(#665e52,#d0c5b4);--p-line:light-dark(#a49886,#756b5b);--p-grid:light-dark(#e0d8ca,#363025);--p-accent:light-dark(#77654f,#c9b393);--p-on:light-dark(#fffefa,#211d16);--radius:11px}
+#backtest-shape-directions .bt-terminal{--p-bg:light-dark(#eaf0f2,#000);--p-paper:light-dark(#fff,#060b0d);--p-soft:light-dark(#e7eff1,#101c20);--p-fg:light-dark(#173039,#eaf6f8);--p-muted:light-dark(#4d6670,#acc5ce);--p-line:light-dark(#748f99,#456772);--p-grid:light-dark(#cfdee3,#203c46);--p-accent:light-dark(#286f73,#7ec1c4);--p-on:light-dark(#fff,#071b1e);--radius:3px;font-family:"Segoe UI","Microsoft JhengHei",sans-serif}
+#backtest-shape-directions .bt-indigo{--p-bg:light-dark(#f1f0f7,#000);--p-paper:light-dark(#fff,#0c0a12);--p-soft:light-dark(#eeebf6,#1a1528);--p-fg:light-dark(#2d2844,#f0ecfc);--p-muted:light-dark(#625b79,#c6bddc);--p-line:light-dark(#9b90b6,#6b5f86);--p-grid:light-dark(#ded8eb,#332b43);--p-accent:light-dark(#6c6293,#c0afd9);--p-on:light-dark(#fff,#22172f);--radius:14px}
+#backtest-shape-directions button,#backtest-shape-directions select,#backtest-shape-directions input{font:inherit;color:inherit;min-width:0}
+#backtest-shape-directions button{cursor:pointer;white-space:nowrap}
+#backtest-shape-directions button:focus-visible,#backtest-shape-directions select:focus-visible{outline:2px solid var(--p-accent);outline-offset:2px}
+#backtest-shape-directions button:disabled{cursor:default}
+#backtest-shape-directions .bt-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--p-line);background:var(--p-paper)}
+#backtest-shape-directions .bt-brand{font-weight:500;white-space:nowrap;display:flex;align-items:center;gap:7px}
+#backtest-shape-directions .bt-brand i{width:20px;height:20px;color:var(--p-accent)}
+#backtest-shape-directions .bt-file{font-family:Consolas,monospace;color:var(--p-muted);font-size:11px}
+#backtest-shape-directions .bt-nav{display:flex;gap:3px;flex-wrap:wrap;flex:1}
+#backtest-shape-directions .bt-nav button{border:0;background:transparent;padding:8px 9px;border-radius:calc(var(--radius)*.65);font-size:12px}
+#backtest-shape-directions .bt-nav button[aria-selected="true"]{color:var(--p-accent);background:var(--p-soft);font-weight:500}
+#backtest-shape-directions .bt-theme{background:var(--p-paper);border:1px solid var(--p-line);border-radius:calc(var(--radius)*.6);padding:5px 7px;font-size:12px}
+#backtest-shape-directions .bt-icon{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--p-line);border-radius:calc(var(--radius)*.65);background:var(--p-paper);width:28px;height:28px;flex-shrink:0}
+#backtest-shape-directions .bt-icon i{width:15px;height:15px}
+#backtest-shape-directions .bt-sticky{padding:10px 14px 12px;background:var(--p-paper);border-bottom:1px solid var(--p-line)}
+#backtest-shape-directions .bt-history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+#backtest-shape-directions .bt-history-heading strong{font-weight:500}
+#backtest-shape-directions .bt-toggle{display:flex;align-items:center;gap:8px;font-size:12px}
+#backtest-shape-directions .bt-toggle button{width:31px;height:18px;border:0;border-radius:12px;padding:2px;background:var(--p-line);display:flex;align-items:center}
+#backtest-shape-directions .bt-toggle button span{display:block;width:14px;height:14px;border-radius:50%;background:var(--p-paper)}
+#backtest-shape-directions .bt-toggle button[aria-checked="true"]{background:var(--p-green);justify-content:flex-end}
+#backtest-shape-directions .bt-history{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+#backtest-shape-directions .bt-run{border:1px solid var(--p-line);background:var(--p-paper);border-radius:calc(var(--radius)*.7);padding:6px 8px;text-align:left;white-space:normal;position:relative}
+#backtest-shape-directions .bt-run b{display:block;font-size:12px;font-weight:500}
+#backtest-shape-directions .bt-run small{display:block;font-size:11px;color:var(--p-muted)}
+#backtest-shape-directions .bt-run.record{background:var(--p-amber);border-color:var(--p-amber-fg);color:var(--p-amber-fg)}
+#backtest-shape-directions .bt-run.record small{color:var(--p-amber-fg)}
+#backtest-shape-directions .bt-run[aria-pressed="true"]{box-shadow:inset 0 0 0 1px currentColor}
+#backtest-shape-directions .bt-metrics{display:grid;grid-template-columns:1.3fr repeat(5,1fr);padding-top:11px;margin-top:10px;border-top:1px solid var(--p-grid);gap:8px}
+#backtest-shape-directions .bt-metric{border-right:1px solid var(--p-grid);padding-right:7px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 7px}
+#backtest-shape-directions .bt-metric:last-child{border:0}
+#backtest-shape-directions .bt-metric span{font-size:11px;color:var(--p-muted)}
+#backtest-shape-directions .bt-metric b{font-size:16px;font-weight:500;font-variant-numeric:tabular-nums}
+#backtest-shape-directions .bt-metric:first-child b{color:var(--p-orange)}
+#backtest-shape-directions .bt-progress{height:3px;background:var(--p-green);border-radius:2px;margin-top:9px}
+#backtest-shape-directions .bt-progress-label{font-size:11px;color:var(--p-muted);display:flex;justify-content:space-between;margin-top:4px}
+#backtest-shape-directions .bt-main{display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(0,2fr);padding:16px 14px;gap:10px;align-items:start}
+#backtest-shape-directions .bt-divider{align-self:stretch;position:relative;min-height:500px;background:linear-gradient(90deg,transparent 4px,var(--p-grid) 4px,var(--p-grid) 5px,transparent 5px)}
+#backtest-shape-directions .bt-divider:before{content:'⋮';position:absolute;top:44%;left:0;color:var(--p-muted)}
+#backtest-shape-directions .bt-pane{min-width:0}
+#backtest-shape-directions .bt-section-title{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:19px;font-weight:500}
+#backtest-shape-directions .bt-question{background:var(--p-paper);border:1px solid var(--p-line);border-radius:50%;width:17px;height:17px;font-size:11px;padding:0;align-self:flex-end;margin-bottom:4px}
+#backtest-shape-directions .bt-section-title .bt-icon{margin-left:auto}
+#backtest-shape-directions .bt-panel{background:var(--p-paper);border:1px solid var(--p-line);border-radius:var(--radius);overflow:hidden}
+#backtest-shape-directions .bt-code-tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--p-line);padding:5px 5px 0;background:var(--p-soft)}
+#backtest-shape-directions .bt-code-tabs button{padding:7px 6px;font:11px Consolas,monospace;background:transparent;border:0;border-bottom:2px solid transparent}
+#backtest-shape-directions .bt-code-tabs button[aria-selected="true"]{background:var(--p-paper);color:var(--p-accent);border-bottom-color:var(--p-accent);font-weight:500}
+#backtest-shape-directions .bt-fold{padding:8px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;background:var(--p-paper);font-size:11px;border-bottom:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-fold .bt-code-name{margin-right:auto;font-weight:500}
+#backtest-shape-directions .bt-fold>button{border:1px solid var(--p-line);border-radius:4px;background:var(--p-soft);padding:3px 5px;font-size:11px}
+#backtest-shape-directions .bt-code{margin:0;padding:10px 9px 18px;background:var(--p-paper);font:12px/1.85 Consolas,"Microsoft JhengHei",monospace;min-height:370px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--p-fg);counter-reset:code}
+#backtest-shape-directions .bt-code .line{display:block;counter-increment:code;padding-left:30px;position:relative}
+#backtest-shape-directions .bt-code .line:before{content:counter(code);position:absolute;left:0;width:21px;text-align:right;color:var(--p-muted)}
+#backtest-shape-directions .kw{color:var(--p-violet)}
+#backtest-shape-directions .str{color:var(--p-green)}
+#backtest-shape-directions .num{color:var(--p-orange)}
+#backtest-shape-directions .comment{color:var(--p-muted)}
+#backtest-shape-directions .bt-status{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--p-soft);border-top:1px solid var(--p-grid);font-size:11px;color:var(--p-muted)}
+#backtest-shape-directions .bt-actions{padding:10px 8px;display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--p-paper);border-top:1px solid var(--p-line)}
+#backtest-shape-directions .bt-button{min-height:38px;background:var(--p-paper);border:1px solid var(--p-line);border-radius:calc(var(--radius)*.7);padding:5px 8px;font-size:12px}
+#backtest-shape-directions .bt-button.primary{background:var(--p-accent);color:var(--p-on);border-color:var(--p-accent)}
+#backtest-shape-directions .bt-button small{display:block;font-size:11px}
+#backtest-shape-directions .bt-cache{font-size:11px;color:var(--p-muted);padding:9px 1px;display:flex;align-items:center;gap:5px}
+#backtest-shape-directions .bt-cache i{width:13px;height:13px}
+#backtest-shape-directions .bt-chart-panel{padding:8px 5px 0}
+#backtest-shape-directions .bt-chart-header{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;font-size:12px;font-weight:500}
+#backtest-shape-directions .bt-legend{font-size:11px;display:flex;gap:9px;align-items:center;color:var(--p-muted);font-weight:400}
+#backtest-shape-directions .bt-legend span:before{content:'';display:inline-block;width:10px;height:2px;background:var(--c);vertical-align:middle;margin-right:3px}
+#backtest-shape-directions .bt-chart{width:100%;min-height:110px}
+#backtest-shape-directions .bt-chart svg{display:block;width:100%;overflow:visible}
+#backtest-shape-directions .bt-chart text{font:11px "Segoe UI","Microsoft JhengHei",sans-serif;fill:var(--p-muted)}
+#backtest-shape-directions .bt-chart .grid{stroke:var(--p-grid);stroke-width:1}
+#backtest-shape-directions .bt-chart .cross{stroke:var(--p-muted);stroke-dasharray:3 4;stroke-width:1}
+#backtest-shape-directions .bt-chart-separator{border-top:1px solid var(--p-grid);margin:3px 10px 8px}
+#backtest-shape-directions .bt-detail{margin-top:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;background:var(--p-paper);border:1px solid var(--p-line);border-radius:var(--radius);font-size:12px}
+#backtest-shape-directions .bt-data-table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+#backtest-shape-directions .bt-data-table th{font-weight:500;text-align:center;background:var(--p-soft)}
+#backtest-shape-directions .bt-data-table th,#backtest-shape-directions .bt-data-table td{padding:10px 7px;border-bottom:1px solid var(--p-grid);border-right:1px dashed var(--p-grid)}
+#backtest-shape-directions .bt-data-table td:last-child{border-right:0;text-align:right}
+#backtest-shape-directions .bt-data-table tbody tr.selected{background:var(--p-soft)}
+#backtest-shape-directions .bt-filter{padding:10px;border-bottom:1px solid var(--p-line);background:var(--p-paper);display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#backtest-shape-directions .bt-filter select,#backtest-shape-directions .bt-filter input{padding:5px;border:1px solid var(--p-line);background:var(--p-paper);border-radius:4px;font-size:12px;max-width:100%}
+#backtest-shape-directions .bt-filter input{width:85px}
+#backtest-shape-directions .bt-filter .bt-filter-caption{width:100%;font-size:11px;color:var(--p-muted)}
+#backtest-shape-directions .bt-warm .bt-main{gap:15px;padding:20px 18px}
+#backtest-shape-directions .bt-warm .bt-panel{border-top:3px solid var(--p-line)}
+#backtest-shape-directions .bt-warm .bt-section-title{font-family:"Segoe UI","Microsoft JhengHei",sans-serif;letter-spacing:.02em}
+#backtest-shape-directions .bt-warm .bt-code-tabs{background:var(--p-paper);padding:7px 8px 0}
+#backtest-shape-directions .bt-warm .bt-metric{display:block}
+#backtest-shape-directions .bt-warm .bt-metric b{display:block;margin-top:2px;font-size:18px}
+#backtest-shape-directions .bt-terminal .bt-main{padding:11px 10px;gap:5px}
+#backtest-shape-directions .bt-terminal .bt-top{padding:8px 10px}
+#backtest-shape-directions .bt-terminal .bt-sticky{padding:8px 10px}
+#backtest-shape-directions .bt-terminal .bt-code{line-height:1.65;min-height:370px}
+#backtest-shape-directions .bt-terminal .bt-section-title{background:var(--p-soft);border:1px solid var(--p-line);padding:6px 8px;font-size:15px;margin-bottom:7px}
+#backtest-shape-directions .bt-terminal .bt-metrics{padding-top:8px;margin-top:8px}
+#backtest-shape-directions .bt-terminal .bt-code-tabs button[aria-selected="true"]{background:var(--p-accent);color:var(--p-on)}
+#backtest-shape-directions .bt-indigo .bt-panel,#backtest-shape-directions .bt-indigo .bt-detail{box-shadow:0 3px 12px color-mix(in srgb,var(--p-fg) 6%,transparent)}
+#backtest-shape-directions .bt-indigo .bt-code-tabs{padding:7px;gap:3px}
+#backtest-shape-directions .bt-indigo .bt-code-tabs button{border:0;border-radius:7px}
+#backtest-shape-directions .bt-indigo .bt-code-tabs button[aria-selected="true"]{background:var(--p-accent);color:var(--p-on)}
+#backtest-shape-directions .bt-indigo .bt-chart-header{margin:0 4px;background:var(--p-soft);border-radius:8px;padding:8px}
+#backtest-shape-directions .bt-compact .bt-code{line-height:1.55;min-height:320px}
+#backtest-shape-directions .bt-compact .bt-main{padding-top:10px}
+@media(max-width:760px){#backtest-shape-directions .bt-main{grid-template-columns:minmax(0,1fr)}#backtest-shape-directions .bt-divider{display:none}#backtest-shape-directions .bt-pane+.bt-pane{margin-top:12px}#backtest-shape-directions .bt-history{grid-template-columns:repeat(3,minmax(0,1fr))}#backtest-shape-directions .bt-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}#backtest-shape-directions .bt-code{min-height:220px}#backtest-shape-directions .bt-nav{order:3;width:100%;flex-basis:100%}#backtest-shape-directions .bt-product{min-height:1500px}}
+@media(max-width:420px){#backtest-shape-directions .bt-history{grid-template-columns:repeat(2,minmax(0,1fr))}#backtest-shape-directions .bt-top{gap:7px;padding:10px}#backtest-shape-directions .bt-nav button{font-size:11px;padding:7px 6px}#backtest-shape-directions .bt-main{padding:12px 9px}#backtest-shape-directions .bt-sticky{padding:10px 9px}#backtest-shape-directions .bt-legend{gap:5px}#backtest-shape-directions .bt-section-title{font-size:18px}}
+#backtest-shape-directions .bt-product{--p-line:light-dark(#8d806d,#756b5b);min-height:1060px}
+#backtest-shape-directions .bt-warm .bt-metric{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+#backtest-shape-directions .bt-warm .bt-metric b{display:inline;font-size:16px;margin:0}
+#backtest-shape-directions .bt-main{padding:18px 14px;gap:16px}
+#backtest-shape-directions .bt-section-title{font-size:18px}
+#backtest-shape-directions .bt-code{min-height:340px}
+#backtest-shape-directions .bt-button{transition:background .15s,box-shadow .15s}
+#backtest-shape-directions .bt-button:hover{box-shadow:inset 0 0 0 1px var(--p-accent)}
+#backtest-shape-directions .bt-top{padding-right:96px}
+
+/* Precise, quiet outlines and a single continuous chart frame. */
+#backtest-shape-directions .bt-crisp{--radius:5px}
+#backtest-shape-directions .bt-crisp .bt-panel{border:1px solid var(--p-line)}
+#backtest-shape-directions .bt-crisp .bt-section-title{border-left:3px solid var(--p-accent);padding-left:9px}
+#backtest-shape-directions .bt-crisp .bt-button{border-radius:5px}
+#backtest-shape-directions .bt-crisp .bt-code-tabs button[aria-selected=true]{border-bottom-width:3px}
+#backtest-shape-directions .bt-crisp .bt-nav button{border-radius:4px}
+#backtest-shape-directions .bt-crisp .bt-divider{background:var(--p-grid)}
+
+/* Rounded raised surfaces: grouping comes from elevation and generous edges. */
+#backtest-shape-directions .bt-floating{--radius:18px}
+#backtest-shape-directions .bt-floating .bt-panel{border:1px solid var(--p-grid);box-shadow:0 5px 15px color-mix(in srgb,var(--p-fg) 9%,transparent)}
+#backtest-shape-directions .bt-floating .bt-button{border-radius:22px}
+#backtest-shape-directions .bt-floating .bt-actions{padding:14px;gap:10px;border-top:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-floating .bt-code-tabs{padding:10px;gap:3px;border-bottom:1px solid var(--p-grid);background:var(--p-paper)}
+#backtest-shape-directions .bt-floating .bt-code-tabs button{border-radius:12px;border:0;padding:7px}
+#backtest-shape-directions .bt-floating .bt-code-tabs button[aria-selected=true]{background:var(--p-soft);box-shadow:inset 0 0 0 1px var(--p-line)}
+#backtest-shape-directions .bt-floating .bt-run{border-radius:12px}
+#backtest-shape-directions .bt-floating .bt-divider{background:transparent;border-left:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-floating .bt-detail{border-color:var(--p-grid);border-radius:14px}
+
+/* A recessed editor with an attached operation rail and inset plotting paper. */
+#backtest-shape-directions .bt-inset{--radius:9px}
+#backtest-shape-directions .bt-inset .bt-panel{border:1px solid var(--p-line);background:var(--p-soft)}
+#backtest-shape-directions .bt-inset .bt-code{margin:9px;border:1px solid var(--p-grid);border-radius:5px;box-shadow:inset 0 2px 5px color-mix(in srgb,var(--p-fg) 7%,transparent)}
+#backtest-shape-directions .bt-inset .bt-fold,#backtest-shape-directions .bt-inset .bt-actions{background:var(--p-soft)}
+#backtest-shape-directions .bt-inset .bt-code-tabs{background:var(--p-soft);border-bottom:1px solid var(--p-line)}
+#backtest-shape-directions .bt-inset .bt-button{border-radius:6px;border-bottom-width:3px}
+#backtest-shape-directions .bt-inset .bt-chart{background:var(--p-paper);border-top:1px solid var(--p-grid);border-bottom:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-inset .bt-chart-header{padding:9px 10px}
+#backtest-shape-directions .bt-inset .bt-chart-separator{border:0;margin:0}
+#backtest-shape-directions .bt-inset .bt-top{background:var(--p-soft)}
+#backtest-shape-directions .bt-inset .bt-nav button[aria-selected=true]{background:var(--p-paper);box-shadow:0 0 0 1px var(--p-line)}
+
+/* Open boundaries: typography, whitespace and fine rules replace outer boxes. */
+#backtest-shape-directions .bt-open{--radius:4px}
+#backtest-shape-directions .bt-open .bt-main{background:var(--p-paper)}
+#backtest-shape-directions .bt-open .bt-panel{border:0;border-radius:0;background:transparent;overflow:visible}
+#backtest-shape-directions .bt-open .bt-section-title{border-bottom:1px solid var(--p-line);padding-bottom:10px}
+#backtest-shape-directions .bt-open .bt-code{border-left:1px solid var(--p-grid);border-right:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-open .bt-button{border-radius:3px;background:var(--p-paper)}
+#backtest-shape-directions .bt-open .bt-button.primary{background:var(--p-accent)}
+#backtest-shape-directions .bt-open .bt-actions{padding:12px 0;border-bottom:1px solid var(--p-line)}
+#backtest-shape-directions .bt-open .bt-detail{border:0;border-top:1px solid var(--p-line);border-bottom:1px solid var(--p-grid);border-radius:0;background:transparent}
+#backtest-shape-directions .bt-open .bt-nav button[aria-selected=true]{background:transparent;border-bottom:2px solid var(--p-accent);border-radius:0}
+#backtest-shape-directions .bt-open .bt-code-tabs{padding-left:0;background:transparent}
+
+/* Connected dock: one strong outer workspace with shared tool rails. */
+#backtest-shape-directions .bt-dock{--radius:12px}
+#backtest-shape-directions .bt-dock .bt-main{margin:15px;padding:0;gap:0;border:1px solid var(--p-line);border-radius:12px;overflow:hidden;background:var(--p-paper)}
+#backtest-shape-directions .bt-dock .bt-pane{padding:0 12px 12px}
+#backtest-shape-directions .bt-dock .bt-section-title{background:var(--p-soft);margin:0 -12px 12px;padding:11px 12px;border-bottom:1px solid var(--p-line)}
+#backtest-shape-directions .bt-dock .bt-divider{width:10px;background:var(--p-soft);border-left:1px solid var(--p-grid);border-right:1px solid var(--p-grid)}
+#backtest-shape-directions .bt-dock .bt-panel{border:1px solid var(--p-grid);border-radius:6px}
+#backtest-shape-directions .bt-dock .bt-code-tabs{background:var(--p-soft);padding:4px;gap:2px}
+#backtest-shape-directions .bt-dock .bt-code-tabs button{border:0;border-radius:4px}
+#backtest-shape-directions .bt-dock .bt-code-tabs button[aria-selected=true]{background:var(--p-accent);color:var(--p-on)}
+#backtest-shape-directions .bt-dock .bt-actions{background:var(--p-soft);padding:10px}
+#backtest-shape-directions .bt-dock .bt-button{border-radius:6px}
+#backtest-shape-directions .bt-dock .bt-nav{flex:initial;background:var(--p-soft);border:1px solid var(--p-grid);border-radius:8px;padding:3px}
+#backtest-shape-directions .bt-dock .bt-nav button[aria-selected=true]{background:var(--p-paper);box-shadow:0 1px 3px color-mix(in srgb,var(--p-fg) 12%,transparent)}
+
+@media(max-width:760px){#backtest-shape-directions .bt-product{min-height:1570px}#backtest-shape-directions .bt-dock .bt-main{margin:10px}#backtest-shape-directions .bt-top{padding-right:14px}}
+
+</style>
+<script>
+(()=>{
+const root=document.getElementById('backtest-shape-directions');
+const codeTabs=['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig'];
+const metrics=[['回測總損益','497,638'],['勝率','56.87%'],['盈虧比','5.21'],['回測交易筆數','2,131'],['虧損 < -1.5%','20'],['MDD < -10%','2']];
+const ic=(name)=>`<i data-lucide="${name}" aria-hidden="true"></i>`;
+const question=(label)=>`<button class="bt-question" type="button" aria-label="${label}說明" data-tooltip="${label}：保留目前的資料、快捷鍵及操作流程。">?</button>`;
+const toggle=()=>'<span class="bt-toggle"><button type="button" role="switch" aria-checked="false" aria-label="short / long 切換"><span></span></button><span class="bt-mode-label">short</span></span>';
+const navNames=['回測工作區與績效','年度／月份與條件統計','交易與 KBar 分析'];
+function heading(text,expand=false){return `<h2 class="bt-section-title">${text}${question(text)}${expand?`<button class="bt-icon" type="button" aria-label="放大圖表" data-tooltip="放大圖表">${ic('maximize-2')}</button>`:''}</h2>`}
+function chart(kind){return `<div class="bt-chart" data-chart="${kind}" role="img" aria-label="${kind==='price'?'K 線與均線':kind==='balance'?'累積損益':'每日回撤'}示意圖"></div>`}
+function charts(){return `<div class="bt-panel bt-chart-panel"><div class="bt-chart-header">日 K 線與均線<div class="bt-legend"><span style="--c:var(--p-green)">日 K</span><span style="--c:var(--p-orange)">MA20</span><span style="--c:var(--p-violet)">MA60</span></div></div>${chart('price')}<div class="bt-chart-separator"></div><div class="bt-chart-header">累積損益</div>${chart('balance')}<div class="bt-chart-separator"></div><div class="bt-chart-header">每日回撤<div class="bt-legend">門檻 −10%</div></div>${chart('drawdown')}</div>`}
+function codeBlock(name){return `<span class="line"><span class="kw">class</span> ${name}:</span><span class="line">    <span class="kw">@staticmethod</span></span><span class="line">    <span class="kw">def</span> check(trade, price, reasons, *args):</span><span class="line">        entry = trade[<span class="str">'entry_price'</span>]</span><span class="line">        atr = trade.get(<span class="str">'ATR'</span>, <span class="num">0</span>)</span><span class="line"> </span><span class="line">        <span class="comment"># 依價格與波動幅度判斷</span></span><span class="line">        target = entry + <span class="num">3</span> * atr</span><span class="line">        <span class="kw">if</span> price &gt; target:</span><span class="line">            <span class="kw">return</span> <span class="str">'c1'</span>, <span class="kw">True</span></span><span class="line"> </span><span class="line">        <span class="kw">if</span> trade.get(<span class="str">'close_diff30'</span>, <span class="num">0</span>) &lt; <span class="num">0</span>:</span><span class="line">            <span class="kw">return</span> <span class="str">'c2'</span>, <span class="kw">True</span></span><span class="line"> </span><span class="line">        <span class="kw">return</span> <span class="str">''</span>, <span class="kw">False</span></span>`}
+function workspace(){return `<div class="bt-pane">${heading('策略編輯器')}<div class="bt-panel"><div class="bt-code-tabs">${codeTabs.map(n=>`<button type="button" data-code="${n}" aria-selected="${n==='StopProfit'}">${n}</button>`).join('')}</div><div class="bt-fold"><span class="bt-code-name">StopProfit</span>${toggle()}<button type="button">L1</button><button type="button">L2</button><button type="button">L3</button><button type="button">L4</button><button type="button">全部展開</button><button type="button" aria-label="放大編輯">${ic('maximize-2')}</button></div><pre class="bt-code" aria-label="策略程式碼">${codeBlock('StopProfit')}</pre><div class="bt-status"><span>Ln 9, Col 12</span><span>Python · UTF-8</span></div><div class="bt-actions">${toggle()}<button class="bt-button" type="button" data-tooltip="重新載入策略腳本／重新初始化並回測">資料操作 ⌄</button><button class="bt-button" type="button">儲存策略腳本<small>Ctrl+S</small></button><button class="bt-button primary" type="button">執行回測<small>Ctrl+Enter</small></button></div></div><div class="bt-cache">${ic('database')} 沿用資料與特徵快取 · ✓ 已儲存</div><div class="bt-detail">本次分段耗時<span>3.21 秒　⌄</span></div></div><div class="bt-divider" aria-hidden="true"></div><div class="bt-pane">${heading('績效圖表',true)}${charts()}<div class="bt-detail">每日報酬與損益分布<span>⌄</span></div></div>`}
+function table(head,rows){return `<div class="bt-panel"><table class="bt-data-table"><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr ${i===1?'class="selected"':''}>${r.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table><div class="bt-status"><span>共 ${rows.length} 筆</span><span>‹　1 / 1　›</span></div></div>`}
+function statistics(){const years=[['2023','4,698','50','72.00%'],['2024','76,102','460','55.40%'],['2025','83,792','473','57.10%'],['2026','333,046','1,148','56.87%']];const reasons=Array.from({length:11},(_,i)=>[`${i<5?'建倉':'加碼'} - c${i%5+1}`,12+i*27,`${(3681+i*5319).toLocaleString()}`,`${(77-i*2.3).toFixed(1)}%`]);return `<div class="bt-pane">${heading('年度／月份統計')}<div class="bt-filter"><button class="bt-button" type="button">年度統計</button><button class="bt-button" type="button">最近 12 個月</button></div>${table(['年度','損益','交易筆數','勝率'],years)}</div><div class="bt-divider" aria-hidden="true"></div><div class="bt-pane">${heading('進出場條件統計')}<div class="bt-filter"><span class="bt-filter-caption">目前範圍：2024 年</span><button class="bt-button" type="button">進場條件</button><button class="bt-button" type="button">加碼條件</button><button class="bt-button" type="button">出場條件</button></div>${table(['條件','交易次數','損益','勝率'],reasons)}</div>`}
+function filterPanel(kbar=false){return `<div class="bt-filter"><span class="bt-filter-caption">欄位條件篩選 · AND</span><select aria-label="篩選欄位"><option>${kbar?'ATR':'profit'}</option><option>${kbar?'close':'open_Time'}</option><option>${kbar?'volume':'reason'}</option></select><select aria-label="條件運算子"><option>大於</option><option>小於</option><option>介於</option></select><input aria-label="條件值" value="${kbar?'30':'100'}"><button class="bt-icon" type="button" aria-label="新增條件">${ic('plus')}</button></div>`}
+function trades(){const rows=Array.from({length:9},(_,i)=>[`□ ${i+1}`,`11/${String(i+2).padStart(2,'0')} 09:15`,[392,172,254,-32,108,286,-78,367,192][i]]);return `<div class="bt-pane">${heading('回測交易明細')}<button class="bt-button" type="button" style="width:100%;margin-bottom:10px">顯示全部 K 線／清除選取</button>${filterPanel()}${table(['選取','進場時間','損益'],rows)}<div class="bt-cache">符合 1,264 / 2,131 筆 · 已選取 1 筆</div></div><div class="bt-divider" aria-hidden="true"></div><div class="bt-pane">${heading('KBar 與技術指標',true)}<div class="bt-filter"><select aria-label="資料集"><option>KBars_short</option><option>KBars_long</option></select><select aria-label="K 線週期"><option>1T</option><option>5T</option></select><select aria-label="商品"><option>TX</option></select></div>${filterPanel(true)}<div class="bt-filter"><button class="bt-button" type="button">走勢與進出場</button><button class="bt-button" type="button">欄位研究</button><span class="bt-filter-caption">指標：ATR、sma360　　區間：2026/11/02 — 11/10</span></div>${charts()}<div class="bt-detail">KBar 原始欄位<span>⌄</span></div></div>`}
+const xhtml=(tag,attrs,content='')=>`<${tag} ${attrs}>${content}</${tag}>`;
+function draw(el){const width=el.clientWidth||600,kind=el.dataset.chart,height=kind==='price'?260:145,left=width<380?47:57,right=17,top=10,bottom=27,w=width-left-right,h=height-top-bottom;let out='';const x=t=>left+t*w,y=t=>top+(1-t)*h;const price=t=>.12+.73*t+.035*Math.sin(t*35)+.025*Math.cos(t*64)-Math.max(0,t-.94)*3.7;
+const ticks=kind==='price'?['50,000','40,000','30,000','20,000']:kind==='balance'?['500,000','250,000','0']:['0','−10','−20'];ticks.forEach((label,i)=>{const yy=top+i*h/(ticks.length-1);out+=xhtml('line',`x1="${left}" x2="${width-right}" y1="${yy}" y2="${yy}" class="grid"`)+xhtml('text',`x="${left-7}" y="${yy+4}" text-anchor="end"`,label)});['2024','2025','2026'].forEach((year,i)=>{const xx=x(.05+i*.45);out+=xhtml('line',`x1="${xx}" x2="${xx}" y1="${top}" y2="${height-bottom}" class="grid"`)+xhtml('text',`x="${xx}" y="${height-7}" text-anchor="middle"`,year)});
+if(kind==='price'){const count=width<380?46:84;for(let i=0;i<count;i++){const t=i/(count-1),a=price(t)+Math.sin(i*7)*.012,b=price(t)+Math.cos(i*4)*.015,col=b>=a?'var(--p-green)':'var(--p-red)',xx=x(t),bw=Math.max(2,w/count*.56);out+=xhtml('line',`x1="${xx}" x2="${xx}" y1="${y(Math.max(a,b)+.022)}" y2="${y(Math.min(a,b)-.019)}" stroke="${col}"`)+xhtml('rect',`x="${xx-bw/2}" y="${Math.min(y(a),y(b))}" width="${bw}" height="${Math.max(2,Math.abs(y(a)-y(b)))}" fill="${col}"`)}for(const [lag,col] of [[.016,'var(--p-orange)'],[.055,'var(--p-violet)']]){const points=Array.from({length:100},(_,i)=>`${x(i/99)},${y(price(Math.max(0,i/99-lag)))}`).join(' ');out+=xhtml('polyline',`points="${points}" fill="none" stroke="${col}" stroke-width="1.25"`)}}
+else{const vals=Array.from({length:100},(_,i)=>{const t=i/99;return kind==='balance'?.05+.9*(.15*t+.85*t*t)+.008*Math.sin(i*1.6):.91-.13*Math.abs(Math.sin(i*.71))-.55*Math.pow(Math.max(0,Math.sin(i*.19)),16)});const points=vals.map((v,i)=>`${x(i/99)},${y(v)}`).join(' ');out+=xhtml('polyline',`points="${points}" fill="none" stroke="${kind==='balance'?'var(--p-orange)':'var(--p-cyan)'}" stroke-width="1.7"`);if(kind==='drawdown')out+=xhtml('line',`x1="${left}" x2="${width-right}" y1="${y(.5)}" y2="${y(.5)}" stroke="var(--p-red)" stroke-dasharray="5 4"`)}out+=xhtml('line',`x1="${x(.69)}" x2="${x(.69)}" y1="${top}" y2="${height-bottom}" class="cross"`);el.innerHTML=`<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true">${out}</svg>`}
+root.querySelectorAll('.bt-product').forEach(product=>{product.innerHTML=`<header class="bt-top"><span class="bt-brand">${ic('chart-no-axes-combined')}策略回測工作區</span><span class="bt-file">test2.py</span><nav class="bt-nav" aria-label="功能分頁">${navNames.map((n,i)=>`<button type="button" data-view="${i}" aria-selected="${!i}">${n}</button>`).join('')}</nav><select class="bt-theme" aria-label="外觀"><option value="light">淺色</option><option value="oled">OLED 深色</option></select><button type="button" class="bt-icon" aria-label="設定" data-tooltip="路徑、回測保存次數與風險門檻">${ic('ellipsis')}</button></header><div class="bt-sticky"><div class="bt-history-heading"><strong>最近 100 次回測</strong>${toggle()}</div><div class="bt-history">${[497638,497629,497638,497629,497157].map((n,i)=>`<button type="button" class="bt-run ${i===0?'record':''}" aria-pressed="${i===0}" data-profit="${n}" data-tooltip="完整 Summary · 總損益 ${n.toLocaleString()}；勝率 56.87%；盈虧比 5.21"><b>${i===0?'New Record':'回測 '+String(i+1).padStart(2,'0')} · ${n.toLocaleString()}</b><small>11/28 ${20-i}:09 · <span class="bt-run-mode">short</span></small></button>`).join('')}</div><div class="bt-metrics">${metrics.map(([label,value])=>`<div class="bt-metric"><span>${label.replace('<','&lt;')}</span><b>${value}</b></div>`).join('')}</div><div class="bt-progress"></div><div class="bt-progress-label"><span>回測完成</span><span>總耗時 3.21 秒</span></div></div><main class="bt-main">${workspace()}</main>`;
+const observer=new ResizeObserver(entries=>entries.forEach(({target})=>{if(target.clientWidth>0)draw(target)}));
+function observe(){product.querySelectorAll('.bt-chart').forEach(el=>observer.observe(el));if(globalThis.lucide)lucide.createIcons({attrs:{width:16,height:16}})}
+product.querySelector('.bt-theme').onchange=event=>{product.dataset.theme=event.target.value};
+product.addEventListener('click',event=>{const code=event.target.closest('[data-code]');if(code){product.querySelectorAll('[data-code]').forEach(b=>b.setAttribute('aria-selected',String(b===code)));product.querySelector('.bt-code-name').textContent=code.dataset.code;product.querySelector('.bt-code').innerHTML=codeBlock(code.dataset.code)}const view=event.target.closest('[data-view]');if(view){observer.disconnect();product.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-selected',String(b===view)));product.querySelector('.bt-main').innerHTML=[workspace,statistics,trades][Number(view.dataset.view)]();observe()}const mode=event.target.closest('[role="switch"]');if(mode){const long=mode.getAttribute('aria-checked')!=='true';product.querySelectorAll('[role="switch"]').forEach(b=>b.setAttribute('aria-checked',String(long)));product.querySelectorAll('.bt-mode-label,.bt-run-mode').forEach(label=>label.textContent=long?'long':'short')}const run=event.target.closest('.bt-run');if(run){product.querySelectorAll('.bt-run').forEach(b=>b.setAttribute('aria-pressed',String(b===run)));product.querySelector('.bt-metric b').textContent=Number(run.dataset.profit).toLocaleString()}});
+observe();
+if(globalThis.Tweak){const state={radius:product.classList.contains('bt-terminal')?3:product.classList.contains('bt-indigo')?14:product.classList.contains('bt-warm')?11:8,compact:product.classList.contains('bt-terminal')};const tweak=new Tweak({container:product,onChange:()=>{product.style.setProperty('--radius',state.radius+'px');product.classList.toggle('bt-compact',state.compact)}});tweak.addSlider(state,'radius',{label:'圓角',min:0,max:18,unit:'px'});tweak.addToggle(state,'compact',{label:'緊湊密度'});}
+});
+})();
+</script>

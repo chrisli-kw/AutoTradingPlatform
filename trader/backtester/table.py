@@ -3,6 +3,8 @@ import hashlib
 from pathlib import Path
 import pandas as pd
 import streamlit.components.v1 as components
+import streamlit as st
+from theme_options import geometry
 
 _table = components.declare_component('backtest_data_table', path=Path(__file__).with_name('table'))
 
@@ -26,7 +28,8 @@ def themed_table(frame, colors, appearance, **options):
     result = _table(payload=payload, revision=revision, appearance=appearance,
                     palette={'fg': colors['foreground'], 'surface': colors['surface'],
                              'head': colors['tint'], 'border': colors['border'], 'line': colors['grid'],
-                             'accent': colors['accent'], 'hover': colors['soft'], 'selected': colors['selected']},
+                             'accent': colors['accent'], 'hover': colors['soft'], 'selected': colors['selected'],
+                             **geometry(st.session_state.get('studio_ui_style', 'floating'))},
                     selectable=options.get('on_select') == 'rerun', height=options.get('height', 500),
                     multiple=options.get('selection_mode') == 'multi-row',
                     key=options.get('key'), default=None)

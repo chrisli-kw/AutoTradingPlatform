@@ -1,5 +1,6 @@
 """Appearance shared by the app, charts and embedded editor."""
 from decimal import Decimal, InvalidOperation
+from theme_options import ALTERNATE_COLORS, geometry, UI_STYLES
 
 
 def format_summary_value(value):
@@ -18,17 +19,23 @@ def format_summary_value(value):
 
 
 PALETTES = {
-    'light': dict(background='#f4f6fa', surface='#ffffff', soft='#f8f9fc', foreground='#182337',
-                  muted='#40546d', border='#6d83a1', grid='#b6c5d9', accent='#526f98', on_accent='#ffffff',
-                  tint='#e6eefb', selected='#dce9ff', up='#137b62', down='#c24955'),
-    'oled': dict(background='#000000', surface='#080a0e', soft='#101318', foreground='#f3f6fc',
-                 muted='#c0ccdc', border='#536178', grid='#35445a', accent='#9cacc3', on_accent='#07152d',
-                 tint='#162239', selected='#1c3354', up='#79e3bd', down='#ff9ca7'),
+    'light': dict(background='#f3f0e9', surface='#fffefa', soft='#ece7dd', foreground='#302c26',
+                  muted='#665e52', border='#8d806d', grid='#d4cbbc', accent='#77654f', on_accent='#fffefa',
+                  tint='#eee7da', selected='#e4dacb', up='#137b62', down='#c24955'),
+    'oled': dict(background='#000000', surface='#0d0c09', soft='#1b1813', foreground='#f4efe6',
+                 muted='#d0c5b4', border='#756b5b', grid='#363025', accent='#c9b393', on_accent='#211d16',
+                 tint='#231f18', selected='#352e24', up='#79e3bd', down='#ff9ca7'),
 }
 
 
-def palette(appearance):
-    return PALETTES.get(appearance, PALETTES['light'])
+def palette(appearance, color_scheme=None):
+    import streamlit as st
+    color_scheme = color_scheme or st.session_state.get('studio_color_scheme', 'warm')
+    colors = dict(PALETTES.get(appearance, PALETTES['light']))
+    if color_scheme in ALTERNATE_COLORS:
+        keys = ('background','surface','soft','foreground','muted','border','grid','accent','on_accent','tint','selected')
+        colors.update(zip(keys, ALTERNATE_COLORS[color_scheme].get(appearance, ALTERNATE_COLORS[color_scheme]['light'])))
+    return colors
 
 
 def pad_xaxes(figure, fraction=.035):
@@ -97,8 +104,8 @@ def pad_xaxes(figure, fraction=.035):
     return figure
 
 
-def style_figure(figure, appearance='light', x_padding=.035, number_format=',.5~f'):
-    colors = palette(appearance)
+def style_figure(figure, appearance='light', x_padding=.035, number_format=',.5~f', color_scheme=None):
+    colors = palette(appearance, color_scheme)
     figure.update_layout(
         template='plotly_white' if appearance == 'light' else 'plotly_dark',
         paper_bgcolor=colors['surface'], plot_bgcolor=colors['surface'],
@@ -141,7 +148,43 @@ def inject_theme(appearance):
     scheme = 'light' if appearance == 'light' else 'dark'
     st.markdown(f'<style>:root{{{variables};color-scheme:{scheme}}}</style>', unsafe_allow_html=True)
     st.markdown(STYLES, unsafe_allow_html=True)
-    st.markdown(f'<span data-studio-appearance="{appearance}" hidden></span>', unsafe_allow_html=True)
+    style = st.session_state.get('studio_ui_style', 'floating')
+    if style not in UI_STYLES:
+        style = 'floating'
+    tokens = geometry(style)
+    st.markdown('<style>:root{' + ';'.join('--studio-'+key+':'+value.replace('var(--fg)', 'var(--studio-foreground)') for key, value in tokens.items()) + '}' + SHAPE_STYLES[style] + SHARED_SHAPE_STYLES + '</style>', unsafe_allow_html=True)
+    st.markdown(f'<span data-studio-appearance="{appearance}" data-studio-style="{style}" data-studio-color="{st.session_state.get("studio_color_scheme", "warm")}" hidden></span>', unsafe_allow_html=True)
+
+
+SHARED_SHAPE_STYLES = """
+.stButton button,.stDownloadButton button,[data-testid="stFormSubmitButton"] button,[data-testid="stPopoverButton"]{border-radius:var(--studio-button-radius)!important}
+[data-testid="stPlotlyChart"],[data-testid="stForm"],[data-testid="stExpander"]{border-radius:var(--studio-radius)!important;box-shadow:var(--studio-shadow)}
+.st-key-global_history .st-key-history_records button{border-radius:var(--studio-radius)!important}
+[data-editor-window],[data-chart-window]{border-radius:var(--studio-radius)!important}
+[data-editor-window],[data-chart-expanded="true"]{border-bottom-right-radius:min(var(--studio-radius),5px)!important}
+[data-floating-editor-tab]{border-radius:var(--studio-button-radius)!important}
+.st-key-source_settings [data-testid="stPopoverButton"]{border-radius:7px!important}
+"""
+SHAPE_STYLES = {
+    'floating': '''[data-testid="stForm"],[data-testid="stExpander"],[data-testid="stPlotlyChart"]{border-color:var(--studio-grid)!important}
+        .stTabs [data-baseweb="tab"]{border-radius:10px 10px 0 0}''',
+    'crisp': '''[data-testid="stForm"],[data-testid="stExpander"],[data-testid="stPlotlyChart"]{border:1px solid var(--studio-border)!important}
+        :is(.st-key-workspace_left,.st-key-workspace_right,.st-key-statistics_left,.st-key-statistics_right) h3{border-left:3px solid var(--studio-accent);padding-left:9px}''',
+    'inset': '''[data-testid="stForm"]{background:var(--studio-soft)!important;border:1px solid var(--studio-border)!important}
+        [data-testid="stPlotlyChart"]{border:1px solid var(--studio-border)!important;padding:12px!important;background:var(--studio-soft)!important}
+        .st-key-editor_toolbar{padding:10px;background:var(--studio-soft)}
+        [data-testid="stFormSubmitButton"] button{border-bottom-width:3px!important}''',
+    'open': '''[data-testid="stForm"],[data-testid="stExpander"],[data-testid="stPlotlyChart"]{border:0!important;border-top:1px solid var(--studio-border)!important;border-bottom:1px solid var(--studio-grid)!important;background:transparent!important}
+        .stTabs [data-baseweb="tab-list"]{background:transparent!important}
+        .st-key-top_navigation [data-baseweb="radio"]:has(input:checked){background:transparent!important;border-bottom:2px solid var(--studio-accent);border-radius:0!important}''',
+    'dock': '''[data-testid="stForm"]{border:1px solid var(--studio-border)!important;background:var(--studio-surface)}
+        [data-resizable-layout]{border:1px solid var(--studio-border);border-radius:12px;background:var(--studio-surface)}
+        :is(.st-key-workspace_left,.st-key-workspace_right,.st-key-statistics_left,.st-key-statistics_right,.st-key-trade_panel,.st-key-kbar_panel) h3{background:var(--studio-soft);border-bottom:1px solid var(--studio-border);padding:10px}
+        .st-key-editor_toolbar,.stTabs [data-baseweb="tab-list"]{background:var(--studio-soft);padding:8px}
+        .stTabs [data-baseweb="tab"][aria-selected="true"]{background:var(--studio-accent)!important;color:var(--studio-on-accent)!important;border-radius:5px}
+        .stTabs [data-baseweb="tab"][aria-selected="true"] p{color:var(--studio-on-accent)!important}
+        .st-key-top_navigation [role="radiogroup"]{background:var(--studio-soft);border:1px solid var(--studio-grid);border-radius:8px;padding:3px}'''
+}
 
 
 def dataframe(data, **kwargs):
@@ -182,7 +225,7 @@ STYLES = """<style>
 .studio-heading h1 {font-size:30px;font-weight:650;letter-spacing:-.8px;margin:0;padding:.1rem 0 .4rem;color:var(--studio-foreground)}
 .studio-heading p {color:var(--studio-muted);font-size:14px;margin:0 0 18px}
 h1,h2,h3,h4,h5,h6,p,label,[data-testid="stMarkdownContainer"] {color:var(--studio-foreground)}
-h2 {font-size:21px;font-weight:600;letter-spacing:-.3px} h3 {font-size:17px;font-weight:600}
+h2 {font-size:21px;font-weight:600;letter-spacing:.01em} h3 {font-size:17px;font-weight:600;letter-spacing:.01em}
 [data-testid="stCaptionContainer"],[data-testid="stCaptionContainer"] p {color:var(--studio-muted)!important;font-size:13px;opacity:1!important}
 [data-testid="stWidgetLabel"] p {font-size:14px;color:var(--studio-foreground)}
 .st-key-topic [role="radiogroup"] {gap:6px}
@@ -237,12 +280,14 @@ label[data-baseweb="checkbox"] svg {fill:var(--studio-on-accent)!important;color
 [data-testid="stPlotlyChart"] {background:var(--studio-surface);border:1px solid var(--studio-border);border-radius:12px;padding:8px;box-shadow:0 1px 3px color-mix(in srgb,var(--studio-border) 22%,transparent)}
 [role="option"] {background:var(--studio-surface);color:var(--studio-foreground)}
 [role="option"]:hover {background:var(--studio-tint)}
+[role="option"][aria-selected="true"],[role="option"][data-studio-option-focus="true"],[role="option"]:focus-visible{background:var(--studio-selected)!important;background-color:var(--studio-selected)!important;color:var(--studio-foreground)!important;box-shadow:inset 3px 0 var(--studio-accent);outline:1px solid var(--studio-border);outline-offset:-1px;transition:none!important;animation:none!important}
+[role="option"][aria-selected="true"] *,[role="option"][data-studio-option-focus="true"] *{color:var(--studio-foreground)!important;background:transparent!important}
 [data-testid="stMetric"] [data-testid="stMetricLabel"] p {font-size:13px;color:var(--studio-muted)}
 [data-testid="stMetricValue"] {font-size:30px;font-weight:600;color:var(--studio-foreground);font-variant-numeric:tabular-nums;letter-spacing:-.7px}
 [class*="st-key-metric_"] {background:var(--studio-surface);border:1px solid var(--studio-border);border-radius:11px;padding:16px!important}
 [class*="st-key-metric_"] [data-testid="stVerticalBlock"] {gap:4px}
 [class*="st-key-metric_"] [data-testid="stCaptionContainer"] p {font-size:11px}
-[data-testid="stForm"] {background:var(--studio-surface);border-color:var(--studio-border);border-radius:12px;padding:16px}
+[data-testid="stForm"] {background:var(--studio-surface);border-color:var(--studio-border);border-radius:11px;padding:16px}
 [data-testid="stTabs"] [role="tablist"] {gap:0;background:var(--studio-soft);border-bottom:1px solid var(--studio-border)}
 [data-testid="stTabs"] button[role="tab"] {padding:10px 13px;font-size:13px;color:var(--studio-muted)}
 [data-testid="stTabs"] button[aria-selected="true"] {color:var(--studio-accent)!important;background:var(--studio-surface)!important}

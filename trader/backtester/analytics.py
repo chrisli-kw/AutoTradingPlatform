@@ -40,9 +40,9 @@ def cached_daily_prices(token, _bars, name=None):
 
 
 @st.cache_data(max_entries=40, show_spinner=False)
-def cached_performance_specs(token, appearance, _records, _prices):
+def cached_performance_specs(token, appearance, _records, _prices, color_scheme='warm'):
     timeline, details = split_performance_chart(performance_chart(_records, prices=_prices))
-    return tuple(style_figure(chart, appearance, x_padding=.035, number_format=',.5~f').to_dict() for chart in (timeline, details))
+    return tuple(style_figure(chart, appearance, x_padding=.035, number_format=',.5~f', color_scheme=color_scheme).to_dict() for chart in (timeline, details))
 
 
 @st.cache_data(max_entries=20, show_spinner=False)
@@ -156,7 +156,8 @@ def render_analytics(records, data, section='performance'):
             bars_token = (data.get('bars_file', data['created_at']), data['mode'], scale, name)
             prices = (catalog['prices'].get(name, pd.DataFrame()) if catalog is not None
                       else cached_daily_prices(bars_token, bars, name) if bars is not None else pd.DataFrame())
-            timeline, details = cached_performance_specs((data['created_at'], bars_token), appearance, frame, prices)
+            timeline, details = cached_performance_specs((data['created_at'], bars_token), appearance, frame, prices,
+                                                        st.session_state.get('studio_color_scheme', 'warm'))
             with st.container(key='performance_timeline', border=True):
                 st.plotly_chart(timeline, theme=None, use_container_width=True,
                                 key='performance-timeline')

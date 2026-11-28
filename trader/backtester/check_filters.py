@@ -14,6 +14,49 @@ from filters import apply_filters, condition_mask, field_kind
 
 
 class FilterChecks(unittest.TestCase):
+    def test_filter_drafts_survive_page_cleanup_and_clear_is_scoped(self):
+        source = """
+import streamlit as st
+from filters import render_filters, remembered_widget
+if st.radio('Page', ['main', 'other'], key='page') == 'main':
+    render_filters(st.session_state['fixture'], 'trade_filters')
+    render_filters(st.session_state['fixture'], 'kbar_filters')
+    remembered_widget(st.multiselect, 'Indicators', ['ATR', 'sma360'], default=['ATR'], key='indicators')
+else:
+    st.write('Other page')
+"""
+        page = AppTest.from_string(source)
+        page.session_state['fixture'] = pd.DataFrame({'profit': [100, 200], 'reason': ['c1', 'c2'], 'ATR': [20., 40.]})
+        page.run()
+        for prefix in ('trade_filters:0', 'kbar_filters:0'):
+            page.toggle(key=prefix+':enabled').set_value(True).run()
+            page.number_input(key=prefix+':count').set_value(2).run()
+            page.selectbox(key=prefix+':0:field').set_value('reason')
+            page.selectbox(key=prefix+':1:field').set_value('ATR').run()
+            page.selectbox(key=prefix+':0:op:str').set_value('包含')
+            page.selectbox(key=prefix+':1:op:float').set_value('介於').run()
+            page.text_input(key=prefix+':0:value:str').set_value('c2')
+            page.text_input(key=prefix+':1:value:float').set_value('30')
+            page.text_input(key=prefix+':1:upper:float').set_value('50').run()
+        page.multiselect(key='indicators').set_value(['ATR', 'sma360']).run()
+        for _ in range(2):
+            page.radio(key='page').set_value('other').run()
+            self.assertEqual(len(page.text_input), 0)
+            page.radio(key='page').set_value('main').run()
+            self.assertFalse(page.exception)
+            for prefix in ('trade_filters:0', 'kbar_filters:0'):
+                self.assertTrue(page.toggle(key=prefix+':enabled').value)
+                self.assertEqual(page.number_input(key=prefix+':count').value, 2)
+                self.assertEqual(page.selectbox(key=prefix+':0:field').value, 'reason')
+                self.assertEqual(page.text_input(key=prefix+':0:value:str').value, 'c2')
+                self.assertEqual(page.selectbox(key=prefix+':1:op:float').value, '介於')
+                self.assertEqual(page.text_input(key=prefix+':1:upper:float').value, '50')
+            self.assertEqual(page.multiselect(key='indicators').value, ['ATR', 'sma360'])
+        page.button(key='trade_filters:0:clear').click().run()
+        self.assertFalse(page.toggle(key='trade_filters:1:enabled').value)
+        self.assertTrue(page.toggle(key='kbar_filters:0:enabled').value)
+        self.assertEqual(page.text_input(key='kbar_filters:0:0:value:str').value, 'c2')
+
     def test_dtype_detection_and_exact_large_integer(self):
         for series, kind in [(pd.Series([1, None], dtype='Int64'), 'int'),
                              (pd.Series([1.5, None], dtype='Float64'), 'float'),

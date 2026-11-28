@@ -333,9 +333,10 @@
     const dark = args.appearance ? args.appearance === 'oled'
       : (theme ? theme.base === 'dark' || /^#0|^#1|^#2/i.test(theme.backgroundColor || '') : true);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    const palette = dark ? {bg:'#06080c',panel:'#101318',fg:'#f3f6fc',muted:'#c0ccdc',line:'#536178',modeoff:'#536178'}
-      : {bg:'#f8faff',panel:'#f8f9fc',fg:'#182337',muted:'#40546d',line:'#6d83a1',modeoff:'#6d83a1'};
+    const palette = args.editor_palette || (dark ? {bg:'#0d0c09',panel:'#1b1813',fg:'#f4efe6',muted:'#d0c5b4',line:'#756b5b',modeoff:'#756b5b',accent:'#c9b393'}
+      : {bg:'#fffefa',panel:'#ece7dd',fg:'#302c26',muted:'#665e52',line:'#8d806d',modeoff:'#8d806d',accent:'#77654f'});
     Object.entries(palette).forEach(([key,value]) => document.documentElement.style.setProperty('--'+key,value));
+    document.documentElement.dataset.uiStyle = args.ui_style || 'floating';
     editor.setTheme(dark ? 'ace/theme/tomorrow_night' : 'ace/theme/textmate');
     if (revision !== args.revision) {
       syncing = true;

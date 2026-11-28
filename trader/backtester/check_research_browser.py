@@ -110,8 +110,8 @@ st.markdown(f'<span data-qa-runs="{st.session_state["_qa_runs"]}" hidden></span>
                 print('Research tool:',tool.encode('ascii','backslashreplace').decode(),'rendered')
             await radio('oled')
             await cdp.wait_for('!!document.querySelector("[data-studio-appearance=oled]") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
-            await cdp.wait_for('document.querySelector(".st-key-research_timeline .js-plotly-plot")?._fullLayout.paper_bgcolor==="#080a0e"')
-            assert await cdp.evaluate('document.querySelector(".st-key-research_timeline .js-plotly-plot")._fullLayout.paper_bgcolor')=='#080a0e'
+            await cdp.wait_for('document.querySelector(".st-key-research_timeline .js-plotly-plot")?._fullLayout.paper_bgcolor==="#0d0c09"')
+            assert await cdp.evaluate('document.querySelector(".st-key-research_timeline .js-plotly-plot")._fullLayout.paper_bgcolor')=='#0d0c09'
             image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
             (output/'walk-forward-oled.png').write_bytes(base64.b64decode(image['data']))
             await cdp.call('Emulation.setDeviceMetricsOverride',width=360,height=1000,deviceScaleFactor=1,mobile=False)
