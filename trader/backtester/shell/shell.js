@@ -6,23 +6,28 @@
   let pending=null,locked=false,sawRunning=false,lockTimer=0;
   let snapshotContext='',modeChanging=false,queuedAction=null,modeTarget=null,queuedMode=null;
   let modeObserver=null,modeControl=null;
-  let editorWorkspace='',restoredTabList=null;
+  let editorWorkspace='',preferredEditorTab='ExamineOpen',tabRestoreFrame=0,tabKeyPending=false;
   const editorTabNames=['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig'];
   const tabStorageKey=()=> 'backtester-editor-tab-v1:'+editorWorkspace;
   function rememberEditorTab(event){
     const tab=event.target.closest?.('.st-key-strategy_tabs button[role=tab]');
     if(!editorWorkspace||!tab||!editorTabNames.includes(tab.textContent.trim()))return;
-    const save=()=>{const active=tab.parentElement.querySelector('[aria-selected=true]');const name=event.type==='click'?tab.textContent.trim():active?.textContent.trim();if(editorTabNames.includes(name)){try{win.localStorage.setItem(tabStorageKey(),name);}catch(_){}}};
-    if(event.type==='click')save();else win.requestAnimationFrame(save);
+    if(event.type==='keydown'&&!['ArrowLeft','ArrowRight','Home','End','Enter',' '].includes(event.key))return;
+    const save=()=>{const active=tab.parentElement.querySelector('[aria-selected=true]');const name=event.type==='click'?tab.textContent.trim():active?.textContent.trim();if(editorTabNames.includes(name)){preferredEditorTab=name;try{win.localStorage.setItem(tabStorageKey(),name);}catch(_){}}tabKeyPending=false;};
+    if(event.type==='click')save();else{tabKeyPending=true;win.requestAnimationFrame(save);}
   }
   function restoreEditorTab(){
-    if(!editorWorkspace)return;
+    if(!editorWorkspace||tabKeyPending||tabRestoreFrame||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running')return;
     const list=doc.querySelector('.st-key-strategy_tabs [role=tablist]');
-    if(!list||list===restoredTabList)return;
-    let name='ExamineOpen';try{const saved=win.localStorage.getItem(tabStorageKey());if(editorTabNames.includes(saved))name=saved;}catch(_){}
-    const tab=Array.from(list.querySelectorAll('button[role=tab]')).find(button=>button.textContent.trim()===name);
-    if(!tab)return;restoredTabList=list;
-    if(tab.getAttribute('aria-selected')!=='true')tab.click();
+    if(!list||list.querySelector('[aria-selected=true]')?.textContent.trim()===preferredEditorTab)return;
+    // Streamlit may reuse the tablist while React restores its default tab.
+    // Recheck after rendering, rather than marking a DOM node restored once.
+    tabRestoreFrame=win.requestAnimationFrame(()=>{
+      tabRestoreFrame=0;
+      if(tabKeyPending||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running')return;
+      const tab=Array.from(doc.querySelectorAll('.st-key-strategy_tabs button[role=tab]')).find(button=>button.textContent.trim()===preferredEditorTab);
+      if(tab&&tab.getAttribute('aria-selected')!=='true')tab.click();
+    });
   }
   const dirty=new Map();
   const editorFrames=()=>Array.from(doc.querySelectorAll('iframe')).filter(frame=>{try{return !!frame.contentWindow.__backtestEditorId;}catch(_){return false;}});
@@ -30,12 +35,17 @@
     const input=doc.querySelector('.st-key-execution_mode input[type=checkbox]');
     return input?(input.checked?'long':'short'):null;
   }
-  function modeChanged(event){if(event.target.closest?.('.st-key-execution_mode'))win.requestAnimationFrame(broadcastMode);}
+  function modeChanged(event){
+    // Only an explicit checkbox click can change the shared mode. React also
+    // mutates this control while mounting it after navigating back to the editor.
+    if(event.type!=='click'||!event.target.matches?.('input[type=checkbox]')||!event.target.closest('.st-key-execution_mode'))return;
+    const mode=event.target.checked?'long':'short';
+    win.requestAnimationFrame(()=>win.requestAnimationFrame(()=>setExecutionMode(mode,win)));
+  }
   function broadcastMode(){
     const mode=executionMode();if(!mode||parent.__backtestExecutionMode===mode)return;
     parent.__backtestExecutionMode=mode;
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:execution-mode',mode},'*'));
-    if(parent.__backtestHistoryMode && parent.__backtestHistoryMode!==mode && !modeChanging)setExecutionMode(mode,win);
   }
   function setExecutionMode(mode,source){
     if(!['short','long'].includes(mode))return;
@@ -246,14 +256,14 @@
     const nextContext=event.data.args.snapshot_context||'';
     if(snapshotContext!==nextContext){closeAllPreviews();snapshotContext=nextContext;}
     const nextWorkspace=event.data.args.editor_workspace||'';
-    if(editorWorkspace!==nextWorkspace){editorWorkspace=nextWorkspace;restoredTabList=null;}
+    if(editorWorkspace!==nextWorkspace){editorWorkspace=nextWorkspace;preferredEditorTab='ExamineOpen';try{const saved=win.localStorage.getItem(tabStorageKey());if(editorTabNames.includes(saved))preferredEditorTab=saved;}catch(_){}}
     history=event.data.args.history||[];savedSources=event.data.args.saved_sources||{};
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
     parent.__backtestLatestSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...parent.__backtestLatestSummary},'*'));
-    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
+    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
-  window.addEventListener('pagehide',()=>{closeAllPreviews();win.clearTimeout(lockTimer);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
+  window.addEventListener('pagehide',()=>{closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
   parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
 })();

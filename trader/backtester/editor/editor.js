@@ -7,7 +7,7 @@
     highlightActiveLine:true, fontSize:14, scrollPastEnd:.15, copyWithEmptySelection:true});
   editor.session.setFoldStyle('markbeginend');
   let revision = null, syncing = false, height = 500, chordUntil = 0;
-  let storageKey = null, persistQueued = false;
+  let storageKey = null, persistQueued = false, resetToken='';
   let viewKey=null,lastVisibleView=null,pendingView=null,restoringView=false,changingFolds=false,lastFoldLevel=null;
   let persistTimer=0,cachedHash=null;
   const visible=()=>{const r=window.frameElement?.getBoundingClientRect();return !r||r.width>0&&r.height>0;};
@@ -64,7 +64,7 @@
     if (syncing || restoringView || !storageKey) return;
     const manager=editor.session.getUndoManager();
     const view=captureView();
-    const state={revision,baseSource:window.__backtestEditorSavedCode,code:editor.getValue(),history:manager.toJSON(),view,
+    const state={revision,resetToken,baseSource:window.__backtestEditorSavedCode,code:editor.getValue(),history:manager.toJSON(),view,
       rev:manager.$rev,maxRev:manager.$maxRev,redoBase:manager.$redoStackBaseRev,
       mark:manager.mark,selections:manager.selections,selection:view.selection,
       scrollTop:view.scrollTop,scrollLeft:view.scrollLeft};
@@ -108,6 +108,21 @@
     if (!document.fullscreenElement && !overlayFrame && !externalFloating) message('streamlit:setFrameHeight', {height});
     editor.resize(true);
   };
+  function openSearch(replace){
+    ace.require('ace/ext/searchbox').Search(editor,replace);
+    const box=editor.searchBox;
+    box.element.setAttribute('role','search');box.element.setAttribute('aria-label','程式碼搜尋與取代');
+    box.searchInput.placeholder='搜尋程式碼';box.searchInput.setAttribute('aria-label','搜尋程式碼');
+    box.replaceInput.placeholder='取代為';box.replaceInput.setAttribute('aria-label','取代為');
+    const labels={findNext:'下一筆',findPrev:'上一筆',replaceAndFindNext:'取代',replaceAll:'全部取代',toggleReplace:'顯示／隱藏取代',toggleRegexpMode:'正規表示式',toggleCaseSensitive:'區分大小寫',toggleWholeWords:'全字比對',searchInSelection:'僅搜尋選取區域'};
+    for(const [action,label] of Object.entries(labels)){
+      const button=box.element.querySelector('[action="'+action+'"]');if(!button)continue;
+      button.title=label;button.setAttribute('aria-label',label);
+      if(['replaceAndFindNext','replaceAll'].includes(action))button.textContent=label;
+    }
+    const close=box.element.querySelector('.ace_searchbtn_close');if(close){close.textContent='×';close.title='關閉搜尋 · Esc';close.setAttribute('aria-label','關閉搜尋');}
+  }
+  function closeSearch(){if(!editor.searchBox?.active)return false;editor.searchBox.hide();return true;}
   function foldLevel(level,focus=true) {
     changingFolds=true;
     editor.session.unfold();
@@ -252,7 +267,7 @@
     const html=source?.outerHTML||'';
     if(target.__progressHTML===html)return;target.__progressHTML=html;
     target.replaceChildren();target.style.marginTop=html?'8px':'0';
-    if(source){const copy=source.cloneNode(true);copy.querySelectorAll('[role="progressbar"]>div>div,[data-testid="stProgressBar"]>div').forEach(node=>node.style.backgroundColor='#35956b');target.append(copy);}
+    if(source){const copy=source.cloneNode(true);copy.querySelectorAll('[role="progressbar"]>div>div>div,[data-testid="stProgressBar"]').forEach(node=>node.style.backgroundColor='#35956b');target.append(copy);}
     syncFloating();
   }
   function updateModeControls(mode){
@@ -277,7 +292,7 @@
     overlayFrame.style.cssText=`position:fixed!important;left:${r.left+9}px!important;top:${r.top+heading+1}px!important;width:${r.width-18}px!important;height:${Math.max(80,r.height-heading-17)}px!important;z-index:2147483647!important;border:0!important;`;
     overlayFrame.contentWindow.__backtestEditorUI?.resize();
   }
-  function overlayEscape(event){if(event.key==='Escape'&&overlayFrame){event.preventDefault();collapseOverlay();}}
+  function overlayEscape(event){if(event.key==='Escape'&&overlayFrame){event.preventDefault();if(overlayFrame.contentWindow.__backtestEditorUI?.closeSearch?.())return;collapseOverlay();}}
   function collapseOverlay() {
     const active=overlayFrame;
     if(parent.__backtestFloatingEditor?.close===collapseOverlay)delete parent.__backtestFloatingEditor;
@@ -318,13 +333,14 @@
     const dark = args.appearance ? args.appearance === 'oled'
       : (theme ? theme.base === 'dark' || /^#0|^#1|^#2/i.test(theme.backgroundColor || '') : true);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    const palette = dark ? {bg:'#06080c',panel:'#101318',fg:'#f3f6fc',muted:'#a8b4c7',line:'#303744',modeoff:'#536178'}
-      : {bg:'#f8faff',panel:'#f8f9fc',fg:'#182337',muted:'#5d6b80',line:'#dfe5ef',modeoff:'#94abc9'};
+    const palette = dark ? {bg:'#06080c',panel:'#101318',fg:'#f3f6fc',muted:'#c0ccdc',line:'#536178',modeoff:'#536178'}
+      : {bg:'#f8faff',panel:'#f8f9fc',fg:'#182337',muted:'#40546d',line:'#6d83a1',modeoff:'#6d83a1'};
     Object.entries(palette).forEach(([key,value]) => document.documentElement.style.setProperty('--'+key,value));
     editor.setTheme(dark ? 'ace/theme/tomorrow_night' : 'ace/theme/textmate');
     if (revision !== args.revision) {
       syncing = true;
       revision = args.revision;
+      resetToken=args.reset_token||'';
       storageKey='backtester-editor-v1:'+(args.editor_id || args.label);
       viewKey='backtester-editor-view-v1:'+(args.editor_id || args.label);
       lastVisibleView=null;pendingView=null;lastFoldLevel=null;cachedHash=null;
@@ -334,7 +350,7 @@
       if(!view){try{view=JSON.parse(parent.localStorage.getItem(viewKey));}catch(_){}}
       if (saved && typeof saved.code==='string' && saved.history) {
         restoreHistory(saved);
-        if (saved.revision!==revision && saved.baseSource!==window.__backtestEditorSavedCode && editor.getValue()!==(args.code || '')) {
+        if (saved.revision!==revision && ((resetToken&&saved.resetToken!==resetToken)||saved.baseSource!==window.__backtestEditorSavedCode) && editor.getValue()!==(args.code || '')) {
           // Explicit source reload is an undoable replacement, not a history reset.
           editor.session.markUndoGroup();
           editor.session.doc.setValue(args.code || '');
@@ -387,6 +403,9 @@
   };
   document.addEventListener('keydown', event => {
     const modifier=event.ctrlKey || event.metaKey, key=event.key.toLowerCase();
+    if(modifier&&!event.altKey&&['f','h'].includes(key)){
+      event.preventDefault();event.stopImmediatePropagation();openSearch(key==='h');return;
+    }
     if(event.altKey&&!modifier&&['arrowup','arrowdown'].includes(key)){
       event.preventDefault();event.stopImmediatePropagation();
       editor.session.markUndoGroup();
@@ -398,6 +417,7 @@
       message('backtester:action',{action:key==='enter'?'run':'save'});return;
     }
     if (key==='escape') {
+      if(closeSearch()){event.preventDefault();event.stopImmediatePropagation();chordUntil=0;return;}
       if(parent.__backtestFloatingEditor?.frame===window.frameElement){event.preventDefault();parent.__backtestFloatingEditor.close();}
       else if (overlayFrame) { event.preventDefault(); collapseOverlay(); }
       if (document.fullscreenElement) document.exitFullscreen();
@@ -421,8 +441,8 @@
   const visibilityObserver=new ResizeObserver(()=>{const nowVisible=visible();if(!nowVisible&&wasVisible&&lastVisibleView)pendingView=lastVisibleView;wasVisible=nowVisible;applyPendingView();});visibilityObserver.observe(document.getElementById('editor'));
   parent.addEventListener('pagehide',saveHistory);
   window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();});
-  window.__backtestEditorUI={save:saveHistory,focus:()=>editor.focus(),resize:()=>{editor.resize(true);applyPendingView();},
-    setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();}};
+  window.__backtestEditorUI={save:saveHistory,focus:()=>{if(editor.searchBox?.active)(editor.searchBox.activeInput||editor.searchBox.searchInput).focus();else editor.focus();},resize:()=>{editor.resize(true);applyPendingView();},
+    closeSearch,setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();}};
   // Standalone preview for local browser checks.
   if (window.parent === window) {
     editor.setValue('class StrategyConfig:\n    def examineOpen(self, trade):\n        if trade["Close"] > 16799:\n            return True\n        return False\n', -1);

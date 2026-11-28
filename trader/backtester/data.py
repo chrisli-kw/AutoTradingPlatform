@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from result_statistics import is_highest_profit
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SNAPSHOT = ROOT / 'runtime' / 'backtester' / 'latest.pkl'
@@ -69,6 +70,15 @@ def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', meta
             payload['history'].append(item)
             counts[item_mode] += 1
     payload['history_storage'] = 'per_mode'
+    payload['history_mark_scope'] = 'per_mode'
+    # Only a newly saved maximum moves the bookmark; viewing history never does.
+    if is_highest_profit(payload['Summary'], history_for_mode(payload, mode)):
+        for item in payload['history']:
+            if item.get('mode', 'short') == mode:
+                item['marked'] = item['created_at'] == payload['created_at']
+        payload['history'][0]['marked_at'] = payload['created_at']
+        payload['marked_at'] = payload['created_at']
+    payload['marked'] = bool(payload['history'][0].get('marked'))
     bars_key = bars_key or uuid.uuid4().hex
     if not bars_key.isalnum():
         raise ValueError('Invalid bars cache key')
@@ -98,6 +108,15 @@ def history_for_mode(payload, mode=None, limit=None):
     if mode is not None:
         history = [item for item in history if item.get('mode', 'short') == mode]
     return history[:limit] if limit is not None else history
+
+
+def history_cards_for_mode(payload, mode, limit=None):
+    """Promote the marked maximum for display; keep stored history chronological."""
+    history = history_for_mode(payload, mode, limit)
+    record = next((item for item in history if item.get('marked') and
+                   is_highest_profit(item.get('Summary', {}), history)), None)
+    ordered = ([record]+[item for item in history if item is not record]) if record is not None else history
+    return [{**item, 'display_new_record': item is record} for item in ordered]
 
 
 def delete_history(path, created_at):
@@ -140,7 +159,7 @@ def delete_history(path, created_at):
 
 
 def set_history_mark(path, created_at, marked):
-    """Persist one exclusive bookmark across modes without changing result ordering."""
+    """Persist one bookmark per mode without changing result ordering."""
     if not isinstance(marked, bool):
         raise ValueError('marked 必須是布林值')
     path = Path(path)
@@ -155,7 +174,7 @@ def set_history_mark(path, created_at, marked):
     if marked:
         chosen['marked_at'] = datetime.now(timezone.utc).isoformat()
         for item in history:
-            if item is not chosen:
+            if item is not chosen and item.get('mode', 'short') == chosen.get('mode', 'short'):
                 item['marked'] = False
     payload['history'] = history
     payload['marked'] = any(item.get('marked') and item['created_at'] == payload['created_at'] for item in history)
@@ -202,13 +221,20 @@ def load_snapshot(path=DEFAULT_SNAPSHOT, include_bars=True):
         raise ValueError('不支援的快照版本')
     if not isinstance(payload.get('Records'), pd.DataFrame):
         raise ValueError('Records 必須是 DataFrame')
-    marked = [item for item in payload.get('history', []) if item.get('marked')]
-    if len(marked) > 1:
-        timed = [item for item in marked if item.get('marked_at')]
-        keep = max(timed, key=lambda item: item['marked_at']) if timed else marked[0]
-        for item in marked:
-            item['marked'] = item is keep
-        payload['marked'] = keep['created_at'] == payload['created_at']
+    migrate_marks = payload.get('history_mark_scope') != 'per_mode'
+    for mode in ('short', 'long'):
+        history = history_for_mode(payload, mode)
+        marked = [item for item in history if item.get('marked')]
+        if len(marked) > 1:
+            timed = [item for item in marked if item.get('marked_at')]
+            keep = max(timed, key=lambda item: item['marked_at']) if timed else marked[0]
+            for item in marked:
+                item['marked'] = item is keep
+        elif migrate_marks and not marked and history and is_highest_profit(history[0].get('Summary', {}), history):
+            history[0]['marked'] = True
+            history[0]['marked_at'] = history[0]['created_at']
+    payload['history_mark_scope'] = 'per_mode'
+    payload['marked'] = any(item.get('marked') and item['created_at'] == payload['created_at'] for item in history_for_mode(payload))
     if payload['version'] == 2 and include_bars and payload.get('bars_file'):
         with (Path(path).parent / payload['bars_file']).open('rb') as handle:
             payload.update(pickle.load(handle))

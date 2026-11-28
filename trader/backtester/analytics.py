@@ -137,7 +137,6 @@ def render_analytics(records, data, section='performance'):
         return
     frame = prepare_records(records)
     if section == 'performance':
-        st.caption('累積損益、每日回撤與月年損益按進場日期歸屬（沿用原圖）；日 K 依曆日彙整。回撤為累加標準化報酬距高點的下降百分點，非帳戶資金回撤。')
         scales = data.get('KBars_'+data['mode'], {})
         scale = next(iter(scales), None)
         bars = scales.get(scale)
@@ -168,7 +167,6 @@ def render_analytics(records, data, section='performance'):
         else:
             st.info('績效總覽缺少欄位：'+', '.join(sorted(required-set(frame.columns))))
     if section == 'period':
-        st.caption('以平倉日期、交易方向分組；零損益歸入非獲利交易。')
         year, month = st.tabs(['年度統計', '最近 12 個月'])
         selections = {}
         with year:
@@ -178,7 +176,6 @@ def render_analytics(records, data, section='performance'):
             rows = event['selection']['rows']
             selections['year'] = ((int(yearly.iloc[rows[0]]['year']), None)
                                   if rows and pd.notna(yearly.iloc[rows[0]]['year']) else None)
-            st.caption('點選年度可篩選右側條件統計，再次點選同一列可恢復全部年度。')
         with month:
             monthly = period_statistics(frame, 'month')
             if not monthly.empty:
@@ -192,7 +189,6 @@ def render_analytics(records, data, section='performance'):
             selections['month'] = ((int(selected['year']), int(selected['month']))
                                     if selected is not None and pd.notna(selected['year'])
                                     and pd.notna(selected['month']) else None)
-            st.caption('點選月份可篩選右側條件統計，再次點選同一列可恢復全部資料。')
         # Both tabs render on every rerun; only the selection that changed should
         # replace the active filter, so an older annual selection cannot win.
         previous = st.session_state.get('_period_selections', {})

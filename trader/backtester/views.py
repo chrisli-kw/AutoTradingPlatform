@@ -5,12 +5,13 @@ import hashlib
 from data import build_chart, indicator_snapshot, normalize_bars, trade_window, trade_records
 from ui import style_figure, dataframe
 from chart_controls import chart_controls
+from filters import render_filters
 
 
 def render_transactions(data, path):
     records = data['Records'].reset_index(drop=True)
     selected = None
-    st.subheader('回測交易明細')
+    st.subheader('回測交易明細', help='可點選多列或勾選交易，右圖會疊加各筆進出場；再次點選可取消。「顯示全部 K 線／清除選取」會恢復完整走勢。')
     if records.empty:
         st.info('本次沒有交易，仍可瀏覽 KBar 與技術指標。')
     else:
@@ -25,20 +26,19 @@ def render_transactions(data, path):
         filtered.insert(0, '交易編號', range(len(records)))
         if profit_filter != '全部' and 'profit' in filtered:
             filtered = filtered.loc[filtered.profit > 0] if profit_filter == '獲利' else filtered.loc[filtered.profit < 0]
+        filtered, filter_token = render_filters(filtered, 'trade_filters')
         with st.expander('交易欄位'):
             columns = st.multiselect('明細欄位', filtered.columns.tolist(),
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
                              hide_index=True, use_container_width=True,
-                             key=f"trades-{path.stat().st_mtime_ns}-{profit_filter}-{st.session_state.get('trade_selection_epoch', 0)}")
-        st.download_button('下載交易 CSV', records.to_csv(index=False).encode('utf-8-sig'),
+                             key=f"trades-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{st.session_state.get('trade_selection_epoch', 0)}")
+        st.download_button('下載交易 CSV', filtered.to_csv(index=False).encode('utf-8-sig'),
                            'backtest-records.csv', 'text/csv')
         selected_rows = event['selection']['rows']
-        if selected_rows:
+        if selected_rows and all(0 <= row < len(filtered) for row in selected_rows):
             selected = filtered.iloc[selected_rows].copy()
             st.caption(f"已選取 {len(selected)} 筆交易："+', '.join(selected['交易編號'].astype(str)))
-        else:
-            st.caption('可點選多列或勾選交易，右圖將疊加各筆進出場；再次點選可取消。')
 
     return selected
 
@@ -71,7 +71,7 @@ def render_kbars(data, selected):
     if not sources:
         st.warning('快照沒有 KBar 資料')
         return
-    st.subheader('KBar 與技術指標')
+    st.subheader('KBar 與技術指標', help='選擇資料集、週期、商品與技術指標；交易選取會同步標示進出場。\n\n走勢圖支援同步游標、縮放與放大檢視。原始資料與欄位統計可依選定時間區間分析。')
     source_column, scale_column = st.columns(2)
     with source_column:
         source = st.selectbox('資料集', sources, index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
@@ -117,6 +117,11 @@ def render_kbars(data, selected):
         render_research(frame, research_fields, data, selected, source, scale, name)
         return
 
+    indicator_frame = frame
+    frame, filter_token = render_filters(frame, f'kbar_filters-{source}-{scale}-{name}')
+    if frame.empty:
+        st.info('目前條件沒有符合的 KBar，請調整或清除條件。')
+        return
     fields = [c for c in schema if c not in ['open', 'high', 'low', 'close', 'volume', 'Time', 'name']]
     numeric = [c for c in fields if pd.api.types.is_numeric_dtype(schema[c])]
     indicators = st.multiselect('折線指標（各自使用獨立縱軸）', numeric,
@@ -143,7 +148,7 @@ def render_kbars(data, selected):
     limit = int(settings.number_input('最多顯示 K 棒數', 100, 100000, 10000, step=100))
     if trade is None:
         visible, frequency = cached_overview(
-            (data.get('bars_file', data['created_at']), str(dates)), source, scale, name,
+            (data.get('bars_file', data['created_at']), str(dates), filter_token), source, scale, name,
             tuple(indicators), limit, _frame=visible)
         if frequency:
             st.caption(f'完整區間共 {len(frame):,} 根 K 棒；概覽以 {frequency} 彙整 OHLCV，指標取區間末值，未截斷日期。')
@@ -161,13 +166,13 @@ def render_kbars(data, selected):
         with st.container(key='kbar_figure', border=True):
             st.plotly_chart(figure, theme=None, use_container_width=True,
                             key=f'kbar-chart-{source}-{scale}-{selection_key}')
-            chart_controls('kbar_figure', f"{data['created_at']}:{source}:{scale}:{selection_key}:{visible.Time.min()}:{visible.Time.max()}:{indicators}")
+            chart_controls('kbar_figure', f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{indicators}")
     if selected is not None:
         with st.expander('進出場指標對照', expanded=True):
             st.caption('策略以 tOpen／tTime 成交。訊號列與成交所在列分開呈現；跨週期資料需依原回測可用時間解讀。')
             parts = []
             for index, item in selected.iterrows():
-                part = indicator_snapshot(frame, item)
+                part = indicator_snapshot(indicator_frame, item)
                 part.insert(0, '交易編號', item.get('交易編號', index))
                 if len(selected) > 1:
                     part.index = [f"交易 {item.get('交易編號', index)} · {label}" for label in part.index]
@@ -185,7 +190,7 @@ def render_kbars(data, selected):
             dataframe(preview, use_container_width=True, key=f'raw_preview_{source}_{scale}')
             st.download_button('下載原始預覽 CSV', preview.to_csv(index=False).encode('utf-8-sig'),
                                'kbars-preview.csv', 'text/csv')
-            csv_token = (data['created_at'], source, scale, str(raw.Time.iloc[0]), str(raw.Time.iloc[-1]), tuple(columns))
+            csv_token = (data['created_at'], source, scale, filter_token, str(raw.Time.iloc[0]), str(raw.Time.iloc[-1]), tuple(columns))
             if st.button('產生完整區間 CSV'):
                 export = normalize_bars(raw)[columns].to_csv(index=False).encode('utf-8-sig')
                 st.session_state['kbar_csv'] = (csv_token, export)

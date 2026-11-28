@@ -15,8 +15,16 @@ header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px;background:
 #inline-mode-thumb{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;pointer-events:none}
 #inline-mode-label{font:12px system-ui;color:var(--fg);min-width:31px}
 body.expanded #inline-mode-control{display:none}
+#editor .ace_search{background:var(--panel)!important;color:var(--fg)!important;border:1px solid var(--line)!important;border-radius:0 0 7px 7px;box-shadow:0 4px 14px #0004;padding:8px 30px 8px 8px;max-width:100%;font:13px system-ui}
+#editor .ace_search_form{display:flex;border:1px solid var(--line)!important;background:var(--bg)!important;max-width:100%}
+#editor .ace_search_field{min-width:0;flex:1;background:var(--bg)!important;color:var(--fg)!important;font:13px/1.5 system-ui;padding:5px 7px}
+#editor .ace_searchbtn,#editor .ace_button{background:var(--panel)!important;color:var(--fg)!important;border-color:var(--line)!important;opacity:1}
+#editor .ace_button.checked{background:var(--line)!important;outline:1px solid var(--muted)}
+#editor .ace_search_counter{color:var(--fg)!important}
+#editor .ace_searchbtn_close{background:none!important;color:var(--fg)!important;font:20px/22px system-ui;text-align:center;width:22px;height:22px;right:4px;top:6px}
+#editor .ace_nomatch .ace_search_field{outline:1px solid #c24955}
 </style></head><body><section id="shell" aria-label="策略程式編輯器">
 <header><strong id="label">Python</strong><div id="inline-mode-control" role="group" aria-label="Backtest mode"><button id="inline-mode-switch" type="button" role="switch" aria-checked="false" aria-label="Backtest mode: short"><span id="inline-mode-thumb" aria-hidden="true"></span></button><span id="inline-mode-label">short</span></div><span class="fold-caption">折疊層級</span><button data-level="1">L1</button><button data-level="2">L2</button><button data-level="3">L3</button><button data-level="4">L4</button><div class="editor-view-actions"><button id="unfold">全部展開</button><button id="expand-top" class="expand-icon" aria-label="放大編輯區，Esc 退出" title="放大編輯區，Esc 退出">⤢</button></div></header>
 <div id="editor" aria-label="Python 程式碼"></div>
 <footer><span id="position">Ln 1, Col 1</span><span id="hint">Ctrl+Enter 回測 · Ctrl+S 儲存</span><button id="expand" class="expand-icon" aria-label="放大編輯區，Esc 退出" title="放大編輯區，Esc 退出">⤢</button><span id="height-grip" role="separator" aria-label="拖曳調整編輯區高度" title="拖曳調整高度">⠿</span></footer>
-</section><script src="vendor/ace.js"></script><script src="vendor/mode-python.js"></script><script src="vendor/theme-tomorrow_night.js"></script><script src="vendor/theme-textmate.js"></script><script src="editor.js"></script></body></html>
+</section><script src="vendor/ace.js"></script><script src="vendor/mode-python.js"></script><script src="vendor/theme-tomorrow_night.js"></script><script src="vendor/theme-textmate.js"></script><script src="vendor/ext-searchbox.js"></script><script src="editor.js"></script></body></html>

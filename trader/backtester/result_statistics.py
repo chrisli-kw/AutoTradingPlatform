@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 
 def is_highest_profit(summary, history):
-    """Highlight a retained maximum across both modes; ignore unavailable values."""
+    """Highlight a maximum within the supplied history scope; ignore missing values."""
     def number(value):
         try:
             value = Decimal(str(value).replace(',', ''))
