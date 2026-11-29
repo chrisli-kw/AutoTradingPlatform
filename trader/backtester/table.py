@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit.components.v1 as components
 import streamlit as st
-from theme_options import geometry
+from theme_options import geometry, UI_SCALE, scale_css
 
 _table = components.declare_component('backtest_data_table', path=Path(__file__).with_name('table'))
 
@@ -29,10 +29,10 @@ def themed_table(frame, colors, appearance, **options):
                     palette={'fg': colors['foreground'], 'surface': colors['surface'],
                              'head': colors['tint'], 'border': colors['border'], 'line': colors['grid'],
                              'accent': colors['accent'], 'hover': colors['soft'], 'selected': colors['selected'],
-                             **geometry(st.session_state.get('studio_ui_style', 'floating'))},
-                    selectable=options.get('on_select') == 'rerun', height=options.get('height', 500),
+                             **{key: scale_css(value) for key, value in geometry(st.session_state.get('studio_ui_style', 'floating')).items()}},
+                    ui_scale=UI_SCALE, selectable=options.get('on_select') == 'rerun', height=round(options.get('height', 500)*UI_SCALE),
                     multiple=options.get('selection_mode') == 'multi-row',
                     key=options.get('key'), default=None)
     if isinstance(result, dict) and result.get('revision') == revision:
-        return result
-    return {'selection': {'rows': [], 'columns': []}}
+        return {**result, 'received': True}
+    return {'selection': {'rows': [], 'columns': []}, 'received': False}

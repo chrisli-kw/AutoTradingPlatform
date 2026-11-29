@@ -136,77 +136,9 @@ def render_analytics(records, data, section='performance'):
         st.info('本次沒有交易，尚無績效統計。')
         return
     frame = prepare_records(records)
+    if section in ('period', 'reason'):
+        from statistics_ui import render_period, render_reasons
+        return render_period(frame, data) if section == 'period' else render_reasons(frame)
     if section == 'performance':
-        scales = data.get('KBars_'+data['mode'], {})
-        scale = next(iter(scales), None)
-        bars = scales.get(scale)
-        name = None
-        if bars is not None and 'name' in bars:
-            names = bars.name.dropna().unique().tolist()
-            if len(names) > 1:
-                name = st.selectbox('績效總覽價格商品', names)
-        required = {'profit', 'open_Time', 'entry_price', 'qty'}
-        if required.issubset(frame):
-            appearance = st.session_state.get('studio_appearance', 'light')
-            catalog = data.get('daily_catalog')
-            if catalog is not None:
-                scale = catalog['scale']
-                if len(catalog['names']) > 1:
-                    name = st.selectbox('績效總覽價格商品', catalog['names'])
-            bars_token = (data.get('bars_file', data['created_at']), data['mode'], scale, name)
-            prices = (catalog['prices'].get(name, pd.DataFrame()) if catalog is not None
-                      else cached_daily_prices(bars_token, bars, name) if bars is not None else pd.DataFrame())
-            timeline, details = cached_performance_specs((data['created_at'], bars_token), appearance, frame, prices,
-                                                        st.session_state.get('studio_color_scheme', 'warm'))
-            with st.container(key='performance_timeline', border=True):
-                st.plotly_chart(timeline, theme=None, use_container_width=True,
-                                key='performance-timeline')
-                chart_controls('performance_timeline', data['created_at'])
-            with st.expander('每日報酬與損益分布', expanded=True):
-                st.plotly_chart(details, theme=None, use_container_width=True,
-                                key='performance-details')
-        else:
-            st.info('績效總覽缺少欄位：'+', '.join(sorted(required-set(frame.columns))))
-    if section == 'period':
-        year, month = st.tabs(['年度統計', '最近 12 個月'])
-        selections = {}
-        with year:
-            yearly = period_statistics(frame, 'year')
-            event = dataframe(yearly, hide_index=True, use_container_width=True, key='annual_statistics',
-                               on_select='rerun', selection_mode='single-row')
-            rows = event['selection']['rows']
-            selections['year'] = ((int(yearly.iloc[rows[0]]['year']), None)
-                                  if rows and pd.notna(yearly.iloc[rows[0]]['year']) else None)
-        with month:
-            monthly = period_statistics(frame, 'month')
-            if not monthly.empty:
-                periods = monthly.year*12 + monthly.month
-                latest = sorted(periods.unique())[-12:]
-                monthly = monthly.loc[periods.isin(latest)].sort_values(['year', 'month', 'trade_type'])
-            event = dataframe(monthly, hide_index=True, use_container_width=True, key='monthly_statistics',
-                              on_select='rerun', selection_mode='single-row')
-            rows = event['selection']['rows']
-            selected = monthly.iloc[rows[0]] if rows else None
-            selections['month'] = ((int(selected['year']), int(selected['month']))
-                                    if selected is not None and pd.notna(selected['year'])
-                                    and pd.notna(selected['month']) else None)
-        # Both tabs render on every rerun; only the selection that changed should
-        # replace the active filter, so an older annual selection cannot win.
-        previous = st.session_state.get('_period_selections', {})
-        for scale, selection in selections.items():
-            if selection != previous.get(scale):
-                st.session_state['_condition_period'] = selection
-        st.session_state['_period_selections'] = selections
-        return st.session_state.get('_condition_period')
-    if section == 'reason':
-        opening, raising, closing = st.tabs(['進場條件', '加碼條件（依勝率排序）', '出場條件'])
-        entries = reason_statistics(frame, 'open_reason')
-        exits = reason_statistics(frame, 'close_reason')
-        for index, (tab, table) in enumerate([(opening, entries),
-                           (raising, entries.loc[entries.open_reason.str.contains('加碼', regex=False)].sort_values('win_rate') if not entries.empty else entries),
-                           (closing, exits)]):
-            with tab:
-                if table.empty:
-                    st.info('沒有對應條件紀錄。')
-                else:
-                    dataframe(table, hide_index=True, use_container_width=True, key=f'reason_statistics_{index}')
+        from performance_panels import render_performance
+        render_performance(records, data)

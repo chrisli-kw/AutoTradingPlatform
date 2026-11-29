@@ -5,5 +5,6 @@ import streamlit.components.v1 as components
 _controls = components.declare_component('backtest_chart_controls', path=Path(__file__).with_name('chart_controls'))
 
 
-def chart_controls(container_key, revision=None):
-    _controls(container_key=container_key, revision=revision, key='controls_'+container_key, default=None)
+def chart_controls(container_key, revision=None, sync_group=None, reorder_keys=None):
+    return _controls(container_key=container_key, revision=revision, sync_group=sync_group,
+                     reorder_keys=reorder_keys or [], key='controls_'+container_key, default=None)

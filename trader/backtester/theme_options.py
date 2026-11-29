@@ -1,4 +1,15 @@
 """Stable identifiers for independently saved color and geometry choices."""
+import re
+
+UI_SCALE = 1.1
+
+
+def scale_css(css):
+    """Scale fixed UI dimensions while retaining native browser coordinates."""
+    return re.sub(r'(?<![\w#])(-?\d*\.?\d+)px\b',
+                  lambda match: f'{float(match[1])*UI_SCALE:g}px', css)
+
+
 COLOR_SCHEMES = {'warm': '暖白石墨', 'slate': '清晰藍灰', 'terminal': '精密終端', 'indigo': '柔和紫灰'}
 UI_STYLES = {'floating': '柔圓浮層', 'crisp': '精準細框', 'inset': '內嵌工作台', 'open': '留白分隔', 'dock': '整合停靠'}
 

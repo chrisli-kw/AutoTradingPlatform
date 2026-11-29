@@ -1,0 +1,158 @@
+"""Persistent typed condition builder with stable, individually removable rows."""
+import hashlib
+import json
+import uuid
+
+import pandas as pd
+import streamlit as st
+
+from filters import apply_filters, field_kind, operators, NULL_OPS
+from preferences import load_filter_preferences, save_filter_preferences
+
+
+def _identity(key):
+    return hashlib.sha256((str(st.session_state.get('workspace_path', ''))+'\0'+key).encode()).hexdigest()
+
+
+def _model(key):
+    scope = _identity(key)
+    state_key = '_filter_model:'+scope
+    if state_key not in st.session_state:
+        saved = load_filter_preferences(scope)
+        rows = saved.get('rows', [])
+        rows = [dict(row) for row in rows[:20] if isinstance(row, dict)] if isinstance(rows, list) else []
+        for row in rows:
+            row.setdefault('id', uuid.uuid4().hex)
+        st.session_state[state_key] = dict(rows=rows, match=saved.get('match', 'AND'), revision=uuid.uuid4().hex)
+    return scope, st.session_state[state_key]
+
+
+def _save(scope, model):
+    try:
+        save_filter_preferences(scope, {'rows': model['rows'], 'match': model['match']})
+    except OSError as error:
+        st.error(f'篩選條件仍保留於本次工作階段，但本機保存失敗：{error}')
+
+
+def seed_filters(key, conditions):
+    """Replace a builder from a statistics drill-through without executing code."""
+    scope, model = _model(key)
+    model.update(rows=[dict(condition, id=uuid.uuid4().hex) for condition in conditions],
+                 match='AND', revision=uuid.uuid4().hex)
+    _save(scope, model)
+
+
+def render_filters(frame, key):
+    scope, model = _model(key)
+    if not model['rows']:
+        model['rows'] = [dict(id=uuid.uuid4().hex)]
+    prefix = scope+':'+model['revision']
+    conditions = []
+
+    def update(row, attribute, widget_key):
+        row[attribute] = st.session_state[widget_key]
+        if attribute == 'choice' and row[attribute] != '自行輸入…':
+            row['value'] = row[attribute]
+        if attribute == 'field':
+            for attr in ('op', 'value', 'upper', 'choice'):
+                row.pop(attr, None)
+            model['revision'] = uuid.uuid4().hex
+        _save(scope, model)
+
+    def edit_rows(identifier, add):
+        if add and len(model['rows']) < 20:
+            model['rows'].insert(next(i for i, r in enumerate(model['rows']) if r['id'] == identifier)+1,
+                                 dict(id=uuid.uuid4().hex))
+        elif not add:
+            model['rows'] = [r for r in model['rows'] if r['id'] != identifier]
+        _save(scope, model)
+
+    def clear():
+        model.update(rows=[], match='AND', revision=uuid.uuid4().hex)
+        _save(scope, model)
+
+    active = any(row.get('value') or row.get('choice') or row.get('op') in (*NULL_OPS, '為空字串', '非空字串') for row in model['rows'])
+    with st.expander('欄位條件篩選', expanded=active):
+        if len(model['rows']) > 1:
+            match_key = prefix+':match'
+            st.radio('條件組合', ['AND', 'OR'], index=0 if model['match'] == 'AND' else 1,
+                     format_func=lambda value: '全部符合（AND）' if value == 'AND' else '任一符合（OR）',
+                     horizontal=True, key=match_key,
+                     on_change=lambda: (model.update(match=st.session_state[match_key]), _save(scope, model)))
+        for index, row in enumerate(model['rows']):
+            with st.container(key='filter_row_'+row['id']):
+                widths = [3, 2.2, 1.9, 1.9, .65, .65] if row.get('op') == '介於' else [3, 2.2, 3.8, .65, .65]
+                columns = st.columns(widths, gap='small', vertical_alignment='bottom')
+            row_key = prefix+':'+row['id']
+            fields = frame.columns.tolist()
+            if not fields:
+                return frame, 'all'
+            if row.get('field') not in fields:
+                if row.get('field'):
+                    st.warning(f"欄位 {row['field']} 不存在於目前資料，請重新選擇。")
+                    return frame.iloc[:0], 'missing-field'
+                row['field'] = fields[0]
+            with columns[0]:
+                field = st.selectbox(f'條件 {index+1} 欄位', fields, index=fields.index(row['field']), key=row_key+':field',
+                                     on_change=update, args=(row, 'field', row_key+':field'))
+            kind = field_kind(frame[field])
+            ops = operators(kind)
+            op = row.get('op') if row.get('op') in ops else ops[0]
+            with columns[1]:
+                op = st.selectbox('運算子', ops, index=ops.index(op), key=row_key+':op', help=f'欄位型態：{kind}',
+                                  on_change=update, args=(row, 'op', row_key+':op'))
+            row['op'] = op
+            condition = dict(field=field, op=op)
+            with columns[2]:
+                if op == '介於':
+                    value = st.text_input('下限', value=str(row.get('value', '')), key=row_key+':value', help='包含下限。',
+                                                     on_change=update, args=(row, 'value', row_key+':value'))
+                    upper = columns[3].text_input('上限', value=str(row.get('upper', '')), key=row_key+':upper', help='包含上限；日期包含當天全部時間。',
+                                                     on_change=update, args=(row, 'upper', row_key+':upper'))
+                    condition.update(value=value, upper=upper)
+                elif op not in (*NULL_OPS, '為空字串', '非空字串'):
+                    categories = None
+                    if kind == 'bool':
+                        categories = ['true', 'false']
+                    elif (kind == 'str' or isinstance(frame[field].dtype, pd.CategoricalDtype)) and op in ('等於', '不等於'):
+                        categories = sorted({str(value) for value in frame[field].dropna().unique()})[:200]
+                    if categories is not None:
+                        current = str(row.get('value', ''))
+                        choices = list(dict.fromkeys(['', *categories, *([current] if current else []), '自行輸入…']))
+                        default = row.get('choice', current)
+                        choice = st.selectbox('條件值', choices, index=choices.index(default) if default in choices else 0,
+                                              key=row_key+':choice', on_change=update, args=(row, 'choice', row_key+':choice'))
+                        if choice != '自行輸入…':
+                            value = choice
+                            row['value'] = choice
+                        else:
+                            value = st.text_input('自訂條件值', value=current, key=row_key+':value',
+                                                  on_change=update, args=(row, 'value', row_key+':value'))
+                    else:
+                        value = st.text_input('條件值', value=str(row.get('value', '')), key=row_key+':value',
+                                              placeholder='YYYY-MM-DD HH:mm:ss' if kind == 'datetime' else '輸入條件值',
+                                              on_change=update, args=(row, 'value', row_key+':value'))
+                    condition['value'] = value
+                else:
+                    st.caption('不需要條件值')
+            with columns[-2], st.container(key='filter_add_'+row['id']):
+                st.button('＋', key=row_key+':add', help='新增條件（最多 20 條）', disabled=len(model['rows']) >= 20,
+                          on_click=edit_rows, args=(row['id'], True), use_container_width=True)
+            with columns[-1], st.container(key='filter_remove_'+row['id']):
+                st.button('−', key=row_key+':remove', help='刪除此條件', on_click=edit_rows,
+                          args=(row['id'], False), use_container_width=True)
+            if op not in (*NULL_OPS, '為空字串', '非空字串') and (not (str(condition.get('value', '')) if kind == 'str' else str(condition.get('value', '')).strip()) or
+                    op == '介於' and not str(condition.get('upper', '')).strip()):
+                continue
+            conditions.append(condition)
+        st.button('清除條件', key=prefix+':clear', on_click=clear, use_container_width=True)
+    if not conditions:
+        return frame, 'all'
+    token = hashlib.sha256(json.dumps([model['match'], conditions], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+    try:
+        filtered = apply_filters(frame, conditions, model['match'])
+    except ValueError as error:
+        st.error(str(error))
+        return frame.iloc[:0], token
+    st.caption(f"條件篩選：{len(filtered):,} / {len(frame):,} 筆 · {len(conditions)} 個條件 · {model['match']}")
+    return filtered, token

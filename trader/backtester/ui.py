@@ -1,6 +1,6 @@
 """Appearance shared by the app, charts and embedded editor."""
 from decimal import Decimal, InvalidOperation
-from theme_options import ALTERNATE_COLORS, geometry, UI_STYLES
+from theme_options import ALTERNATE_COLORS, geometry, UI_STYLES, UI_SCALE, scale_css
 
 
 def format_summary_value(value):
@@ -109,15 +109,20 @@ def style_figure(figure, appearance='light', x_padding=.035, number_format=',.5~
     figure.update_layout(
         template='plotly_white' if appearance == 'light' else 'plotly_dark',
         paper_bgcolor=colors['surface'], plot_bgcolor=colors['surface'],
-        font=dict(color=colors['foreground'], family='Inter, Noto Sans TC, system-ui, sans-serif', size=14),
+        font=dict(color=colors['foreground'], family='Inter, Noto Sans TC, system-ui, sans-serif', size=14*UI_SCALE),
         hoverlabel=dict(bgcolor=colors['surface'], bordercolor=colors['border'],
-                        font=dict(color=colors['foreground'], size=14)),
+                        font=dict(color=colors['foreground'], size=14*UI_SCALE)),
         legend=dict(font=dict(color=colors['foreground'])))
     figure.update_xaxes(gridcolor=colors['grid'], zerolinecolor=colors['border'],
                         linecolor=colors['border'], tickfont=dict(color=colors['muted']))
     figure.update_yaxes(gridcolor=colors['grid'], zerolinecolor=colors['border'],
                         linecolor=colors['border'], tickfont=dict(color=colors['muted']))
-    figure.update_annotations(font=dict(color=colors['foreground'], size=14))
+    figure.update_annotations(font=dict(color=colors['foreground'], size=14*UI_SCALE))
+    # Record the base height so re-styling the same chart never compounds scaling.
+    meta = dict(figure.layout.meta) if isinstance(figure.layout.meta, dict) else {}
+    if figure.layout.height:
+        base_height = meta.setdefault('studio_base_height', figure.layout.height)
+        figure.update_layout(height=round(base_height*UI_SCALE), meta=meta)
     figure.update_traces(increasing_line_color=colors['up'], decreasing_line_color=colors['down'],
                          increasing_fillcolor=colors['up'], decreasing_fillcolor=colors['down'],
                          selector=dict(type='candlestick'))
@@ -146,13 +151,13 @@ def inject_theme(appearance):
     colors = palette(appearance)
     variables = ';'.join(f'--studio-{key.replace("_", "-")}:{value}' for key, value in colors.items())
     scheme = 'light' if appearance == 'light' else 'dark'
-    st.markdown(f'<style>:root{{{variables};color-scheme:{scheme}}}</style>', unsafe_allow_html=True)
-    st.markdown(STYLES, unsafe_allow_html=True)
+    st.markdown(f'<style>:root{{{variables};--studio-ui-scale:{UI_SCALE};color-scheme:{scheme};font-size:{16*UI_SCALE}px}}</style>', unsafe_allow_html=True)
+    st.markdown(scale_css(STYLES), unsafe_allow_html=True)
     style = st.session_state.get('studio_ui_style', 'floating')
     if style not in UI_STYLES:
         style = 'floating'
     tokens = geometry(style)
-    st.markdown('<style>:root{' + ';'.join('--studio-'+key+':'+value.replace('var(--fg)', 'var(--studio-foreground)') for key, value in tokens.items()) + '}' + SHAPE_STYLES[style] + SHARED_SHAPE_STYLES + '</style>', unsafe_allow_html=True)
+    st.markdown(scale_css('<style>:root{' + ';'.join('--studio-'+key+':'+value.replace('var(--fg)', 'var(--studio-foreground)') for key, value in tokens.items()) + '}' + SHAPE_STYLES[style] + SHARED_SHAPE_STYLES + '</style>'), unsafe_allow_html=True)
     st.markdown(f'<span data-studio-appearance="{appearance}" data-studio-style="{style}" data-studio-color="{st.session_state.get("studio_color_scheme", "warm")}" hidden></span>', unsafe_allow_html=True)
 
 
@@ -196,6 +201,35 @@ def dataframe(data, **kwargs):
 
 
 STYLES = """<style>
+.st-key-clear_line_indicators,.st-key-clear_line_indicators .stButton{display:flex!important;align-items:center;justify-content:flex-end}
+.st-key-history_clear_footer{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-end!important;min-height:30px}
+.st-key-history_clear_footer>[data-testid="stElementContainer"]{width:auto!important;flex:none!important;margin-left:auto}
+.stApp .st-key-clear_line_indicators button,.st-key-global_history .st-key-history_clear_footer .stButton button{width:auto!important;min-height:26px!important;height:26px!important;padding:2px 9px!important;border-radius:5px!important;display:inline-flex!important;align-items:center;justify-content:center;white-space:nowrap}
+.stApp .st-key-clear_line_indicators button p,.st-key-global_history .st-key-history_clear_footer .stButton button p{font-size:12px!important;line-height:18px!important;margin:0!important}
+.studio-history-clear-tip{position:fixed;z-index:2147483647;pointer-events:none!important;box-sizing:border-box;max-width:min(224px,calc(100vw - 24px));padding:5.6px 8.4px;border:1px solid var(--studio-border);border-radius:5.6px;background:var(--studio-surface);color:var(--studio-foreground);font:9.8px/1.65 system-ui;box-shadow:0 2px 8px #0003;overflow-wrap:anywhere}
+.stDialog:has(.st-key-settings_dialog_content){z-index:1001!important}
+.stDialog:has(.st-key-settings_dialog_content)>div,.stDialog:has(.st-key-settings_dialog_content) [role="dialog"]{opacity:1!important;transition:none!important;animation:none!important}
+.stDialog:has(.st-key-settings_dialog_content) button[aria-label="Close"]{color:var(--studio-foreground)!important}
+[role="dialog"]:has(.st-key-settings_dialog_content){position:fixed!important;left:25vw!important;top:25dvh!important;width:50vw!important;max-width:50vw!important;min-width:0!important;height:50dvh!important;max-height:50dvh!important;margin:0!important;transform:none!important;box-sizing:border-box;overflow-y:auto!important;background:var(--studio-surface)!important;color:var(--studio-foreground)!important;border:1px solid var(--studio-border);border-radius:var(--studio-radius)}
+.st-key-settings_footer [data-testid="stFormSubmitButton"] button{width:40%!important;margin-left:auto;display:block}
+[role="dialog"]:has(.st-key-settings_dialog_content)>div{background:var(--studio-surface);color:var(--studio-foreground)}
+.st-key-source_settings .stButton button{padding:0!important;min-height:36px;font-size:20px;border-radius:7px!important}
+.studio-chart-toolbar{display:none!important}
+[data-chart-expanded="true"]>.studio-chart-toolbar{display:flex!important}
+[data-chart-expanded="false"]{padding-bottom:44px!important}
+[data-chart-expanded="true"] .studio-chart-expanded-path{box-sizing:border-box!important;height:var(--studio-expanded-plot-height)!important;min-height:0!important;max-height:none!important;width:100%!important;max-width:none!important;flex-shrink:0!important}
+.studio-chart-expand-zone{position:absolute;left:12px;bottom:6px;width:40px;height:36px;z-index:15;display:flex;align-items:center;justify-content:center}
+.studio-chart-expand-zone button,.studio-chart-grip-zone button{opacity:0;transition:opacity .12s;background:var(--studio-surface);color:var(--studio-foreground);border:1px solid var(--studio-border);padding:0;border-radius:7px;min-width:28px;height:30px;font-size:20px;cursor:pointer}
+.studio-chart-expand-zone:hover button,.studio-chart-expand-zone:focus-within button,.studio-chart-grip-zone:hover button,.studio-chart-grip-zone:focus-within button{opacity:1}
+.studio-chart-grip-zone{position:absolute;left:0;top:0;bottom:0;width:34px;z-index:14;display:flex;align-items:center;justify-content:center}
+.studio-chart-grip-zone button{display:grid;grid-template-columns:repeat(2,3px);grid-template-rows:repeat(3,3px);gap:3px;align-content:center;justify-content:center;min-width:24px;width:24px;height:34px;cursor:grab;touch-action:none}
+.studio-chart-grip-zone button span{width:3px;height:3px;border-radius:50%;background:var(--studio-accent);pointer-events:none}
+.studio-chart-reordering{opacity:.65}
+.studio-chart-reordering .studio-chart-grip-zone button{opacity:1;cursor:grabbing}
+[data-chart-expanded="true"]>.studio-chart-grip-zone,[data-chart-expanded="true"]>.studio-chart-expand-zone{display:none}
+@media(hover:none){.studio-chart-expand-zone button,.studio-chart-grip-zone button{opacity:1}}
+[class*="st-key-filter_row_"] [data-testid="stHorizontalBlock"]{gap:6px!important}
+[class*="st-key-filter_add_"] button,[class*="st-key-filter_remove_"] button{padding:0!important;min-width:0!important;font-size:19px!important}
 .stApp,[data-testid="stAppViewContainer"],.main {background:var(--studio-background);color:var(--studio-foreground)}
 .stApp {--background-color:var(--studio-background);--secondary-background-color:var(--studio-soft);--text-color:var(--studio-foreground);--primary-color:var(--studio-accent);font-family:Inter,"Noto Sans TC",system-ui,sans-serif}
 .st-key-execution_mode{gap:10px!important}
@@ -344,7 +378,8 @@ button[role="tab"] p {color:inherit!important}
 .studio-summary-comparison header button{flex-shrink:0}
 .studio-summary-comparison td{padding:5px 4px;overflow-wrap:anywhere}
 .studio-summary-trigger{position:absolute;right:5px;bottom:5px;font-size:11px;padding:1px 4px!important;min-height:18px!important;width:auto!important;opacity:0;z-index:2}
-.st-key-global_history .st-key-history_records button[data-history-card]{padding-right:66px!important}
+.st-key-global_history .st-key-history_records button[data-history-card]{padding-right:10px!important}
+.st-key-global_history .st-key-history_records .stButton:hover button[data-history-card],.st-key-global_history .st-key-history_records .stButton:focus-within button[data-history-card]{padding-right:66px!important}
 .st-key-global_history .st-key-history_records .studio-history-action{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;padding:0!important;border:1px solid var(--studio-border);border-radius:5px;background:var(--studio-surface);color:var(--studio-muted);font:18px/1 system-ui;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;z-index:2;cursor:pointer}
 .st-key-global_history .st-key-history_records .studio-history-delete{right:36px}
 .st-key-global_history .st-key-history_records .stButton:hover .studio-history-action,.st-key-global_history .st-key-history_records .stButton:focus-within .studio-history-action{opacity:1;pointer-events:auto}
@@ -397,8 +432,9 @@ button[role="tab"] p {color:inherit!important}
 .st-key-global_history{display:grid;grid-template-columns:minmax(0,1fr);gap:8px!important;border-top:1px solid color-mix(in srgb,var(--studio-border) 30%,transparent);padding-top:5px;min-height:0}
 .st-key-global_history>[data-testid="stElementContainer"]{min-height:26px;position:relative;z-index:1;background:var(--studio-surface)}
 .st-key-global_history>[data-testid="stVerticalBlockBorderWrapper"]{min-height:0;flex-shrink:0}
-.st-key-history_records{max-height:92px;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable;position:relative;isolation:isolate;flex-shrink:0}
-.st-key-global_summary{border-top:1px solid color-mix(in srgb,var(--studio-border) 30%,transparent);padding-top:7px;margin-top:2px}
+.st-key-history_records{max-height:86px;box-sizing:border-box;padding:3px 2px 5px;gap:6px!important;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable;position:relative;isolation:isolate;flex-shrink:0;scroll-padding-block:3px 5px}
+.st-key-history_records>[data-testid="stHorizontalBlock"]{min-height:36px;flex-shrink:0}
+.st-key-global_summary{border:1px solid color-mix(in srgb,var(--studio-border) 35%,transparent);background:color-mix(in srgb,var(--studio-surface) 85%,var(--studio-soft));border-radius:8px;padding:10px 12px;margin-top:10px;position:relative;isolation:isolate;flex-shrink:0}
 .st-key-global_header [class*="st-key-metric_"]{padding:0 12px!important;background:transparent;border:0;border-right:1px solid var(--studio-border);border-radius:0}
 .st-key-global_header [data-testid="stColumn"]:first-child [class*="st-key-metric_"]{padding-left:0!important}
 .st-key-global_header [data-testid="stColumn"]:last-child [class*="st-key-metric_"]{border-right:0}
@@ -408,10 +444,9 @@ button[role="tab"] p {color:inherit!important}
 .st-key-global_header [data-testid="stMetricValue"]{font-size:20px;font-weight:500;letter-spacing:-.3px}
 .studio-history-title{font-size:18px!important;font-weight:500!important;line-height:1.3!important;padding:0!important;margin:0!important}
 .st-key-global_history [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"]:nth-child(5)){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px!important}
-.st-key-global_history [class*="st-key-history_"] button{min-height:44px!important;padding:4px 8px!important;border-radius:6px}
+.st-key-global_history [class*="st-key-history_"] button{min-height:36px!important;height:36px;padding:8px 10px!important;border-radius:6px}
 .st-key-global_history [class*="st-key-history_"] [data-testid="stMarkdownContainer"]{display:flex;flex-direction:column;align-items:flex-start;gap:0;width:100%}
-.st-key-global_history [class*="st-key-history_"] button p{font-size:12px;line-height:1.25;margin:0!important;white-space:nowrap}
-.st-key-global_history [class*="st-key-history_"] button p:last-child{font-size:11px;opacity:.85}
+.st-key-global_history [class*="st-key-history_"] button p{font-size:12px;line-height:18px;margin:0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .st-key-global_history .studio-summary-trigger{min-height:18px!important;max-height:22px!important;width:auto!important;padding:1px 4px!important;display:block!important}
 [data-testid="stPopoverButton"]{background:var(--studio-surface)!important;color:var(--studio-foreground)!important;border:1px solid var(--studio-border)!important;border-radius:7px}
 @media(max-width:1000px){

@@ -107,7 +107,7 @@ class CDP:
         await asyncio.sleep(.3)
 
     async def resize_edge(self, selector, dx=0, dy=0):
-        rect=await self.evaluate('document.querySelector('+json.dumps(selector)+').getBoundingClientRect().toJSON()')
+        rect=await self.evaluate('Array.from(document.querySelectorAll('+json.dumps(selector)+')).find(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0).getBoundingClientRect().toJSON()')
         point=dict(x=rect['left']+rect['width']/2,y=rect['top']+rect['height']/2)
         await self.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
         await self.call('Input.dispatchMouseEvent',type='mousePressed',button='left',buttons=1,clickCount=1,**point)
@@ -115,7 +115,7 @@ class CDP:
         await self.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,x=point['x']+dx,y=point['y']+dy)
         await asyncio.sleep(.2)
 
-    async def check_chart_controls(self, key):
+    async def check_chart_controls(self, key, rows=3):
         card='document.querySelector(".st-key-'+key+'")'
         plot=card+'.querySelector(".js-plotly-plot")'
         button='[data-chart-expand='+key+']'
@@ -125,24 +125,34 @@ class CDP:
         await self.evaluate(card+'.scrollIntoView({block:"start"})')
         point=await self.evaluate('(()=>{const g='+plot+',r=g.getBoundingClientRect(),a=g._fullLayout;return {x:r.x+a.xaxis._offset+a.xaxis._length*.45,y:r.y+a.yaxis._offset+Math.min(60,a.yaxis._length/2)}})()')
         await self.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
-        await self.wait_for(plot+'.querySelectorAll(".studio-chart-crosshair line").length>=3')
+        await self.wait_for(plot+'.querySelectorAll(".studio-chart-crosshair line").length>='+str(rows))
         assert await self.evaluate('(()=>{const lines=Array.from('+plot+'.querySelectorAll(".studio-chart-crosshair line"));return new Set(lines.map(line=>line.getAttribute("x1"))).size===1 && lines.every(line=>line.getAttribute("stroke-dasharray")==="5 4")})()')
-        date_range=['2025-06-01','2026-01-02'] if key=='performance_timeline' else ['2026-01-01 09:10:00','2026-01-01 09:50:00']
-        await self.evaluate('Plotly.relayout('+plot+','+json.dumps({'xaxis2.range':date_range})+').then(()=>true)')
+        date_range=['2025-06-01','2026-01-02'] if key.startswith('performance_') else ['2026-01-01 09:10:00','2026-01-01 09:50:00']
+        await self.evaluate('Plotly.relayout('+plot+','+json.dumps({('xaxis2' if rows > 1 else 'xaxis')+'.range':date_range})+').then(()=>true)')
         await self.wait_for('(()=>{const a='+plot+'._fullLayout;return Date.parse(a.xaxis.range[0])===Date.parse('+json.dumps(date_range[0])+') && Date.parse(a.xaxis.range[1])===Date.parse('+json.dumps(date_range[1])+')})()')
-        await self.wait_for('(()=>{const a='+plot+'._fullLayout;return JSON.stringify(a.xaxis.range)===JSON.stringify(a.xaxis2.range) && JSON.stringify(a.xaxis.range)===JSON.stringify(a.xaxis3.range)})()')
+        if rows > 1:
+            await self.wait_for('(()=>{const a='+plot+'._fullLayout;return JSON.stringify(a.xaxis.range)===JSON.stringify(a.xaxis2.range) && JSON.stringify(a.xaxis.range)===JSON.stringify(a.xaxis3.range)})()')
         zoomed=await self.evaluate('JSON.stringify('+plot+'._fullLayout.xaxis.range)')
+        assert await self.evaluate('(()=>{const p='+plot+'.closest(".stPlotlyChart").getBoundingClientRect(),b=document.querySelector('+json.dumps(button)+').getBoundingClientRect(),c='+card+'.getBoundingClientRect();return b.top-p.bottom>=13 && b.top-p.bottom<=27 && b.bottom<=c.bottom-4})()')
         await self.click(button)
         await self.wait_for(card+'.dataset.chartExpanded === "true"')
         assert await self.evaluate('(()=>{const r='+card+'.getBoundingClientRect();return r.left<25 && r.top<25 && r.width>innerWidth-50})()')
         await self.wait_for(plot+'.getBoundingClientRect().width > innerWidth-100')
+        await self.wait_for(plot+'._fullLayout.height > '+card+'.clientHeight*.75')
+        assert await self.evaluate(plot+'.getBoundingClientRect().bottom <= '+card+'.getBoundingClientRect().bottom+2')
         await self.resize_box(card, 1000, 850)
         assert abs(await self.evaluate(card+'.getBoundingClientRect().width')-1000)<12
         assert abs(await self.evaluate(card+'.getBoundingClientRect().height')-850)<12
+        await self.wait_for(plot+'._fullLayout.height > '+card+'.clientHeight*.7')
+        await self.evaluate('document.querySelector("[data-chart-maximize='+key+']").click()')
+        await self.wait_for(plot+'._fullLayout.height > '+card+'.clientHeight*.75')
+        await self.evaluate('document.querySelector("[data-chart-maximize='+key+']").click()')
+        await self.wait_for('Math.abs('+card+'.getBoundingClientRect().width-1000)<12 && '+plot+'._fullLayout.height > '+card+'.clientHeight*.7')
         for edge,dx,dy,dimension,delta in [('w',20,0,'width',-20),('e',-20,0,'width',-20),('n',0,15,'height',-15),('s',0,-15,'height',-15)]:
             before=await self.evaluate(card+'.getBoundingClientRect().'+dimension)
             await self.resize_edge('.st-key-'+key+' [data-chart-resize-edge='+edge+']',dx,dy)
-            assert abs(await self.evaluate(card+'.getBoundingClientRect().'+dimension)-before-delta)<3
+            after = await self.evaluate(card+'.getBoundingClientRect().'+dimension)
+            assert abs(after-before-delta)<3, (edge, dimension, before, after, delta)
         await self.drag('.st-key-'+key+' .studio-chart-toolbar',40)
         # Fullscreen changes both pane geometry and Plotly height; wait until
         # those resize events settle before sending a physical pointer move.
@@ -156,7 +166,8 @@ class CDP:
         await self.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
         await self.wait_for(card+'.dataset.chartExpanded === "false"')
         assert await self.evaluate('JSON.stringify('+plot+'._fullLayout.xaxis.range)') == zoomed
-        await self.evaluate('Plotly.relayout('+plot+',{"xaxis.autorange":true,"xaxis2.autorange":true,"xaxis3.autorange":true}).then(()=>true)')
+        reset = {('xaxis'+(str(index) if index>1 else ''))+'.autorange': True for index in range(1, rows+1)}
+        await self.evaluate('Plotly.relayout('+plot+','+json.dumps(reset)+').then(()=>true)')
         await self.wait_for(padding_check)
         await self.evaluate('document.querySelector("[data-testid=stMain]").scrollTop=0')
         print('Linked chart:',key,'crosshair / shared zoom / expanded overlay / Esc / retained date range passed')
@@ -294,8 +305,280 @@ async def self_check_editor_persistence(cdp, strategy):
     print('Editor persistence: five floating tabs retain independent drafts/undo/folds/cursor/scroll and geometry; both icons, Ctrl+S, Esc, F5 and reopening passed')
 
 
+async def check_indicator_persistence(cdp, output):
+    async def navigate(name):
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+').click()')
+        topic = 'trades' if 'KBar' in name else 'workspace'
+        await cdp.wait_for('new URLSearchParams(location.search).get("view")==='+json.dumps(topic))
+        old_panel = 'workspace_left' if topic == 'trades' else 'trade_panel'
+        await cdp.wait_for('!document.querySelector(".st-key-'+old_panel+'")')
+    field='document.querySelector(".st-key-kbar_line_indicators")'
+    graph='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
+    async def selected():
+        await cdp.wait_for(field+'?.textContent.includes("ATR") && '+graph+'?._fullData?.some(t=>t.name==="ATR")')
+    await navigate('交易與 KBar 分析')
+    await cdp.wait_for(graph+'?._fullData?.length>=2')
+    assert await cdp.evaluate('!'+graph+'._fullData.some(t=>t.name==="ATR")')
+    assert await cdp.evaluate('(()=>{const g='+graph+';return g._fullData[0].xaxis===g._fullData[1].xaxis&&g._fullLayout.yaxis2.overlaying==="y"})()')
+    await cdp.click('.st-key-kbar_line_indicators [data-baseweb=select]')
+    await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="ATR")')
+    await selected()
+    await cdp.evaluate('document.querySelector(".st-key-kbar_panel h3").click()')
+    table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
+    await cdp.evaluate(table+'.querySelector("tbody tr").click()')
+    await cdp.wait_for(graph+'?._fullData?.some(t=>t.name.includes("進場"))')
+    await selected()
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-trade_panel button")).find(e=>e.textContent.trim()==="顯示全部 K 線／清除選取")')
+    await cdp.wait_for('!'+graph+'?._fullData?.some(t=>t.name.includes("進場"))')
+    await selected()
+    await cdp.evaluate(table+'.querySelectorAll("tbody tr")[1].click()')
+    await selected()
+    await navigate('回測工作區與績效')
+    await cdp.wait_for('!!document.querySelector(".st-key-workspace_left")')
+    await navigate('交易與 KBar 分析')
+    await selected()
+    await cdp.evaluate('window.__indicatorReloadGuard=true')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('window.__indicatorReloadGuard===undefined')
+    await selected()
+    await cdp.call('Page.navigate',url='about:blank')
+    await cdp.wait_for('location.href==="about:blank"')
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await selected()
+    await cdp.click('.st-key-clear_line_indicators button')
+    await cdp.wait_for('!!'+graph+'?._fullData && !'+graph+'._fullData.some(t=>t.name==="ATR")')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!'+graph+'?._fullData && !'+graph+'._fullData.some(t=>t.name==="ATR")')
+    print('Indicators: empty default; OHLC/volume overlay; trade select/clear/reselect, topic changes, F5 and bare-URL reopening retain choices; explicit clear persists')
+
+
+async def check_history_clear(cdp, output):
+    cards='document.querySelectorAll(".st-key-history_records [data-history-card]")'
+    await cdp.wait_for(cards+'.length===5')
+    assert await cdp.evaluate('(()=>{const h=document.querySelector(".st-key-history_records").getBoundingClientRect(),s=document.querySelector(".st-key-global_summary").getBoundingClientRect();return s.top-h.bottom>=10&&getComputedStyle(document.querySelector(".st-key-global_summary")).borderTopStyle==="solid"})()')
+    footer='document.querySelector(".st-key-history_clear_footer")'
+    button='document.querySelector(".st-key-clear_backtest_history button")'
+    await cdp.evaluate(footer+'.scrollIntoView({block:"nearest"})')
+    await cdp.wait_for('!!'+button)
+    assert await cdp.evaluate('(()=>{const r='+button+'.getBoundingClientRect(),p='+footer+'.getBoundingClientRect();return r.height<35&&r.width<180&&Math.abs(r.top+r.height/2-p.top-p.height/2)<3})()')
+    assert await cdp.evaluate('!'+button+'.hasAttribute("data-history-card") && !'+footer+'.querySelector("[data-history-delete]")')
+    point=await cdp.evaluate('(()=>{const r='+button+'.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+    await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
+    await cdp.wait_for('!!document.querySelector(".studio-history-clear-tip")')
+    assert await cdp.evaluate('(()=>{const t=document.querySelector(".studio-history-clear-tip"),r=t.getBoundingClientRect(),b='+button+'.getBoundingClientRect();return r.bottom<=b.top-9&&parseFloat(getComputedStyle(t).fontSize)<11.5&&r.width<260&&getComputedStyle(t).pointerEvents==="none"&&'+button+'.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()')
+    await cdp.call('Input.dispatchMouseEvent',type='mousePressed',button='left',buttons=1,clickCount=1,**point)
+    await cdp.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,**point)
+    await cdp.wait_for(cards+'.length===1')
+    assert await cdp.evaluate(cards+'[0].textContent.includes("476,503") && '+cards+'[0].textContent.includes("New Record")')
+    await cdp.wait_for(button+'.disabled')
+    await cdp.call('Page.reload')
+    await cdp.wait_for(cards+'.length===1')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).at(-1).click()')
+    clear='document.querySelector(".st-key-clear_line_indicators button")'
+    await cdp.wait_for('!!'+clear)
+    assert await cdp.evaluate('(()=>{const r='+clear+'.getBoundingClientRect();return r.height<35&&r.width<180})()')
+    print('History clear: compact tooltip above button, pointer-safe real click; retained highest profit and persisted after reload; compact clear buttons passed')
+
+
+async def check_history_layout(cdp, output):
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1&compare=1')
+    await cdp.wait_for('document.querySelector(".st-key-history_records")?.textContent.includes("476,508")')
+    await cdp.click('.st-key-open_settings_dialog button')
+    await cdp.wait_for('!!document.querySelector(".st-key-history_limit_draft input")')
+    await cdp.click('.st-key-history_limit_draft input')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+    await cdp.call('Input.insertText',text='10')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+    await cdp.click_element('Array.from(document.querySelectorAll("[role=dialog] button")).find(e=>e.textContent.trim()==="儲存")')
+    await cdp.wait_for('!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1&compare=1')
+    cards='document.querySelectorAll(".st-key-history_records [data-history-card]")'
+    await cdp.wait_for(cards+'.length===10')
+    for mode, label in [('light','淺色'),('oled','OLED 深色')]:
+        await cdp.choose_appearance(label)
+        await cdp.wait_for('document.documentElement.dataset.studioAppearance==='+json.dumps(mode)+' || document.querySelector("[data-studio-appearance]")?.dataset.studioAppearance==='+json.dumps(mode))
+        await cdp.wait_for(cards+'.length===10')
+        await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
+        await cdp.evaluate('document.activeElement?.blur()')
+        await cdp.evaluate('document.querySelector(".st-key-history_records").scrollTop=0')
+        assert await cdp.evaluate('(()=>{const list=document.querySelector(".st-key-history_records"),r=list.getBoundingClientRect(),cards=Array.from(list.querySelectorAll("[data-history-card]"));return cards.every(c=>{const b=c.getBoundingClientRect(),p=c.querySelector("p"),t=p.getBoundingClientRect();return b.top>=r.top&&b.bottom<=r.bottom-2&&b.height<42&&t.top-b.top>=7&&b.bottom-t.bottom>=7&&p.textContent.match(/(?:No\\. \\d+|New Record) \\| \\d{2}\\/\\d{2} \\d{2}:\\d{2}:\\d{2} \\| [\\d,]+$/)&&!p.textContent.match(/short|long/);})})()')
+        image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+        (output/f'history-single-line-{mode}.png').write_bytes(base64.b64decode(image['data']))
+        await cdp.evaluate('document.querySelector(".st-key-history_records").scrollTop=10000')
+        await cdp.wait_for('(()=>{const r=document.querySelector(".st-key-history_records").getBoundingClientRect(),b=document.querySelector(".st-key-clear_backtest_history button").getBoundingClientRect();return b.bottom<=r.bottom&&b.top>=r.top})()')
+    print('History layout: ten single-line cards, second row borders fully visible, padded text, seconds, footer scrolling; light/OLED passed')
+
+
+async def check_settings_dialog(cdp, output):
+    for mode, label in [('light', '淺色'), ('oled', 'OLED 深色')]:
+        await cdp.choose_appearance(label)
+        await cdp.click('.st-key-open_settings_dialog button')
+        await cdp.wait_for('!!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
+        box='document.querySelector("[role=dialog]:has(.st-key-settings_dialog_content)")'
+        await cdp.wait_for('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.width/innerWidth-.5)<.01&&Math.abs(r.height/innerHeight-.5)<.01})()')
+        assert await cdp.evaluate('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.x-innerWidth*.25)<3&&Math.abs(r.y-innerHeight*.25)<3})()')
+        await cdp.wait_for('getComputedStyle('+box+').opacity==="1"')
+        await cdp.wait_for('document.querySelectorAll("[data-settings-resize-edge]").length===8')
+        for edge, dx, dy in [('w', -35, 0), ('e', 35, 0), ('n', 0, -25), ('s', 0, 25), ('nw', -20, -20), ('ne', 20, -20), ('sw', -20, 20), ('se', 20, 20)]:
+            before = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
+            await cdp.resize_edge('[data-settings-resize-edge='+edge+']', dx, dy)
+            after = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
+            assert after['width' if dx else 'height'] > before['width' if dx else 'height'] + 15, (edge, before, after)
+            if len(edge)==2:
+                assert after['height'] > before['height']+15, (edge, before, after)
+        before = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
+        await cdp.resize_edge('[data-settings-move]', 25, 20)
+        after = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
+        assert abs(after['x']-before['x']-25)<2 and abs(after['y']-before['y']-20)<2, (before, after)
+        assert abs(after['width']-before['width'])<2 and abs(after['height']-before['height'])<2
+        await cdp.wait_for('document.querySelector(".st-key-workspace_path_draft input")?.value.length>0')
+        await cdp.click('.st-key-ui_style_draft [data-baseweb=select]')
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="柔圓浮層")')
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=dialog] summary")).find(e=>e.textContent.includes("回測初始化設定"))')
+        save_button='Array.from(document.querySelectorAll("[role=dialog] button")).find(e=>e.textContent.trim()==="儲存")'
+        await cdp.evaluate(save_button+'.scrollIntoView({block:"nearest"})')
+        assert await cdp.evaluate('(()=>{const r=('+save_button+').getBoundingClientRect(),d='+box+'.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom})()')
+        assert await cdp.evaluate('(()=>{const b=('+save_button+'),r=b.getBoundingClientRect(),p=b.parentElement.getBoundingClientRect();return Math.abs(r.width/p.width-.4)<.03})()')
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=dialog] summary")).find(e=>e.textContent.includes("回測初始化設定"))')
+        await cdp.evaluate(box+'.scrollTop=0')
+        await asyncio.sleep(.4)
+        image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+        (output/f'settings-dialog-{mode}.png').write_bytes(base64.b64decode(image['data']))
+        await cdp.evaluate(box+'.focus()')
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+        await cdp.wait_for('!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
+    await cdp.click('.st-key-open_settings_dialog button')
+    await cdp.wait_for('!!document.querySelector(".st-key-history_limit_draft input")')
+    await cdp.click('.st-key-history_limit_draft input')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+    await cdp.call('Input.insertText',text='50')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+    await cdp.click_element('Array.from(document.querySelectorAll("[role=dialog] button")).find(e=>e.textContent.trim()==="儲存")')
+    await cdp.wait_for('!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!document.querySelector(".st-key-open_settings_dialog button")')
+    await cdp.click('.st-key-open_settings_dialog button')
+    await cdp.wait_for('document.querySelector(".st-key-history_limit_draft input")?.value==="50"')
+    print('Settings dialog: centered 50%, four-edge/four-corner resizing, title dragging; light/OLED, Escape and persistence passed')
+
+
+async def check_performance_panels(cdp, output):
+    def plot(key):
+        return 'document.querySelector(".st-key-performance_'+key+' .js-plotly-plot")'
+    await cdp.wait_for(plot('balance')+'?._fullData?.length>0 && '+plot('drawdown')+'?._fullData?.length>0')
+    assert await cdp.evaluate('!document.querySelector(".st-key-performance_price")')
+    await cdp.evaluate('document.querySelector(".st-key-performance_show_daily label").click()')
+    await cdp.wait_for(plot('price')+'?._fullData?.[0]?.type==="candlestick"')
+    await cdp.wait_for('Array.from(window.__backtestLinkedChartGroups?.values()||[]).some(group=>group.size===4)')
+    await cdp.evaluate('(()=>{const g='+plot('balance')+',x=g._fullData[0].x;return Plotly.relayout(g,{"xaxis.range":[x[0],x.at(-1)],"xaxis.autorange":false}).then(()=>true)})()')
+    await cdp.wait_for('(()=>{const r='+plot('balance')+'._fullLayout.xaxis.range.map(Date.parse);return ["price","drawdown","returns"].every(key=>{const q=document.querySelector(".st-key-performance_"+key+" .js-plotly-plot")?._fullLayout?.xaxis?.range;return q&&q.every((x,i)=>Date.parse(x)===r[i]);})})()')
+    await cdp.evaluate(plot('balance')+'.scrollIntoView({block:"center"})')
+    point = await cdp.evaluate('(()=>{const g='+plot('balance')+',r=g.getBoundingClientRect(),a=g._fullLayout;return {x:r.x+a.xaxis._offset+a.xaxis._length*.5,y:r.y+a.yaxis._offset+40}})()')
+    await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**point)
+    await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-workspace_right .studio-chart-crosshair")).filter(e=>e.style.display==="block").length===4')
+    async def drag_panel(source, target):
+        card='document.querySelector(".st-key-performance_'+source+'")'
+        await cdp.evaluate(card+'.scrollIntoView({block:"center"})')
+        grip='document.querySelector("[data-chart-reorder=performance_'+source+']")'
+        await cdp.wait_for('!!'+grip)
+        start = await cdp.evaluate('(()=>{const r='+grip+'.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+        await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**start)
+        await cdp.wait_for('getComputedStyle('+grip+').opacity==="1"')
+        end = await cdp.evaluate('(()=>{const r=document.querySelector(".st-key-performance_'+target+'").getBoundingClientRect();return {x:r.x+50,y:r.y+r.height*.3}})()')
+        await cdp.call('Input.dispatchMouseEvent',type='mousePressed',button='left',buttons=1,clickCount=1,**start)
+        for step in range(1,7):
+            await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',buttons=1,x=start['x']+(end['x']-start['x'])*step/6,y=start['y']+(end['y']-start['y'])*step/6)
+        await cdp.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,**end)
+        await cdp.wait_for('document.querySelector(".st-key-performance_'+source+'").getBoundingClientRect().top < document.querySelector(".st-key-performance_'+target+'").getBoundingClientRect().top')
+        await cdp.wait_for('Array.from(document.querySelectorAll("[data-chart-expand]")).length===7')
+    await drag_panel('drawdown', 'balance')
+    for _ in range(2):
+        await drag_panel('balance', 'drawdown')
+        await drag_panel('drawdown', 'balance')
+    await cdp.wait_for('document.querySelector(".st-key-performance_drawdown").getBoundingClientRect().top < document.querySelector(".st-key-performance_balance").getBoundingClientRect().top')
+    await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
+    await cdp.wait_for('getComputedStyle(document.querySelector("[data-chart-expand=performance_drawdown]")).opacity==="0"')
+    await cdp.evaluate('document.querySelector(".st-key-performance_drawdown .studio-chart-expand-zone").scrollIntoView({block:"center"})')
+    corner=await cdp.evaluate('(()=>{const r=document.querySelector(".st-key-performance_drawdown .studio-chart-expand-zone").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()')
+    await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**corner)
+    await cdp.wait_for('getComputedStyle(document.querySelector("[data-chart-expand=performance_drawdown]")).opacity==="1"')
+    await cdp.evaluate('Plotly.relayout('+plot('drawdown')+',{"xaxis.autorange":true}).then(()=>true)')
+    await cdp.check_chart_controls('performance_drawdown', rows=1)
+    await cdp.evaluate('document.querySelector(".st-key-performance_show_daily label").click()')
+    await cdp.wait_for('!document.querySelector(".st-key-performance_price")')
+    await cdp.call('Page.reload')
+    await cdp.wait_for(plot('drawdown')+'?._fullData?.length>0 && '+plot('balance')+'?._fullData?.length>0')
+    assert await cdp.evaluate('!document.querySelector(".st-key-performance_price") && document.querySelector(".st-key-performance_drawdown").getBoundingClientRect().top < document.querySelector(".st-key-performance_balance").getBoundingClientRect().top')
+    screenshot = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)
+    (output/'performance-panels.png').write_bytes(base64.b64decode(screenshot['data']))
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="交易與 KBar 分析").click()')
+    await cdp.wait_for('!!document.querySelector("[data-chart-expand=kbar_figure]")')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-kbar_panel summary")).find(e=>e.textContent.includes("圖表設定")).click()')
+    for _ in range(4):
+        prior=await cdp.evaluate('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)')
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-kbar_panel label")).find(e=>e.textContent.trim()==="壓縮休市時間").click()')
+        await cdp.wait_for('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)>'+str(prior))
+        await cdp.wait_for('document.querySelectorAll("[data-chart-expand=kbar_figure]").length===1')
+    assert await cdp.evaluate('document.querySelector("[data-chart-expand=kbar_figure]").textContent==="⤢"')
+    await cdp.evaluate('document.querySelector("[data-chart-expand=kbar_figure]").click()')
+    await cdp.wait_for('(()=>{const c=document.querySelector(".st-key-kbar_figure"),g=c.querySelector(".js-plotly-plot");return c.dataset.chartExpanded==="true"&&g._fullLayout.height>c.clientHeight*.8})()')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for('document.querySelector(".st-key-kbar_figure").dataset.chartExpanded==="false"')
+    print('Performance panels: repeated physical drag reorder, single controls per chart, hover icons, saved order, linked dates and fullscreen/Escape passed')
+
+
+async def check_analysis_navigation(cdp, output):
+    async def topic(name):
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+').click()')
+    await topic('年度／月份與條件統計')
+    await cdp.wait_for('!!document.querySelector(".st-key-statistics_left iframe")')
+    annual='document.querySelector(".st-key-statistics_left iframe").contentDocument'
+    await cdp.wait_for(annual+'.querySelectorAll("tbody tr").length>0')
+    await cdp.evaluate(annual+'.querySelector("tbody tr").click()')
+    await cdp.wait_for('document.querySelector(".st-key-statistics_left").textContent.includes("返回年度統計")')
+    await cdp.wait_for(annual+'.querySelector("th").textContent.includes("trade_type")')
+    await cdp.evaluate(annual+'.querySelector("tbody tr").click()')
+    await cdp.wait_for('document.querySelector(".st-key-statistics_right").textContent.includes("目前統計月份")')
+    reasons='document.querySelector(".st-key-statistics_right iframe").contentDocument'
+    await cdp.wait_for(reasons+'.querySelectorAll("tbody tr").length>0')
+    await cdp.evaluate(reasons+'.querySelector("tbody tr").click()')
+    await cdp.wait_for('!!document.querySelector(".st-key-trade_panel") && !!document.querySelector(".st-key-kbar_panel")')
+    await cdp.wait_for('document.querySelector(".st-key-trade_panel").textContent.includes("條件 2 欄位")')
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-trade_panel button")).find(e=>e.textContent.trim()==="＋")')
+    await cdp.wait_for('document.querySelector(".st-key-trade_panel").textContent.includes("條件 3 欄位")')
+    remove_buttons = 'Array.from(document.querySelectorAll(".st-key-trade_panel [class*=st-key-filter_remove_] button")).filter(e=>e.getBoundingClientRect().height>0)'
+    await cdp.wait_for(remove_buttons+'.length===3')
+    await cdp.evaluate(remove_buttons+'[1].scrollIntoView({block:"center"})')
+    await asyncio.sleep(.2)
+    await cdp.click_element(remove_buttons+'[1]')
+    await cdp.wait_for('!document.querySelector(".st-key-trade_panel").textContent.includes("條件 3 欄位")')
+    assert not await cdp.evaluate('document.body.innerText.includes("啟用條件篩選") || document.body.innerText.includes("條件數量")')
+    await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-kbar_panel summary")).some(e=>e.textContent.includes("圖表設定"))')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-kbar_panel summary")).find(e=>e.textContent.includes("圖表設定")).click()')
+    await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-kbar_panel input")).some(e=>e.value==="5000")')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-kbar_panel label")).find(e=>e.textContent.trim()==="近1個月").click()')
+    await cdp.wait_for('!!document.querySelector(".st-key-kbar_figure .js-plotly-plot")')
+    for _ in range(2):
+        await cdp.call('Page.reload')
+        await cdp.wait_for('document.querySelector(".st-key-trade_panel")?.textContent.includes("條件 2 欄位")')
+    await cdp.call('Page.navigate', url='about:blank')
+    await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=trades')
+    await cdp.wait_for('document.querySelector(".st-key-trade_panel")?.textContent.includes("條件 2 欄位")')
+    await cdp.wait_for('!!document.querySelector(".st-key-kbar_figure .js-plotly-plot .main-svg")')
+    image = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)
+    (output/'analysis-navigation.png').write_bytes(base64.b64decode(image['data']))
+    assert await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    print('Analysis navigation: year/month/reason to trades, persisted multi-field conditions, date presets and 5000-bar default passed')
+
+
 async def check_design_options(cdp, output):
-    from theme_options import COLOR_SCHEMES, UI_STYLES, geometry
+    from theme_options import COLOR_SCHEMES, UI_STYLES, geometry, scale_css
     from ui import palette
 
     async def choose(key, label):
@@ -310,7 +593,7 @@ async def check_design_options(cdp, output):
             await choose('color_scheme_draft', COLOR_SCHEMES['warm'])
             await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.trim()==="儲存")')
             await cdp.wait_for('!!document.querySelector("[data-studio-style='+style+'][data-studio-color=warm]")')
-            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-editor_toolbar [data-testid=stFormSubmitButton] button")).borderRadius') == geometry(style)['button-radius']
+            assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-editor_toolbar [data-testid=stFormSubmitButton] button")).borderRadius') == scale_css(geometry(style)['button-radius'])
             await cdp.evaluate('document.querySelector(".st-key-source_settings [data-testid=stPopoverButton]").click()')
             await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody]")')
             await cdp.wait_for('Array.from(document.querySelectorAll("iframe")).some(f=>f.contentWindow.__backtestEditorId && f.contentDocument.documentElement.dataset.uiStyle==='+json.dumps(style)+')')
@@ -427,7 +710,8 @@ async def self_check_editor_workflow(cdp, strategy):
     assert await cdp.evaluate('(()=>{const d='+frame+'.contentDocument;return d.getElementById("inline-mode-control").compareDocumentPosition(d.querySelector(".fold-caption")) & Node.DOCUMENT_POSITION_FOLLOWING})()')
     assert await cdp.evaluate('!document.querySelector(".studio-mode-title")')
     button_heights = await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-editor_toolbar .st-key-editor_save button,.st-key-editor_toolbar .st-key-editor_run button,.st-key-editor_toolbar [data-testid=stPopoverButton]")).map(b=>({tag:b.tagName,test:b.dataset.testid,height:b.getBoundingClientRect().height})).filter(b=>b.height>0)')
-    assert len(button_heights)==3 and all(abs(b['height']-50)<1 for b in button_heights), button_heights
+    from theme_options import UI_SCALE
+    assert len(button_heights)==3 and all(abs(b['height']-50*UI_SCALE)<1 for b in button_heights), button_heights
     await cdp.evaluate(frame+'.scrollIntoView({block:"center"})')
     before=await cdp.evaluate(frame+'.getBoundingClientRect().height')
     point=await cdp.evaluate('(()=>{const f='+frame+',r=f.getBoundingClientRect(),g=f.contentDocument.getElementById("height-grip").getBoundingClientRect();return {x:r.x+g.x+g.width/2,y:r.y+g.y+g.height/2}})()')
@@ -647,6 +931,7 @@ async def check():
             '    import engine_runtime\n'
             f'    engine_runtime.SETTINGS_PATH=__import__("pathlib").Path({str(engine_settings)!r})\n'
             f'    preferences.PREFERENCES_PATH=__import__("pathlib").Path({str(temporary/"preferences.json")!r})\n'
+            f'    preferences.FILTERS_PATH=__import__("pathlib").Path({str(temporary/"filter_preferences.json")!r})\n'
             '    st.session_state.setdefault("backtest_worker", FixtureWorker())\n'
             '    if not preferences.load_source_paths():\n'
             f'        st.session_state.setdefault("workspace_path", {str(strategy)!r})\n'
@@ -781,16 +1066,34 @@ async def check():
             if '--design-options-only' in sys.argv:
                 await check_design_options(cdp, output)
                 return
+            if '--analysis-navigation-only' in sys.argv:
+                await check_analysis_navigation(cdp, output)
+                return
+            if '--performance-panels-only' in sys.argv:
+                await check_performance_panels(cdp, output)
+                return
+            if '--settings-dialog-only' in sys.argv:
+                await check_settings_dialog(cdp, output)
+                return
+            if '--history-clear-only' in sys.argv:
+                await check_history_clear(cdp, output)
+                return
+            if '--history-layout-only' in sys.argv:
+                await check_history_layout(cdp, output)
+                return
+            if '--indicator-persistence-only' in sys.argv:
+                await check_indicator_persistence(cdp, output)
+                return
             await cdp.wait_for('!!document.querySelector("[data-history-delete]")')
             assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(48, 44, 38)"')
-            assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p");return t.getBoundingClientRect().width===38 && t.getBoundingClientRect().height===22 && getComputedStyle(p,"::after").content===\'"short"\'})()')
+            assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p"),scale=Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))||1;return Math.abs(t.getBoundingClientRect().width-38*scale)<.1 && Math.abs(t.getBoundingClientRect().height-22*scale)<.1 && getComputedStyle(p,"::after").content===\'"short"\'})()')
             await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
             await cdp.evaluate('document.activeElement?.blur()')
             await cdp.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="0"')
             hover_point=await cdp.evaluate('(()=>{const r=document.querySelector("[data-history-delete]").parentElement.getBoundingClientRect();return {x:r.left+30,y:r.top+r.height/2}})()')
             await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',**hover_point)
             await cdp.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="1"')
-            assert await cdp.evaluate('(()=>{const d=document.querySelector("[data-history-delete]"),c=d.parentElement.querySelector("[data-history-card]"),r=d.getBoundingClientRect(),s=c.getBoundingClientRect();return Math.abs(r.top+r.height/2-s.top-s.height/2)<1 && r.height===24 && parseFloat(getComputedStyle(c).paddingRight)>=66})()')
+            assert await cdp.evaluate('(()=>{const d=document.querySelector("[data-history-delete]"),c=d.parentElement.querySelector("[data-history-card]"),r=d.getBoundingClientRect(),s=c.getBoundingClientRect(),scale=Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))||1;return Math.abs(r.top+r.height/2-s.top-s.height/2)<1 && Math.abs(r.height-24*scale)<.1 && parseFloat(getComputedStyle(c).paddingRight)>=66})()')
             assert await cdp.evaluate('(()=>{const d=document.querySelector("[data-history-delete]").getBoundingClientRect(),p=document.querySelector("[data-history-mark]").getBoundingClientRect();return d.right<p.left && Math.abs(d.top-p.top)<1})()')
             await cdp.click('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])')
             await cdp.wait_for('!!document.querySelector(".studio-summary-preview")')

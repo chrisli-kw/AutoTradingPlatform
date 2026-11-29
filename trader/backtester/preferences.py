@@ -10,15 +10,20 @@ from data import ROOT
 from theme_options import COLOR_SCHEMES, UI_STYLES
 
 PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
+FILTERS_PATH = ROOT/'runtime'/'backtester'/'filter_preferences.json'
 _LOCK = RLock()
+PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'returns', 'distribution', 'monthly', 'yearly')
 
 
 def _load_preferences():
     try:
         values = json.loads(PREFERENCES_PATH.read_text(encoding='utf-8'))
         result = {key: value for key, value in values.items()
-                if key in ('workspace_path', 'snapshot_path', 'appearance', 'color_scheme', 'ui_style') and isinstance(value, str) and value.strip()}
+                if key in ('workspace_path', 'snapshot_path', 'appearance', 'color_scheme', 'ui_style', 'topic') and isinstance(value, str) and value.strip()}
         limit = values.get('history_limit')
+        order = values.get('performance_order')
+        if isinstance(order, list) and len(order) == len(PERFORMANCE_PANELS) and set(order) == set(PERFORMANCE_PANELS):
+            result['performance_order'] = order
         if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
             result['history_limit'] = limit
         for key, default in (('loss_threshold_pct', 1.5), ('drawdown_threshold_pct', -10.)):
@@ -33,6 +38,27 @@ def _load_preferences():
 
 def load_source_paths():
     return {key: value for key, value in _load_preferences().items() if key in ('workspace_path', 'snapshot_path')}
+
+
+def load_topic():
+    topic = _load_preferences().get('topic')
+    return topic if topic in ('workspace', 'statistics', 'trades') else 'workspace'
+
+
+def save_topic(topic):
+    if topic not in ('workspace', 'statistics', 'trades'):
+        raise ValueError('無效的功能分頁')
+    _update_preferences(topic=topic)
+
+
+def load_performance_order():
+    return _load_preferences().get('performance_order', list(PERFORMANCE_PANELS))
+
+
+def save_performance_order(order):
+    if len(order) != len(PERFORMANCE_PANELS) or set(order) != set(PERFORMANCE_PANELS):
+        raise ValueError('績效圖表順序不完整')
+    _update_preferences(performance_order=list(order))
 
 
 def load_history_limit(default=None):
@@ -118,8 +144,29 @@ def _update_preferences(**updates):
         _write_preferences(values)
 
 
-def _write_preferences(values):
-    path = Path(PREFERENCES_PATH)
+def load_filter_preferences(scope):
+    try:
+        values = json.loads(Path(FILTERS_PATH).read_text(encoding='utf-8'))
+        result = values.get(scope, {})
+        return result if isinstance(result, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_filter_preferences(scope, value):
+    with _LOCK:
+        try:
+            values = json.loads(Path(FILTERS_PATH).read_text(encoding='utf-8'))
+            if not isinstance(values, dict):
+                values = {}
+        except (OSError, ValueError):
+            values = {}
+        values[scope] = value
+        _write_preferences(values, FILTERS_PATH)
+
+
+def _write_preferences(values, path=None):
+    path = Path(PREFERENCES_PATH if path is None else path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:

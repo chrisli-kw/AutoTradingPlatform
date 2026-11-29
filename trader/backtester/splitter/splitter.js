@@ -1,5 +1,8 @@
 /* Same-origin layout bridge: preserve existing Streamlit widgets and iframe editors. */
 (() => {
+  // Scale static chrome only; measured drag/resize coordinates stay in CSS pixels.
+  const scaleStyle=css=>{const scale=Number(parent.getComputedStyle(parent.document.documentElement).getPropertyValue('--studio-ui-scale'))||1;return css.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');};
+
 const send=(type,extra={})=>parent.postMessage({isStreamlitMessage:true,type,...extra},'*');
 let instance=null;
 function install(args){
@@ -47,7 +50,7 @@ function install(args){
   function start(event){
     if(event.button!==0)return;event.preventDefault();finish();
     drag={x:event.clientX,width:group.getBoundingClientRect().width,leftWidth:left.getBoundingClientRect().width};
-    overlay=doc.createElement('div');overlay.className='studio-drag-overlay';overlay.style.cssText='position:fixed;inset:0;z-index:2147483646;cursor:col-resize;background:transparent;';doc.body.append(overlay);
+    overlay=doc.createElement('div');overlay.className='studio-drag-overlay';overlay.style.cssText=scaleStyle('position:fixed;inset:0;z-index:2147483646;cursor:col-resize;background:transparent;');doc.body.append(overlay);
     doc.body.style.userSelect='none';doc.body.style.cursor='col-resize';
   }
   function reset(){state.ratio=args.ratio;persist();apply();}
@@ -62,8 +65,8 @@ function install(args){
     handles=['center'].map(kind=>{
       const handle=doc.createElement('div');handle.className='studio-panel-resizer';handle.dataset.resizeKind=kind;handle.dataset.layout=args.layout_id;
       handle.setAttribute('role','separator');handle.setAttribute('aria-orientation','vertical');handle.setAttribute('aria-label','中間分隔線（可拖曳或使用方向鍵，雙擊重設）');handle.tabIndex=0;
-      handle.style.cssText='position:absolute;top:0;bottom:0;width:12px;z-index:40;cursor:col-resize;touch-action:none;';
-      const line=doc.createElement('span');line.style.cssText='display:block;position:absolute;top:0;bottom:0;left:5px;width:2px;background:var(--studio-border,#94abc9);border-radius:3px;';handle.append(line);
+      handle.style.cssText=scaleStyle('position:absolute;top:0;bottom:0;width:12px;z-index:40;cursor:col-resize;touch-action:none;');
+      const line=doc.createElement('span');line.style.cssText=scaleStyle('display:block;position:absolute;top:0;bottom:0;left:5px;width:2px;background:var(--studio-border,#94abc9);border-radius:3px;');handle.append(line);
       handle.onpointerdown=start;handle.ondblclick=reset;handle.onkeydown=event=>{if(event.key==='Home'){event.preventDefault();reset();return}if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const dx=event.key==='ArrowRight'?12:-12;
         state.ratio+=dx/(group.getBoundingClientRect().width-gap);apply();persist()};group.append(handle);return handle;
     });

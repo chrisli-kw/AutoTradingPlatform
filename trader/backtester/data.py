@@ -126,14 +126,40 @@ def delete_history(path, created_at):
     history = [dict(item) for item in history_for_mode(payload)]
     if not any(item['created_at'] == created_at for item in history):
         return False
+    remaining = [item for item in history if item['created_at'] != created_at]
+    _retain_history(path, payload, history, remaining)
+    return True
+
+
+def clear_history_except_best(path, mode):
+    """Prune one mode in one atomic write, retaining its marked maximum (or newest tie)."""
+    if mode not in ('short', 'long'):
+        raise ValueError('mode 必須是 short 或 long')
+    path = Path(path)
+    payload = load_snapshot(path, include_bars=False)
+    history = [dict(item) for item in history_for_mode(payload)]
+    candidates = [item for item in history if item.get('mode', 'short') == mode]
+    maxima = [item for item in candidates if is_highest_profit(item.get('Summary', {}), candidates)]
+    if not maxima:
+        raise ValueError('找不到可比較的回測總損益，未清除任何紀錄。')
+    best = next((item for item in maxima if item.get('marked')), maxima[0])
+    best['marked'] = True
+    best.setdefault('marked_at', datetime.now(timezone.utc).isoformat())
+    remaining = [item for item in history if item.get('mode', 'short') != mode or item is best]
+    payload['history_mark_scope'] = 'per_mode'
+    _retain_history(path, payload, history, remaining)
+    return {'removed': len(candidates)-1, 'retained_id': best['created_at']}
+
+
+def _retain_history(path, payload, history, remaining):
+    """Save a coherent top-level result before removing unreferenced bar snapshots."""
     for item in history:
         if item['created_at'] == payload['created_at']:
             for key in ('Summary', 'Records', 'metadata', 'bars_file', 'KBars_long', 'KBars_short'):
                 if key in payload:
                     item.setdefault(key, payload[key])
-    remaining = [item for item in history if item['created_at'] != created_at]
     old_references = {item.get('bars_file') for item in history} | {payload.get('bars_file')}
-    if payload['created_at'] == created_at:
+    if not any(item['created_at'] == payload['created_at'] for item in remaining):
         for key in ('Summary', 'Records', 'metadata', 'bars_file', 'KBars_long', 'KBars_short', 'records_available', 'marked', 'marked_at'):
             payload.pop(key, None)
         if remaining:
@@ -145,6 +171,11 @@ def delete_history(path, created_at):
         else:
             payload.update(version=2, Summary={}, Records=pd.DataFrame(), records_available=False)
     payload['history'] = remaining
+    top = next((item for item in remaining if item['created_at'] == payload['created_at']), None)
+    if top is not None:
+        payload['marked'] = bool(top.get('marked'))
+        if 'marked_at' in top:
+            payload['marked_at'] = top['marked_at']
     _atomic_pickle(payload, path)
     retained = {item.get('bars_file') for item in remaining} | {payload.get('bars_file')}
     cache_directory = (path.parent/(path.stem+'.kbars')).resolve()
@@ -310,9 +341,10 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
     trades = trade_records(trade)
     indicators = [c for c in indicators if c in frame.columns]
     volume = 'volume' in frame
-    count = 1 + int(volume) + len(indicators)
-    titles = ['價格'] + (['成交量'] if volume else []) + list(indicators)
+    count = 1 + len(indicators)
+    titles = ['價格與成交量' if volume else '價格'] + list(indicators)
     figure = make_subplots(rows=count, cols=1, shared_xaxes=True,
+                           specs=[[{'secondary_y': volume}]]+[[{}] for _ in indicators],
                            row_heights=[3]+[1]*(count-1),
                            vertical_spacing=min(.04, .25/count), subplot_titles=titles)
     if {'open', 'high', 'low', 'close'}.issubset(frame.columns):
@@ -322,8 +354,13 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
     elif 'close' in frame:
         figure.add_trace(go.Scatter(x=frame.Time, y=frame.close, name='close'), row=1, col=1)
     if volume:
-        figure.add_trace(go.Bar(x=frame.Time, y=frame.volume, name='volume'), row=2, col=1)
-    for row, column in enumerate(indicators, start=2+int(volume)):
+        figure.add_trace(go.Bar(x=frame.Time, y=frame.volume, name='volume', opacity=.22,
+                               marker_color='#8b927f'), row=1, col=1, secondary_y=True)
+        maximum_volume = pd.to_numeric(frame.volume, errors='coerce').max()
+        maximum_volume = float(maximum_volume) if pd.notna(maximum_volume) and maximum_volume > 0 else 1.
+        figure.update_yaxes(range=[0, maximum_volume*4], showgrid=False, showticklabels=False,
+                            zeroline=False, fixedrange=True, row=1, col=1, secondary_y=True)
+    for row, column in enumerate(indicators, start=2):
         figure.add_trace(go.Scatter(x=frame.Time, y=frame[column], name=column,
                                    mode='lines', connectgaps=False), row=row, col=1)
     colors = ['#2563eb', '#a855f7', '#059669', '#ea580c', '#db2777', '#0891b2']
@@ -358,7 +395,7 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
         if pd.notna(minimum) and pd.notna(maximum):
             padding = (max(5., (maximum-minimum)*.08) if trades else 1000.) if price_padding is None else price_padding
             figure.update_yaxes(range=[float(minimum)-padding, float(maximum)+max(5., (maximum-minimum)*.05)],
-                                autorange=False, tickformat=',.0f', hoverformat=',.0f', row=1, col=1)
+                                autorange=False, tickformat=',.0f', hoverformat=',.0f', row=1, col=1, secondary_y=False)
     if compress_gaps is None:
         compress_gaps = bool(trades)
     if compress_gaps and len(frame) > 1:
