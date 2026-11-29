@@ -6,13 +6,34 @@ from data import build_chart, indicator_snapshot, normalize_bars, trade_window, 
 from ui import style_figure, dataframe
 from chart_controls import chart_controls
 from filters import render_filters, remembered_widget
+from preferences import load_filter_preferences, save_filter_preferences
 
 
 def render_transactions(data, path):
     records = data['Records'].reset_index(drop=True)
     selected = None
+    selection_identity = hashlib.sha256((str(st.session_state.get('workspace_path', ''))+'\0'+str(path.resolve())+'\0'+str(data['created_at'])).encode()).hexdigest()
+    selection_state = '_trade_selected_ids:'+selection_identity
+    selection_scope = 'trade-selection:'+selection_identity
+    if selection_state not in st.session_state:
+        saved = load_filter_preferences(selection_scope).get('rows', [])
+        st.session_state[selection_state] = list(dict.fromkeys(
+            value for value in saved if type(value) is int and 0 <= value < len(records))) if isinstance(saved, list) else []
+    saved_ids = st.session_state[selection_state]
+
+    def persist_selection(identifiers, force=False):
+        changed = identifiers != st.session_state[selection_state]
+        st.session_state[selection_state] = identifiers
+        if changed or force:
+            try:
+                save_filter_preferences(selection_scope, {'rows': identifiers})
+            except OSError as error:
+                st.warning(f'交易勾選仍保留於本次工作階段，但本機保存失敗：{error}')
+
     drill = st.session_state.pop('_statistics_drill', None)
     if drill:
+        persist_selection([])
+        saved_ids = []
         from filter_ui import seed_filters
         seed_filters('trade_filters', drill)
         st.session_state['trade_profit_filter'] = '全部'
@@ -23,6 +44,7 @@ def render_transactions(data, path):
         st.info('本次沒有交易，仍可瀏覽 KBar 與技術指標。')
     else:
         def clear_trade():
+            persist_selection([], force=True)
             st.session_state['trade_selection_epoch'] = st.session_state.get('trade_selection_epoch', 0)+1
             for key in list(st.session_state):
                 if key.startswith('dates-'):
@@ -38,11 +60,16 @@ def render_transactions(data, path):
             columns = remembered_widget(st.multiselect, '明細欄位', filtered.columns.tolist(), key='trade_display_fields',
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
+                             selected_rows=[index for index, identifier in enumerate(filtered['交易編號']) if identifier in saved_ids],
                              hide_index=True, use_container_width=True,
-                             key=f"trades-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{st.session_state.get('trade_selection_epoch', 0)}")
+                             key=f"trades-{selection_identity}-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{st.session_state.get('trade_selection_epoch', 0)}")
         st.download_button('下載交易 CSV', filtered.to_csv(index=False).encode('utf-8-sig'),
                            'backtest-records.csv', 'text/csv')
-        selected_rows = event['selection']['rows']
+        if event.get('received', False):
+            selected_rows = event['selection']['rows']
+            if all(isinstance(row, int) and 0 <= row < len(filtered) for row in selected_rows):
+                persist_selection(filtered.iloc[selected_rows]['交易編號'].tolist())
+        selected_rows = [index for index, identifier in enumerate(filtered['交易編號']) if identifier in st.session_state[selection_state]]
         if selected_rows and all(0 <= row < len(filtered) for row in selected_rows):
             selected = filtered.iloc[selected_rows].copy()
             st.caption(f"已選取 {len(selected)} 筆交易："+', '.join(selected['交易編號'].astype(str)))
@@ -136,37 +163,24 @@ def render_kbars(data, selected):
     from indicator_selection import render_indicators
     indicators = render_indicators(numeric, f'indicators-{source}-{scale}')
     settings = st.expander('圖表設定')
+    from chart_settings import ChartSettings
+    chart_settings = ChartSettings()
     identifiers = selected['交易編號'].astype(str).tolist() if selected is not None and '交易編號' in selected else []
     selection_key = hashlib.sha256(','.join(identifiers).encode()).hexdigest()[:12] if selected is not None else 'all'
-    follow = (settings.checkbox('依選取交易定位', value=True, key=f'follow-{selection_key}',
+    follow = (chart_settings.widget(settings.checkbox, '依選取交易定位', 'follow', True,
                               help='勾選後縮放到所選交易的進出場期間與前後 K 棒；取消後可自行選擇日期，交易標記仍保留。')
               if selected is not None else False)
     if selected is None:
         settings.caption('在左側選取交易後，可啟用「依選取交易定位」。')
     trade = selected if follow else None
     if trade is not None:
-        context = settings.number_input('進出場前後 K 棒數', 1, 10000, 100)
+        context = chart_settings.widget(settings.number_input, '進出場前後 K 棒數', 'context', 100,
+                                        min_value=1, max_value=10000, step=1)
         visible = trade_window(frame, trade, context=int(context))
     else:
-        date_key = f'dates-{source}-{scale}'
         first_day, last_day = indicator_frame.Time.iloc[0].date(), indicator_frame.Time.iloc[-1].date()
-        if date_key in st.session_state:
-            existing_dates = st.session_state[date_key]
-            if isinstance(existing_dates, (tuple, list)):
-                st.session_state[date_key] = tuple(max(first_day, min(last_day, day)) for day in existing_dates)
         with settings:
-            range_column, calendar_column = st.columns([1.15, 1], gap='small', vertical_alignment='bottom')
-            def choose_range():
-                period = st.session_state[f'range-{source}-{scale}']
-                start = first_day if period == '全部期間' else max(first_day, (pd.Timestamp(last_day)-pd.DateOffset(months=int(period.replace('近', '').replace('個月', '')))).date())
-                st.session_state[date_key] = (start, last_day)
-            with range_column:
-                st.radio('瀏覽期間', ['近1個月', '近3個月', '近6個月', '近12個月', '全部期間'], index=4,
-                         horizontal=True, key=f'range-{source}-{scale}', on_change=choose_range)
-            with calendar_column:
-                date_defaults = {} if date_key in st.session_state else {'value': (first_day, last_day)}
-                dates = st.date_input('自訂起訖日', min_value=first_day, max_value=last_day,
-                                      key=date_key, **date_defaults)
+            dates = chart_settings.dates(source, scale, name, first_day, last_day)
         if len(dates) != 2:
             st.info('請選擇完整起訖日期')
             return
@@ -176,7 +190,8 @@ def render_kbars(data, selected):
         return
     with settings:
         limit_column, padding_column = st.columns(2)
-    limit = int(limit_column.number_input('最多顯示 K 棒數', 100, 100000, 5000, step=100))
+    limit = int(chart_settings.widget(limit_column.number_input, '最多顯示 K 棒數', 'limit', 5000,
+                                      min_value=100, max_value=100000, step=100))
     if trade is None:
         visible, frequency = cached_overview(
             (data.get('bars_file', data['created_at']), str(dates), filter_token), source, scale, name,
@@ -189,9 +204,9 @@ def render_kbars(data, selected):
         st.warning(f'範圍有 {len(visible):,} 根 K 棒，請縮小日期／前後棒數或提高上限，避免省略成交與指標資料。')
     else:
         default_padding = max(5., float(visible.high.max()-visible.low.min())*.08) if trade is not None and {'high', 'low'}.issubset(visible) else 1000.
-        padding = padding_column.number_input('價格 Y 軸下方留白（點）', min_value=0., value=float(default_padding),
-                                  key=f'padding-{source}-{scale}-{selection_key}')
-        compress_gaps = settings.checkbox('壓縮休市時間', value=True)
+        padding = chart_settings.widget(padding_column.number_input, '價格 Y 軸下方留白（點）', 'padding',
+                                         float(default_padding), min_value=0.)
+        compress_gaps = chart_settings.widget(settings.checkbox, '壓縮休市時間', 'compress_gaps', True)
         figure = build_chart(visible, indicators, selected, price_padding=padding, compress_gaps=compress_gaps)
         style_figure(figure, st.session_state.get('studio_appearance', 'light'))
         with st.container(key='kbar_figure', border=True):

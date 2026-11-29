@@ -2,6 +2,7 @@
   let installed=false,observer=null,resizeObserver=null,current=null;
   let settingsResize=null;
   let clearHistoryHelp=null;
+  const datePickers=new Map();
   const win=parent,doc=win.document;
   let history=[],savedSources={},popup=null,pinned=false,showTimer=0,hideTimer=0,activeCard=null;
   let comparison=null;const summaries=new Map();
@@ -230,6 +231,35 @@
     }
     for(const option of active){if(option.dataset.studioOptionFocus!=='true')option.dataset.studioOptionFocus='true';}
   }
+  function bindDatePickers(){
+    for(const [input,cleanup] of datePickers)if(!doc.contains(input)){cleanup();datePickers.delete(input);}
+    doc.querySelectorAll('[class*="st-key-datetime_filter_"] input:not([type="date"])').forEach(input=>{
+      const previous=datePickers.get(input);
+      if(previous&&doc.contains(previous.button))return;
+      if(previous){previous();datePickers.delete(input);}
+      const root=input.closest('[data-testid="stTextInputRootElement"]')||input.parentElement;
+      const picker=doc.createElement('input');picker.type='date';picker.className='studio-filter-calendar-native';picker.tabIndex=-1;picker.setAttribute('aria-hidden','true');
+      const button=doc.createElement('button');button.type='button';button.className='studio-filter-calendar-button';button.setAttribute('aria-label','選擇日期');button.title='選擇日期';
+      button.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2m-8 3h2m4 0h2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+      function sync(){
+        const match=input.value.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        picker.value=match?match[1]+'-'+match[2].padStart(2,'0')+'-'+match[3].padStart(2,'0'):'';
+        picker.style.colorScheme=doc.querySelector('[data-studio-appearance]')?.dataset.studioAppearance==='oled'?'dark':'light';
+      }
+      button.onclick=()=>{sync();if(picker.showPicker)picker.showPicker();else{picker.focus();picker.click();}};
+      picker.onchange=()=>{
+        if(!picker.value)return;
+        const match=input.value.trim().match(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(.*)$/);
+        const value=picker.value+(match?.[1]||'');
+        input.focus();Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set.call(input,value);
+        input.dispatchEvent(new win.Event('input',{bubbles:true}));
+        win.requestAnimationFrame(()=>{if(doc.contains(input))input.blur();});
+      };
+      root.append(picker,button);input.addEventListener('input',sync);
+      const cleanup=()=>{input.removeEventListener('input',sync);picker.remove();button.remove();};cleanup.button=button;
+      datePickers.set(input,cleanup);
+    });
+  }
   function bindClearHistoryHelp(){
     const button=doc.querySelector('.st-key-clear_backtest_history button');
     if(clearHistoryHelp?.button===button)return;
@@ -314,6 +344,7 @@
     settingsResize={modal,handles,cleanup(){finish();sizeObserver.disconnect();handles.forEach(handle=>handle.remove());if(title){title.removeEventListener('pointerdown',move);delete title.dataset.settingsMove;if(titleStyle===null)title.removeAttribute('style');else title.setAttribute('style',titleStyle);}doc.removeEventListener('scroll',position,true);doc.removeEventListener('keydown',escape,true);win.removeEventListener('resize',position);win.removeEventListener('blur',finish);}};
   }
   function bind(){
+    bindDatePickers();
     bindClearHistoryHelp();
     bindSettingsResize();
     const doc=parent.document,header=doc.querySelector('.st-key-global_header');
@@ -362,6 +393,6 @@
     if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
-  window.addEventListener('pagehide',()=>{clearHistoryHelp?.cleanup();settingsResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
+  window.addEventListener('pagehide',()=>{datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
   parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
 })();

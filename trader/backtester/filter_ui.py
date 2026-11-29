@@ -42,6 +42,20 @@ def seed_filters(key, conditions):
     _save(scope, model)
 
 
+def _datetime_value(label, row, attribute, row_key, scope, model):
+    """Keep one timestamp text field; the shell adds its inline date picker."""
+    text_key = row_key+':'+attribute
+
+    def from_text():
+        row[attribute] = st.session_state[text_key]
+        _save(scope, model)
+
+    identifier = hashlib.sha256(text_key.encode()).hexdigest()[:20]
+    with st.container(key='datetime_filter_'+identifier):
+        return st.text_input(label, value=str(row.get(attribute, '')), key=text_key,
+                             placeholder='YYYY-MM-DD HH:mm:ss', on_change=from_text)
+
+
 def render_filters(frame, key):
     scope, model = _model(key)
     if not model['rows']:
@@ -105,9 +119,14 @@ def render_filters(frame, key):
             condition = dict(field=field, op=op)
             with columns[2]:
                 if op == '介於':
-                    value = st.text_input('下限', value=str(row.get('value', '')), key=row_key+':value', help='包含下限。',
+                    if kind == 'datetime':
+                        value = _datetime_value('下限', row, 'value', row_key, scope, model)
+                        with columns[3]:
+                            upper = _datetime_value('上限', row, 'upper', row_key, scope, model)
+                    else:
+                        value = st.text_input('下限', value=str(row.get('value', '')), key=row_key+':value', help='包含下限。',
                                                      on_change=update, args=(row, 'value', row_key+':value'))
-                    upper = columns[3].text_input('上限', value=str(row.get('upper', '')), key=row_key+':upper', help='包含上限；日期包含當天全部時間。',
+                        upper = columns[3].text_input('上限', value=str(row.get('upper', '')), key=row_key+':upper', help='包含上限；日期包含當天全部時間。',
                                                      on_change=update, args=(row, 'upper', row_key+':upper'))
                     condition.update(value=value, upper=upper)
                 elif op not in (*NULL_OPS, '為空字串', '非空字串'):
@@ -128,6 +147,8 @@ def render_filters(frame, key):
                         else:
                             value = st.text_input('自訂條件值', value=current, key=row_key+':value',
                                                   on_change=update, args=(row, 'value', row_key+':value'))
+                    elif kind == 'datetime':
+                        value = _datetime_value('條件值', row, 'value', row_key, scope, model)
                     else:
                         value = st.text_input('條件值', value=str(row.get('value', '')), key=row_key+':value',
                                               placeholder='YYYY-MM-DD HH:mm:ss' if kind == 'datetime' else '輸入條件值',

@@ -105,6 +105,86 @@ for key in ['trade_filters','kbar_filters']:
         self.assertEqual(page.session_state['trade_filters_count'], 800)
         self.assertEqual(page.session_state['kbar_filters_count'], 160)
 
+    def test_datetime_calendar_manual_text_and_reopening_in_both_filters(self):
+        for scope in ['trade_filters', 'kbar_filters']:
+            source = f"""
+import streamlit as st
+from filter_ui import render_filters, seed_filters
+if not st.session_state.get('seeded'):
+    seed_filters('{scope}', [dict(field='Time',op='介於',value='2026-01-01 09:00:00+08:00',upper='2026-01-03')])
+    st.session_state['seeded']=True
+filtered, _ = render_filters(st.session_state['frame'], '{scope}')
+st.session_state['result'] = filtered.index.tolist()
+"""
+            frame = pd.DataFrame({'Time':pd.date_range('2026-01-01 12:00', periods=4, freq='D', tz='Asia/Taipei')})
+            page = self.app(source)
+            page.session_state['frame'] = frame
+            page.run()
+            self.assertFalse(page.exception)
+            self.assertEqual(len(page.date_input), 0)
+            self.assertEqual(len(page.text_input), 2)
+            self.assertEqual(page.session_state['result'], [0,1,2])
+            widget(page, 'text_input', '下限').set_value('2026-01-02 09:00:00+08:00').run()
+            self.assertEqual(widget(page, 'text_input', '下限').value, '2026-01-02 09:00:00+08:00')
+            self.assertEqual(page.session_state['result'], [1,2])
+            widget(page, 'text_input', '上限').set_value('2026-01-02 13:00:00+08:00').run()
+            self.assertEqual(page.session_state['result'], [1])
+            self.assertFalse(page.exception)
+            reopened = self.app(f"""
+import streamlit as st
+from filter_ui import render_filters
+filtered, _ = render_filters(st.session_state['frame'], '{scope}')
+st.session_state['result'] = filtered.index.tolist()
+""")
+            reopened.session_state['frame'] = frame
+            reopened.run()
+            self.assertFalse(reopened.exception)
+            self.assertEqual(reopened.session_state['result'], [1])
+
+    def test_trade_selection_survives_component_unmount_and_explicit_clear(self):
+        snapshot = self.folder/'selection.pkl'
+        snapshot.touch()
+        source = """
+import streamlit as st
+from pathlib import Path
+from views import render_transactions
+topic = st.radio('topic', ['trades','other'])
+if topic=='trades':
+    selected = render_transactions(st.session_state['data'], Path(st.session_state['path']))
+    st.session_state['selected_ids'] = [] if selected is None else selected['交易編號'].tolist()
+"""
+        def open_page(created_at='2026-01-01'):
+            page = self.app(source)
+            page.session_state['path'] = str(snapshot)
+            page.session_state['data'] = {'created_at':created_at, 'Records':pd.DataFrame({'profit':[1.,2.,3.]})}
+            return page.run()
+        page = open_page()
+        select_row(page, 'trades-', lambda row: row['profit']==2.)
+        self.assertEqual(page.session_state['selected_ids'], [1])
+        widget(page, 'radio', 'topic').set_value('other').run()
+        widget(page, 'radio', 'topic').set_value('trades').run()
+        self.assertFalse(page.exception)
+        self.assertEqual(page.session_state['selected_ids'], [1])
+        table = next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
+        self.assertEqual(json.loads(table.proto.json_args)['selected_rows'], [1])
+        reopened = open_page()
+        self.assertFalse(reopened.exception)
+        self.assertEqual(reopened.session_state['selected_ids'], [1])
+        self.assertEqual(open_page('another-backtest').session_state['selected_ids'], [])
+        select_row(page, 'trades-')
+        self.assertEqual(page.session_state['selected_ids'], [])
+        self.assertEqual(open_page().session_state['selected_ids'], [])
+        select_row(page, 'trades-', lambda row: row['profit']==3.)
+        table = next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
+        args = json.loads(table.proto.json_args)
+        key = next(key for key in page.session_state.filtered_state if table.proto.id.endswith(key))
+        page.session_state[key] = dict(revision=args['revision'], selection=dict(rows=[0,2], columns=[]))
+        page.run()
+        self.assertEqual(open_page().session_state['selected_ids'], [0,2])
+        widget(page, 'button', '顯示全部 K 線／清除選取').click().run()
+        self.assertEqual(page.session_state['selected_ids'], [])
+        self.assertEqual(open_page().session_state['selected_ids'], [])
+
     def test_kbar_presets_manual_dates_limit_and_persisted_filters(self):
         source = """
 import streamlit as st
@@ -142,6 +222,86 @@ render_kbars(dict(mode='short',created_at='fixture',KBars_short={'1T':st.session
         self.assertEqual(widget(reopened, 'selectbox', '資料集').value, 'KBars_long')
         self.assertEqual(widget(reopened, 'text_input', '條件值').value, '-1')
         self.assertFalse(reopened.get('plotly_chart'))
+
+    def test_chart_preferences_survive_unmount_reopen_and_trade_changes(self):
+        source = """
+import streamlit as st
+from views import render_kbars
+if st.radio('page',['chart','other'])=='chart':
+    render_kbars(dict(mode='short',created_at='fixture',KBars_short={'1T':st.session_state['frame']},KBars_long={'1T':st.session_state['frame']}),st.session_state.get('selected'))
+"""
+        trade = pd.DataFrame([dict(交易編號=2, name='TX', open_Time=self.frame.Time.iloc[350],
+                                    close_Time=self.frame.Time.iloc[360], entry_price=100.,exit_price=101.)])
+        def open_page(selected=None):
+            page = self.app(source)
+            page.session_state['frame'] = self.frame
+            page.session_state['selected'] = selected
+            return page.run()
+        page = open_page()
+        widget(page, 'number_input', '最多顯示 K 棒數').set_value(7000).run()
+        widget(page, 'number_input', '價格 Y 軸下方留白（點）').set_value(15.5).run()
+        widget(page, 'checkbox', '壓縮休市時間').set_value(False).run()
+        widget(page, 'radio', '瀏覽期間').set_value('近6個月').run()
+        dates = (self.frame.Time.iloc[200].date(), self.frame.Time.iloc[600].date())
+        widget(page, 'date_input', '自訂起訖日').set_value(dates).run()
+        widget(page, 'radio', 'page').set_value('other').run()
+        widget(page, 'radio', 'page').set_value('chart').run()
+        def assert_settings(page):
+            self.assertFalse(page.exception)
+            self.assertEqual(widget(page, 'number_input', '最多顯示 K 棒數').value, 7000)
+            self.assertEqual(widget(page, 'number_input', '價格 Y 軸下方留白（點）').value, 15.5)
+            self.assertFalse(widget(page, 'checkbox', '壓縮休市時間').value)
+        assert_settings(page)
+        reopened = open_page()
+        assert_settings(reopened)
+        self.assertEqual(widget(reopened, 'radio', '瀏覽期間').value, '近6個月')
+        self.assertEqual(widget(reopened, 'date_input', '自訂起訖日').value, dates)
+        reopened.session_state['selected'] = trade
+        reopened.run()
+        widget(reopened, 'number_input', '進出場前後 K 棒數').set_value(250).run()
+        reopened.session_state['selected'] = None
+        reopened.run()
+        self.assertEqual(widget(reopened, 'date_input', '自訂起訖日').value, dates)
+        changed_trade = trade.copy()
+        changed_trade['交易編號'] = 9
+        newest = open_page(changed_trade)
+        assert_settings(newest)
+        self.assertEqual(widget(newest, 'number_input', '進出場前後 K 棒數').value, 250)
+        widget(newest, 'checkbox', '依選取交易定位').set_value(False).run()
+        final = open_page(trade)
+        assert_settings(final)
+        self.assertFalse(widget(final, 'checkbox', '依選取交易定位').value)
+        self.assertEqual(widget(final, 'date_input', '自訂起訖日').value, dates)
+
+    def test_kbar_numeric_and_datetime_filters_survive_unmount_and_reopen(self):
+        source = """
+import streamlit as st
+from views import render_kbars
+if st.radio('page',['chart','other'])=='chart':
+    render_kbars(dict(mode='short',created_at='fixture',KBars_short={'1T':st.session_state['frame']}),None)
+"""
+        def open_page():
+            page = self.app(source)
+            page.session_state['frame'] = self.frame
+            return page.run()
+        page = open_page()
+        widget(page, 'selectbox', '條件 1 欄位').set_value('ATR').run()
+        widget(page, 'selectbox', '運算子').set_value('介於').run()
+        widget(page, 'text_input', '下限').set_value('1').run()
+        widget(page, 'text_input', '上限').set_value('3').run()
+        widget(page, 'button', '＋').click().run()
+        widget(page, 'selectbox', '條件 2 欄位').set_value('Time').run()
+        [w for w in page.selectbox if w.label=='運算子'][1].set_value('大於等於').run()
+        widget(page, 'text_input', '條件值').set_value('2026-01-01').run()
+        before = json.loads(page.get('plotly_chart')[0].proto.spec)['data'][0]['x']
+        widget(page, 'radio', 'page').set_value('other').run()
+        widget(page, 'radio', 'page').set_value('chart').run()
+        for restored in [page, open_page()]:
+            self.assertFalse(restored.exception)
+            self.assertEqual(widget(restored, 'text_input', '下限').value, '1')
+            self.assertEqual(widget(restored, 'text_input', '上限').value, '3')
+            self.assertEqual(widget(restored, 'text_input', '條件值').value, '2026-01-01')
+            self.assertEqual(json.loads(restored.get('plotly_chart')[0].proto.spec)['data'][0]['x'], before)
 
     def test_daily_chart_is_lazy_and_panel_order_survives_reopening(self):
         import analytics

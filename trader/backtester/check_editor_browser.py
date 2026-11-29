@@ -245,7 +245,7 @@ async def self_check_editor_persistence(cdp, strategy):
     await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("\u5df2\u5132\u5b58") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
     assert 'persisted_marker' in strategy.read_text(encoding='utf-8')
     await select('RaisePosition')
-    await cdp.evaluate(frame+'.contentDocument.querySelector("[data-level=\\"2\\"]").click()')
+    await cdp.evaluate('(()=>{const s='+frame+'.contentDocument.getElementById("fold-level");s.value="2";s.dispatchEvent(new Event("change"));})()')
     await cdp.evaluate(editor+'.gotoLine(2,7,true)')
     await asyncio.sleep(.2)
     other=await snapshot()
@@ -323,6 +323,7 @@ async def check_indicator_persistence(cdp, output):
     await cdp.click('.st-key-kbar_line_indicators [data-baseweb=select]')
     await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="ATR")')
     await selected()
+    assert await cdp.evaluate('(()=>{const g=document.querySelector(".st-key-kbar_figure .js-plotly-plot");return g._fullLayout.xaxis.showticklabels&&g._fullLayout.xaxis2.showticklabels&&g.querySelectorAll(".xaxislayer-above .xtick").length>0&&g.querySelectorAll(".xaxislayer-above .x2tick").length>0})()')
     await cdp.evaluate('document.querySelector(".st-key-kbar_panel h3").click()')
     table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
     await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
@@ -332,25 +333,148 @@ async def check_indicator_persistence(cdp, output):
     await cdp.click_element('Array.from(document.querySelectorAll(".st-key-trade_panel button")).find(e=>e.textContent.trim()==="顯示全部 K 線／清除選取")')
     await cdp.wait_for('!'+graph+'?._fullData?.some(t=>t.name.includes("進場"))')
     await selected()
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
     await cdp.evaluate(table+'.querySelectorAll("tbody tr")[1].click()')
+    await cdp.wait_for('document.querySelector(".st-key-trade_panel").textContent.includes("已選取 1 筆交易：1")')
     await selected()
     await navigate('回測工作區與績效')
     await cdp.wait_for('!!document.querySelector(".st-key-workspace_left")')
     await navigate('交易與 KBar 分析')
     await selected()
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr[aria-selected=true]").length===1')
+    await cdp.wait_for(graph+'?._fullData?.some(t=>t.name.includes("進場"))')
+    assert await cdp.evaluate(table+'.querySelector("tbody tr[aria-selected=true]").dataset.row==="1"')
     await cdp.evaluate('window.__indicatorReloadGuard=true')
     await cdp.call('Page.reload')
     await cdp.wait_for('window.__indicatorReloadGuard===undefined')
     await selected()
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr[aria-selected=true]").length===1')
+    await cdp.wait_for(graph+'?._fullData?.some(t=>t.name.includes("進場"))')
     await cdp.call('Page.navigate',url='about:blank')
     await cdp.wait_for('location.href==="about:blank"')
     await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
     await selected()
+    await cdp.wait_for(table+'.querySelector("tbody tr[aria-selected=true]")?.dataset.row==="1"')
+    await cdp.wait_for(graph+'?._fullData?.some(t=>t.name.includes("進場"))')
     await cdp.click('.st-key-clear_line_indicators button')
     await cdp.wait_for('!!'+graph+'?._fullData && !'+graph+'._fullData.some(t=>t.name==="ATR")')
     await cdp.call('Page.reload')
     await cdp.wait_for('!!'+graph+'?._fullData && !'+graph+'._fullData.some(t=>t.name==="ATR")')
+    for panel, column in [('trade_panel','close_Time'),('kbar_panel','Time')]:
+        root='document.querySelector(".st-key-'+panel+'")'
+        await cdp.evaluate('Array.from('+root+'.querySelectorAll("summary")).find(e=>e.textContent.includes("欄位條件篩選")).click()')
+        select='Array.from('+root+'.querySelectorAll("[data-testid=stSelectbox]")).find(e=>e.textContent.includes("條件 1 欄位")).querySelector("[data-baseweb=select]")'
+        await cdp.click_element(select)
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==='+json.dumps(column)+')')
+        await cdp.wait_for(root+'.querySelectorAll(".studio-filter-calendar-button").length===1')
+        op='Array.from('+root+'.querySelectorAll("[data-testid=stSelectbox]")).find(e=>e.textContent.includes("運算子")).querySelector("[data-baseweb=select]")'
+        await cdp.click_element(op)
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="介於")')
+        await cdp.wait_for(root+'.querySelectorAll(".studio-filter-calendar-button").length===2')
+        await cdp.wait_for(root+'.querySelectorAll("[class*=st-key-filter_row_] [data-testid=stTextInput] input:not([type=date])").length===2')
+        dates=root+'.querySelectorAll("[class*=st-key-datetime_filter_] input:not([type=date])")'
+        assert await cdp.evaluate('(()=>{const a='+dates+'[0].getBoundingClientRect(),b='+dates+'[1].getBoundingClientRect();return Math.abs(a.top-b.top)<2&&a.right<b.left})()')
+        await cdp.click_element(root+'.querySelector(".studio-filter-calendar-button")')
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+        for index, date in enumerate(['2026-01-01','2026-01-02']):
+            runs=await cdp.evaluate('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)')
+            await cdp.evaluate('(()=>{const p='+root+'.querySelectorAll(".studio-filter-calendar-native")['+str(index)+'];p.value='+json.dumps(date)+';p.dispatchEvent(new Event("change",{bubbles:true}));})()')
+            await cdp.wait_for('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)>'+str(runs))
+            await cdp.wait_for(dates+'['+str(index)+'].value==='+json.dumps(date))
+        assert await cdp.evaluate(root+'.querySelectorAll("[class*=st-key-filter_row_] [data-testid=stDateInput]").length===0')
+    print('Date filters: both panels use a single timestamp field with inline native calendar; picker changes commit to filters; selected trade and chart markers restored after topic switching')
     print('Indicators: empty default; OHLC/volume overlay; trade select/clear/reselect, topic changes, F5 and bare-URL reopening retain choices; explicit clear persists')
+
+
+async def check_chart_settings(cdp):
+    root='document.querySelector(".st-key-kbar_panel")'
+    table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
+
+    async def navigate(name):
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+').click()')
+        await cdp.wait_for('new URLSearchParams(location.search).get("view")==='+json.dumps('trades' if 'KBar' in name else 'workspace'))
+        await cdp.wait_for('!document.querySelector(".st-key-'+('workspace_left' if 'KBar' in name else 'trade_panel')+'")')
+
+    def control(kind, label):
+        field = 'Array.from('+root+'.querySelectorAll("input")).find(e=>e.getAttribute("aria-label")?.includes('+json.dumps(label)+'))'
+        if kind == 'stSelectbox':
+            return field+'?.closest("[data-baseweb=select]")?.parentElement'
+        return field+('?.parentElement.parentElement' if kind == 'stCheckbox' else '?.parentElement')
+
+    async def fill(element, value):
+        runs=await cdp.evaluate('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)')
+        await open_settings()
+        await cdp.click_element(element)
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='a',code='KeyA',windowsVirtualKeyCode=65)
+        await cdp.call('Input.insertText',text=value)
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Enter',code='Enter',windowsVirtualKeyCode=13)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Enter',code='Enter',windowsVirtualKeyCode=13)
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Tab',code='Tab',windowsVirtualKeyCode=9)
+        await cdp.wait_for('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)>'+str(runs))
+        await cdp.wait_for('(()=>{const e='+element+';return e.type==="number"?Number(e.value)==='+json.dumps(float(value))+':e.value==='+json.dumps(value)+'})()')
+        await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+
+    async def choose(label, option):
+        await cdp.click_element(control('stSelectbox',label)+'.querySelector("[data-baseweb=select]")')
+        await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==='+json.dumps(option)+')')
+
+    async def open_settings():
+        await cdp.wait_for('!!document.querySelector("[data-qa-runs]")&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+        await cdp.evaluate('(()=>{const s=Array.from('+root+'.querySelectorAll("summary")).find(e=>e.textContent.includes("圖表設定"));if(!s.parentElement.open)s.click();})()')
+        await cdp.wait_for('Array.from('+root+'.querySelectorAll("summary")).find(e=>e.textContent.includes("圖表設定"))?.parentElement.open===true')
+
+    async def assert_settings():
+        await cdp.wait_for(control('stNumberInput','最多顯示 K 棒數')+'?.querySelector("input").value==="9000"')
+        await cdp.wait_for('Number('+control('stNumberInput','價格 Y 軸下方留白')+'?.querySelector("input").value)===80.5')
+        assert not await cdp.evaluate(control('stCheckbox','壓縮休市時間')+'.querySelector("input").checked')
+        assert not await cdp.evaluate(control('stCheckbox','依選取交易定位')+'.querySelector("input").checked')
+        assert await cdp.evaluate('Array.from('+root+'.querySelectorAll("input[type=radio]:checked")).some(e=>e.closest("label").textContent.trim()==="近3個月")')
+        await cdp.wait_for(control('stTextInput','條件值')+'?.querySelector("input").value==="2"')
+
+    await navigate('交易與 KBar 分析')
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
+    runs=await cdp.evaluate('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)')
+    await cdp.evaluate(table+'.querySelectorAll("tbody tr")[1].click()')
+    await cdp.wait_for('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)>'+str(runs))
+    await cdp.wait_for('document.querySelector(".st-key-trade_panel").textContent.includes("已選取 1 筆交易：1")')
+    await open_settings()
+    await cdp.wait_for('!!('+control('stNumberInput','進出場前後 K 棒數')+'?.querySelector("input"))')
+    await fill(control('stNumberInput','進出場前後 K 棒數')+'.querySelector("input")','250')
+    await fill(control('stNumberInput','最多顯示 K 棒數')+'.querySelector("input")','9000')
+    await fill(control('stNumberInput','價格 Y 軸下方留白')+'.querySelector("input")','80.5')
+    await cdp.click_element(control('stCheckbox','壓縮休市時間')+'.querySelector("label")')
+    await cdp.click_element(control('stCheckbox','依選取交易定位')+'.querySelector("label")')
+    await cdp.wait_for(root+'.textContent.includes("瀏覽期間")')
+    await cdp.click_element('Array.from('+root+'.querySelectorAll("label")).find(e=>e.textContent.trim()==="近3個月")')
+    await cdp.evaluate('Array.from('+root+'.querySelectorAll("summary")).find(e=>e.textContent.includes("欄位條件篩選")).click()')
+    await choose('條件 1 欄位','ATR')
+    await choose('運算子','大於')
+    await fill(control('stTextInput','條件值')+'.querySelector("input")','2')
+    await assert_settings()
+    await navigate('回測工作區與績效')
+    await navigate('交易與 KBar 分析')
+    await open_settings()
+    await assert_settings()
+    await cdp.evaluate('window.__chartReloadGuard=true')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('window.__chartReloadGuard===undefined')
+    await cdp.wait_for('!!'+root)
+    await open_settings()
+    await assert_settings()
+    await cdp.call('Page.navigate',url='about:blank')
+    await cdp.wait_for('location.href==="about:blank"')
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await cdp.wait_for('!!'+root)
+    await open_settings()
+    await assert_settings()
+    await open_settings()
+    await cdp.click_element(control('stCheckbox','依選取交易定位')+'.querySelector("label")')
+    await cdp.wait_for(control('stNumberInput','進出場前後 K 棒數')+'?.querySelector("input").value==="250"')
+    print('Chart settings: limit, padding, gap compression, follow trade, context and date preset survive topic switches, F5 and bare-URL reopening; KBar field condition retained')
 
 
 async def check_history_clear(cdp, output):
@@ -688,6 +812,51 @@ async def check_search_replace(cdp, floating=False):
     print('Search/replace: Ctrl+F and Ctrl+H, all five '+('floating' if floating else 'inline')+' tabs; replace-all undo/redo and Escape passed')
 
 
+async def check_floating_progress(cdp):
+    frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
+    await cdp.wait_for('!!'+frame)
+    sizes=await cdp.evaluate('(()=>{const d='+frame+'.contentDocument,ids=["inline-mode-switch","fold-level","expand-top"],theme=document.querySelector(".st-key-appearance_control [data-baseweb=select]>div").getBoundingClientRect(),settings=document.querySelector(".st-key-open_settings_dialog button").getBoundingClientRect();return {heights:ids.map(id=>d.getElementById(id).getBoundingClientRect().height),options:Array.from(d.getElementById("fold-level").options).map(o=>o.text),theme:{width:theme.width,height:theme.height},settings:{width:settings.width,height:settings.height}}})()')
+    from theme_options import UI_SCALE
+    assert max(sizes['heights'])-min(sizes['heights'])<.5, sizes
+    assert abs(sizes['heights'][0]-22*UI_SCALE)<.5, sizes
+    assert sizes['options']==['L1','L2','L3','L4','全部展開'], sizes
+    assert abs(sizes['theme']['height']-30*UI_SCALE)<1 and abs(sizes['settings']['height']-30*UI_SCALE)<1, sizes
+    assert abs(sizes['theme']['width']-112.5*UI_SCALE)<1 and abs(sizes['settings']['width']-30*UI_SCALE)<1, sizes
+    print('Toolbar sizing: appearance/settings at 75%, mode/fold/expand equal heights; five fold dropdown options passed:',sizes)
+    await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
+    await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
+    await cdp.evaluate('window.__progressSamples=[];window.__progressTimer=setInterval(()=>{const p=document.querySelector("[data-editor-progress] [data-testid=stProgress]");if(p)window.__progressSamples.push(p.textContent)},20);window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI.focus()')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
+    await cdp.wait_for('document.querySelector("[data-qa-executions]")?.dataset.qaExecutions==="1"')
+    await cdp.evaluate('clearInterval(window.__progressTimer)')
+    samples=await cdp.evaluate('Array.from(new Set(window.__progressSamples)).filter(s=>s.includes("%"))')
+    assert len(samples)>=8, samples
+    assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
+    await cdp.wait_for('document.querySelector("[data-editor-progress]").textContent.includes("回測完成")')
+    stability=await cdp.evaluate('''(async()=>{
+      const ui=window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI,resize=ui.resize;
+      let resizes=0;ui.resize=(...args)=>{resizes++;return resize(...args)};
+      const source=document.querySelector('.st-key-backtest_progress [data-testid=stProgress]'),target=document.querySelector('[data-editor-progress]'),copy=target.firstElementChild,bar=copy.querySelector('[role=progressbar]');
+      const original=source.querySelector('[role=progressbar]'),fill=original.querySelector('div>div>div');
+      const saved=original.getAttribute('aria-valuenow'),width=fill.style.width;
+      let matched=0,stable=true;
+      for(let value=1;value<=12;value++){
+        original.setAttribute('aria-valuenow',String(value));fill.style.width=value+'%';
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        matched+=Number(target.querySelector('[role=progressbar]').getAttribute('aria-valuenow')===String(value));
+        stable=stable&&target.firstElementChild===copy&&target.querySelector('[role=progressbar]')===bar;
+      }
+      if(saved===null)original.removeAttribute('aria-valuenow');else original.setAttribute('aria-valuenow',saved);fill.style.width=width;
+      ui.resize=resize;return {matched,stable,resizes};
+    })()''')
+    assert stability['matched']==12 and stability['stable'] and stability['resizes']<=2, stability
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for('!document.querySelector("[data-editor-window]")')
+    print('Floating progress: Ctrl+Enter streamed',len(samples),'distinct progress updates; attribute-only updates synchronized, DOM nodes retained and editor resizing avoided:',stability)
+
+
 async def self_check_editor_workflow(cdp, strategy):
     frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
     editor=frame+'.contentWindow.ace.edit("editor")'
@@ -919,6 +1088,7 @@ async def check():
             '    def execute(self, workspace, output, mode, log, fresh_data=False, progress=None, history_limit=5):\n'
             '        log.write_text("fixture run", encoding="utf-8")\n'
             '        progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
+            + ('        import time\n        for step in range(1,21):\n            progress(stage="simulation",current=step,total=20,elapsed=step*.06)\n            time.sleep(.06)\n' if '--editor-progress-only' in sys.argv else '') +
             '        self.calls=getattr(self,"calls",[])+[bool(fresh_data)]\n'
             '        from data import load_snapshot, _atomic_pickle\n'
             '        payload=load_snapshot(output,include_bars=False)\n'
@@ -984,9 +1154,9 @@ async def check():
             sample = 'class StrategyConfig:\n    def check(self):\n        if True:\n            for i in range(3):\n                print(i)\n        return True\n'
             await cdp.evaluate('ace.edit("editor").setValue('+json.dumps(sample)+', -1)')
             for level in [1, 2, 3, 4]:
-                await cdp.evaluate(f'document.querySelector("[data-level=\\"{level}\\"]").click()')
+                await cdp.evaluate(f'(()=>{{const s=document.getElementById("fold-level");s.value="{level}";s.dispatchEvent(new Event("change"));}})()')
                 assert await cdp.evaluate('ace.edit("editor").session.getAllFolds().length') == 1
-            await cdp.evaluate('document.getElementById("unfold").click()')
+            await cdp.evaluate('(()=>{const s=document.getElementById("fold-level");s.value="all";s.dispatchEvent(new Event("change"));})()')
             await cdp.call('Input.dispatchKeyEvent', type='keyDown', key='k', code='KeyK', modifiers=2)
             await cdp.call('Input.dispatchKeyEvent', type='keyDown', key='2', code='Digit2', modifiers=2)
             assert await cdp.evaluate('ace.edit("editor").session.getAllFolds().length') == 1
@@ -1065,6 +1235,12 @@ async def check():
             await cdp.wait_for('document.querySelectorAll("[data-resizable-layout=workspace]>.studio-panel-resizer").length===1')
             if '--design-options-only' in sys.argv:
                 await check_design_options(cdp, output)
+                return
+            if '--editor-progress-only' in sys.argv:
+                await check_floating_progress(cdp)
+                return
+            if '--chart-settings-only' in sys.argv:
+                await check_chart_settings(cdp)
                 return
             if '--analysis-navigation-only' in sys.argv:
                 await check_analysis_navigation(cdp, output)

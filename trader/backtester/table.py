@@ -32,6 +32,7 @@ def themed_table(frame, colors, appearance, **options):
                              **{key: scale_css(value) for key, value in geometry(st.session_state.get('studio_ui_style', 'floating')).items()}},
                     ui_scale=UI_SCALE, selectable=options.get('on_select') == 'rerun', height=round(options.get('height', 500)*UI_SCALE),
                     multiple=options.get('selection_mode') == 'multi-row',
+                    selected_rows=options.get('selected_rows', []),
                     key=options.get('key'), default=None)
     if isinstance(result, dict) and result.get('revision') == revision:
         return {**result, 'received': True}

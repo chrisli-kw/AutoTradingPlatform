@@ -346,7 +346,7 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
     figure = make_subplots(rows=count, cols=1, shared_xaxes=True,
                            specs=[[{'secondary_y': volume}]]+[[{}] for _ in indicators],
                            row_heights=[3]+[1]*(count-1),
-                           vertical_spacing=min(.04, .25/count), subplot_titles=titles)
+                           vertical_spacing=min(.07, .35/count), subplot_titles=titles)
     if {'open', 'high', 'low', 'close'}.issubset(frame.columns):
         figure.add_trace(go.Candlestick(x=frame.Time, open=frame.open, high=frame.high,
                                        low=frame.low, close=frame.close, name='OHLC',
@@ -410,5 +410,5 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
             figure.update_xaxes(rangebreaks=breaks)
     figure.update_layout(height=600+170*(count-1), margin=dict(l=25, r=25, t=40, b=30),
                          hovermode='x unified', template='plotly_dark', showlegend=False)
-    figure.update_xaxes(rangeslider_visible=False, showspikes=False)
+    figure.update_xaxes(rangeslider_visible=False, showspikes=False, showticklabels=True, ticks='outside', automargin=True)
     return figure

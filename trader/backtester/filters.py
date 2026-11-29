@@ -167,7 +167,7 @@ def apply_filters(frame, conditions, match='AND'):
 def remembered_widget(widget, label, *args, key, **kwargs):
     """Keep a session draft independent of Streamlit's widget cleanup on navigation."""
     import streamlit as st
-    persistent = key in ('kbar_source', 'kbar_view', 'trade_profit_filter', 'trade_display_fields') or key.startswith(('kbar_scale-', 'kbar_product-', 'indicators-'))
+    persistent = key in ('kbar_source', 'kbar_view', 'trade_profit_filter', 'trade_display_fields') or key.startswith(('kbar_scale-', 'kbar_product-', 'kbar_trade_product-', 'indicators-'))
     scope = 'view:'+hashlib.sha256(str(st.session_state.get('workspace_path', '')).encode()).hexdigest()
     if persistent:
         from preferences import load_filter_preferences, save_filter_preferences
