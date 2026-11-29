@@ -20,7 +20,9 @@ def select_row(page, prefix, predicate=None):
     payload = json.loads(args['payload'])
     rows = [] if predicate is None else [next(i for i, r in enumerate(payload['data']) if predicate(dict(zip(payload['columns'], r))))]
     key = next(key for key in page.session_state.filtered_state if component.proto.id.endswith(key))
-    page.session_state[key] = dict(revision=args['revision'], selection=dict(rows=rows, columns=[]))
+    import uuid
+    page.session_state[key] = dict(revision=args['revision'], event_id=uuid.uuid4().hex,
+                                   selection_session=args.get('selection_session'), selection=dict(rows=rows, columns=[]))
     page.run()
 
 
@@ -178,12 +180,53 @@ if topic=='trades':
         table = next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
         args = json.loads(table.proto.json_args)
         key = next(key for key in page.session_state.filtered_state if table.proto.id.endswith(key))
-        page.session_state[key] = dict(revision=args['revision'], selection=dict(rows=[0,2], columns=[]))
+        page.session_state[key] = dict(revision=args['revision'], event_id='multi-select-1',
+                                       selection_session=args.get('selection_session'), selection=dict(rows=[0,2], columns=[]))
         page.run()
         self.assertEqual(open_page().session_state['selected_ids'], [0,2])
         widget(page, 'button', '顯示全部 K 線／清除選取').click().run()
         self.assertEqual(page.session_state['selected_ids'], [])
         self.assertEqual(open_page().session_state['selected_ids'], [])
+
+    def test_trade_selection_commits_even_when_navigating_in_the_same_request(self):
+        path = self.folder/'fast-selection.pkl'
+        path.touch()
+        source = """
+import streamlit as st
+from pathlib import Path
+from views import render_transactions
+if st.radio('page',['trades','other'])=='trades':
+    selected=render_transactions(st.session_state['data'],Path(st.session_state['path']))
+    st.session_state['selected_ids']=[] if selected is None else selected['交易編號'].tolist()
+"""
+        def open_page():
+            page=self.app(source)
+            page.session_state['path']=str(path)
+            page.session_state['data']={'created_at':'fast-run','Records':pd.DataFrame({'profit':[1.,2.,3.]})}
+            return page.run()
+        page=open_page()
+        component=next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
+        args=json.loads(component.proto.json_args)
+        key=next(key for key in page.session_state.filtered_state if component.proto.id.endswith(key))
+        event=dict(revision=args['revision'],event_id='fast-click-1',
+                   selection_session=args.get('selection_session'),selection=dict(rows=[1],columns=[]))
+        widget(page,'radio','page').set_value('other')
+        states=page._tree.get_widget_states()
+        states.widgets.add(id=component.proto.id,json_value=json.dumps(event))
+        page._run(states)
+        widget(page,'radio','page').set_value('trades').run()
+        self.assertFalse(page.exception)
+        self.assertEqual(page.session_state['selected_ids'],[1])
+        self.assertEqual(open_page().session_state['selected_ids'],[1])
+        component=next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
+        key=next(key for key in page.session_state.filtered_state if component.proto.id.endswith(key))
+        page.session_state[key]={**event,'selection':dict(rows=[],columns=[])}
+        page.run()
+        self.assertEqual(page.session_state['selected_ids'],[1])
+        page.session_state[key]={**event,'event_id':'stale-page-empty','selection_session':'old-browser-session',
+                                 'selection':dict(rows=[],columns=[])}
+        page.run()
+        self.assertEqual(page.session_state['selected_ids'],[1])
 
     def test_kbar_presets_manual_dates_limit_and_persisted_filters(self):
         source = """

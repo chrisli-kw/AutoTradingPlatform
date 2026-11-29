@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import math
+import hashlib
 from threading import RLock
 
 from data import ROOT
@@ -151,6 +152,29 @@ def load_filter_preferences(scope):
         return result if isinstance(result, dict) else {}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def _result_selection_scope(workspace, snapshot):
+    identity = '\0'.join(str(Path(value).expanduser().resolve()) for value in (workspace, snapshot))
+    return 'result-selection:'+hashlib.sha256(identity.encode()).hexdigest()
+
+
+def load_result_selections(workspace, snapshot):
+    values = load_filter_preferences(_result_selection_scope(workspace, snapshot))
+    return {mode: value for mode, value in values.items()
+            if mode in ('short', 'long') and isinstance(value, str) and value}
+
+
+def save_result_selection(workspace, snapshot, mode, created_at):
+    if mode not in ('short', 'long') or created_at is not None and not isinstance(created_at, str):
+        raise ValueError('無效的回測選取')
+    with _LOCK:
+        values = load_result_selections(workspace, snapshot)
+        if created_at:
+            values[mode] = created_at
+        else:
+            values.pop(mode, None)
+        save_filter_preferences(_result_selection_scope(workspace, snapshot), values)
 
 
 def save_filter_preferences(scope, value):

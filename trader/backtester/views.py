@@ -2,11 +2,12 @@
 import pandas as pd
 import streamlit as st
 import hashlib
+import uuid
 from data import build_chart, indicator_snapshot, normalize_bars, trade_window, trade_records
 from ui import style_figure, dataframe
 from chart_controls import chart_controls
 from filters import render_filters, remembered_widget
-from preferences import load_filter_preferences, save_filter_preferences
+from preferences import load_filter_preferences, save_filter_preferences, save_result_selection
 
 
 def render_transactions(data, path):
@@ -27,6 +28,11 @@ def render_transactions(data, path):
         if changed or force:
             try:
                 save_filter_preferences(selection_scope, {'rows': identifiers})
+                mode = data.get('mode', 'short')
+                if (st.session_state.get('history_mode', mode) == mode
+                        and st.session_state.get('history_selection') in (None, data['created_at'])):
+                    st.session_state.setdefault('history_selections', {})[mode] = data['created_at']
+                    save_result_selection(st.session_state.get('workspace_path', ''), path, mode, data['created_at'])
             except OSError as error:
                 st.warning(f'交易勾選仍保留於本次工作階段，但本機保存失敗：{error}')
 
@@ -59,16 +65,36 @@ def render_transactions(data, path):
         with st.expander('交易欄位'):
             columns = remembered_widget(st.multiselect, '明細欄位', filtered.columns.tolist(), key='trade_display_fields',
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
+        epoch = st.session_state.get('trade_selection_epoch', 0)
+        view_key = f"trades-{selection_identity}-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{epoch}"
+        session = st.session_state.setdefault('_trade_selection_session', uuid.uuid4().hex)+':'+str(epoch)
+        identifiers = filtered['交易編號'].tolist()
+
+        def selection_changed(event):
+            if event.get('selection_session') != session or st.session_state.get('trade_selection_epoch', 0) != epoch:
+                return
+            event_id = event.get('event_id')
+            seen = st.session_state.setdefault('_trade_selection_events', {})
+            events = seen.setdefault(view_key, [])
+            if not isinstance(event_id, str) or not event_id or event_id in events:
+                return
+            selection = event.get('selection')
+            rows = selection.get('rows') if isinstance(selection, dict) else None
+            if not isinstance(rows, list) or not all(type(row) is int and 0 <= row < len(identifiers) for row in rows):
+                return
+            events.append(event_id)
+            del events[:-64]
+            persist_selection([identifiers[row] for row in rows])
+
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
+                             on_selection_change=selection_changed, selection_session=session,
                              selected_rows=[index for index, identifier in enumerate(filtered['交易編號']) if identifier in saved_ids],
                              hide_index=True, use_container_width=True,
-                             key=f"trades-{selection_identity}-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{st.session_state.get('trade_selection_epoch', 0)}")
+                             key=view_key)
         st.download_button('下載交易 CSV', filtered.to_csv(index=False).encode('utf-8-sig'),
                            'backtest-records.csv', 'text/csv')
         if event.get('received', False):
-            selected_rows = event['selection']['rows']
-            if all(isinstance(row, int) and 0 <= row < len(filtered) for row in selected_rows):
-                persist_selection(filtered.iloc[selected_rows]['交易編號'].tolist())
+            selection_changed(event)
         selected_rows = [index for index, identifier in enumerate(filtered['交易編號']) if identifier in st.session_state[selection_state]]
         if selected_rows and all(0 <= row < len(filtered) for row in selected_rows):
             selected = filtered.iloc[selected_rows].copy()

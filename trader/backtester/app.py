@@ -11,6 +11,7 @@ from views import render_transactions, render_kbars
 from analytics import render_analytics, cached_daily_catalog
 from performance_panels import daily_enabled
 from preferences import load_topic, save_topic
+from preferences import load_result_selections, save_result_selection
 from data import clear_history_except_best
 from data import (DEFAULT_SNAPSHOT, ROOT, load_snapshot, select_result, history_for_mode,
                   delete_history, set_history_mark, previous_latest_result, history_cards_for_mode)
@@ -71,6 +72,13 @@ def display_summary(summary, records=None, previous=None, history=None):
             st.metric(item['label'], item['value'])
 
 
+def remember_result_choice(mode, created_at):
+    try:
+        save_result_selection(st.session_state['workspace_path'], st.session_state['snapshot_path'], mode, created_at)
+    except OSError as error:
+        st.warning(f'本次回測選取仍保留，但本機保存失敗：{error}')
+
+
 def execute_backtest(workspace, snapshot_path, mode, fresh_data):
     worker = st.session_state.get('backtest_worker')
     if worker is None or getattr(worker, 'protocol_version', None) != BacktestWorker.protocol_version:
@@ -113,6 +121,7 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
         st.session_state['last_profile'] = result
         st.session_state.pop('history_selection', None)
         st.session_state.setdefault('history_selections', {}).pop(mode, None)
+        remember_result_choice(mode, None)
         st.session_state['history_mode'] = mode
         bar.progress(1., text='回測完成')
         details.caption(f"總耗時 {result['timings']['request_total']:,.2f} 秒")
@@ -227,6 +236,7 @@ def render_history(data):
     def choose_result(created_at):
         st.session_state['history_selection'] = created_at
         st.session_state.setdefault('history_selections', {})[mode] = created_at
+        remember_result_choice(mode, created_at)
     with st.container(key='history_records'):
         for index, result in enumerate(history):
             if index % 5 == 0:
@@ -252,6 +262,7 @@ def render_history(data):
             st.session_state.pop('snapshot_cache', None)
             st.session_state['history_selection'] = result['retained_id']
             st.session_state.setdefault('history_selections', {})[mode] = result['retained_id']
+            remember_result_choice(mode, result['retained_id'])
             st.toast(f"已清除 {result['removed']} 筆 {mode} 紀錄，保留最佳回測。")
         with st.container(key='history_clear_footer'):
             st.button('清除回測紀錄', key='clear_backtest_history', on_click=clear_records,
@@ -535,6 +546,17 @@ if path.is_file():
 if 'history_mode' not in st.session_state:
     st.session_state['history_mode'] = 'short'
 if header:
+    history_context = (str(Path(workspace).resolve()), str(path.resolve()))
+    if st.session_state.get('_restored_history_context') != history_context:
+        selections = load_result_selections(workspace, path)
+        if '_restored_history_context' not in st.session_state:
+            selections.update(st.session_state.get('history_selections', {}))
+            if st.session_state.get('history_selection'):
+                selections[st.session_state['history_mode']] = st.session_state['history_selection']
+        st.session_state['_restored_history_context'] = history_context
+        st.session_state['history_selections'] = {mode: value for mode, value in selections.items()
+            if value in {item['created_at'] for item in history_for_mode(header, mode, st.session_state.get('history_limit', 5))}}
+        st.session_state['history_selection'] = st.session_state['history_selections'].get(st.session_state['history_mode'])
     data = select_result(header, st.session_state.get('history_selection'), mode=st.session_state['history_mode'])
 
 

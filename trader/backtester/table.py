@@ -25,6 +25,13 @@ def themed_table(frame, colors, appearance, **options):
             frame[column] = frame[column].replace({float('inf'): '∞', float('-inf'): '−∞'})
     payload = frame.to_json(orient='split', index=False, date_format='iso', force_ascii=False)
     revision = hashlib.sha256(payload.encode('utf-8')).hexdigest()
+    callback = options.get('on_selection_change')
+
+    def selection_changed():
+        event = st.session_state.get(options.get('key'))
+        if isinstance(event, dict) and event.get('revision') == revision:
+            callback(event)
+
     result = _table(payload=payload, revision=revision, appearance=appearance,
                     palette={'fg': colors['foreground'], 'surface': colors['surface'],
                              'head': colors['tint'], 'border': colors['border'], 'line': colors['grid'],
@@ -33,7 +40,8 @@ def themed_table(frame, colors, appearance, **options):
                     ui_scale=UI_SCALE, selectable=options.get('on_select') == 'rerun', height=round(options.get('height', 500)*UI_SCALE),
                     multiple=options.get('selection_mode') == 'multi-row',
                     selected_rows=options.get('selected_rows', []),
-                    key=options.get('key'), default=None)
+                    selection_session=options.get('selection_session'),
+                    key=options.get('key'), default=None, on_change=selection_changed if callback else None)
     if isinstance(result, dict) and result.get('revision') == revision:
         return {**result, 'received': True}
     return {'selection': {'rows': [], 'columns': []}, 'received': False}

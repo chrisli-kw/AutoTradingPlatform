@@ -388,6 +388,62 @@ async def check_indicator_persistence(cdp, output):
     print('Indicators: empty default; OHLC/volume overlay; trade select/clear/reselect, topic changes, F5 and bare-URL reopening retain choices; explicit clear persists')
 
 
+async def check_trade_selection_persistence(cdp):
+    table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
+    graph='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
+    profit='document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")?.textContent.trim()'
+    async def navigate(name):
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+').click()')
+        expected='trades' if 'KBar' in name else 'statistics' if '年度' in name else 'workspace'
+        await cdp.wait_for('new URLSearchParams(location.search).get("view")==='+json.dumps(expected))
+        await cdp.wait_for('!!document.querySelector("[data-qa-runs]")&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+    async def verify(rows):
+        await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>2')
+        await cdp.wait_for('JSON.stringify(Array.from('+table+'.querySelectorAll("tbody tr[aria-selected=true]")).map(e=>Number(e.dataset.row)))==='+json.dumps(json.dumps(rows,separators=(',',':'))))
+        await cdp.wait_for(graph+'?._fullData?.filter(t=>t.name.includes("進場")).length==='+str(len(rows)))
+        assert await cdp.evaluate(profit+'==="476,501"')
+
+    await navigate('交易與 KBar 分析')
+    await cdp.wait_for('document.querySelectorAll("[data-history-card]").length===5')
+    await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03")).click()')
+    await cdp.wait_for(profit+'==="476,501"')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>2')
+    await cdp.evaluate('(()=>{'+table+'.querySelector("tbody tr[data-row=\\"1\\"]").click();Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="回測工作區與績效").click();})()')
+    await cdp.wait_for('new URLSearchParams(location.search).get("view")==="workspace"')
+    await cdp.wait_for('!document.querySelector(".st-key-trade_panel")')
+    await navigate('交易與 KBar 分析')
+    await verify([1])
+    for name in ['年度／月份與條件統計','回測工作區與績效']:
+        await navigate(name)
+        await navigate('交易與 KBar 分析')
+        await verify([1])
+    await cdp.evaluate('(()=>{const d='+table+';d.querySelector("tbody tr[data-row=\\"0\\"]").click();d.querySelector("tbody tr[data-row=\\"2\\"]").click();})()')
+    await verify([0,1,2])
+    await cdp.evaluate('window.__tradeReloadGuard=true')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('window.__tradeReloadGuard===undefined')
+    await verify([0,1,2])
+    old_target=(await cdp.call('Target.getTargetInfo'))['targetInfo']['targetId']
+    new_target=(await cdp.call('Target.createTarget',url='about:blank'))['targetId']
+    pages=json.load(urllib.request.urlopen('http://127.0.0.1:19225/json',timeout=2))
+    fresh=CDP(await websocket_connect(next(p for p in pages if p['id']==new_target)['webSocketDebuggerUrl']))
+    await fresh.call('Page.enable')
+    await fresh.call('Target.closeTarget',targetId=old_target)
+    cdp.socket.close();cdp.socket=fresh.socket;cdp.number=fresh.number
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await verify([0,1,2])
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-trade_panel button")).find(e=>e.textContent.trim()==="顯示全部 K 線／清除選取")')
+    await verify([])
+    await cdp.evaluate('window.__tradeReloadGuard=true')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('window.__tradeReloadGuard===undefined')
+    await verify([])
+    print('Trade selection: immediate navigation, both topics, multi-select, F5, closing the actual tab and opening a new tab preserve an older backtest and exact trade markers; explicit clear stays cleared')
+
+
 async def check_chart_settings(cdp):
     root='document.querySelector(".st-key-kbar_panel")'
     table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
@@ -1241,6 +1297,9 @@ async def check():
                 return
             if '--chart-settings-only' in sys.argv:
                 await check_chart_settings(cdp)
+                return
+            if '--trade-selection-only' in sys.argv:
+                await check_trade_selection_persistence(cdp)
                 return
             if '--analysis-navigation-only' in sys.argv:
                 await check_analysis_navigation(cdp, output)
