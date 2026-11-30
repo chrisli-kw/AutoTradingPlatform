@@ -2,6 +2,7 @@
 import argparse
 import ast
 import os
+import pickle
 from pathlib import Path
 import sys
 import tokenize
@@ -101,7 +102,7 @@ def strategy_package(workspace):
 
 class WorkspaceSession:
     """Reuse only the engine's datasets/features; recreate all strategy definitions."""
-    def __init__(self, setup_workspace=None, legacy_workspace=False, engine_factory=None):
+    def __init__(self, setup_workspace=None, legacy_workspace=False, engine_factory=None, prepared_cache=None):
         self.engine = None
         self.signature = None
         self.bars_key = None
@@ -109,6 +110,8 @@ class WorkspaceSession:
         self.legacy_workspace = legacy_workspace or setup_workspace is not None
         self.engine_factory = engine_factory or engine_runtime.create_engine
         self.settings = None
+        self.prepared_cache = prepared_cache
+        self.persist_features = prepared_cache is not None or (not self.legacy_workspace and engine_factory is None)
 
     def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None):
         def report(**event):
@@ -118,11 +121,29 @@ class WorkspaceSession:
                 progress(**event)
         report(stage='setup')
         started = time.perf_counter()
+        # A freshly launched script has only trader/backtester on sys.path.
+        # Restore project imports before reading persisted engine/data state.
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
         workspace = Path(workspace).resolve()
         plan = legacy_workspace_plan if self.legacy_workspace else workspace_plan
         setup, run, strategy, setup_path = plan(workspace, mode, self.setup_workspace)
         # Dataset/features stay frozen for this workspace until explicit initialization.
         signature = str(workspace) if self.legacy_workspace else 'runtime:'+str(engine_runtime.SETTINGS_PATH.resolve())
+        cache = self.prepared_cache
+        restored_features = False
+        if self.persist_features:
+            if cache is None:
+                from feature_cache import PreparedFeatureCache
+                cache = PreparedFeatureCache.for_runtime(signature)
+            if not fresh_data and self.engine is None:
+                if cache.path.is_file():
+                    report(stage='cache')
+                restored = cache.load(signature)
+                if restored is not None:
+                    self.engine, self.bars_key, self.settings = restored
+                    self.signature = signature
+                    restored_features = True
         reuse = not fresh_data and self.engine is not None and signature == self.signature
         strategy_namespace = ModuleType('__backtest_workspace__')
         namespace = strategy_namespace.__dict__
@@ -132,8 +153,6 @@ class WorkspaceSession:
             namespace['fms'] = self.engine
             setup.body = [node for node in setup.body if not (
                 isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'fms' for t in node.targets))]
-        if str(ROOT) not in sys.path:
-            sys.path.insert(0, str(ROOT))
         os.chdir(ROOT)
         timings = {}
         try:
@@ -171,6 +190,14 @@ class WorkspaceSession:
                 if not self.legacy_workspace:
                     self.settings = prepared_settings
             self.engine, self.signature = engine, signature
+            cache_warning = None
+            if cache is not None and not reuse:
+                persisting = time.perf_counter()
+                try:
+                    cache.save(engine, signature, self.bars_key, self.settings)
+                except (OSError, ValueError, TypeError, AttributeError, pickle.PicklingError) as error:
+                    cache_warning = '本次仍沿用記憶體快取，但無法保存跨頁面快取：'+str(error)
+                timings['feature_cache_save'] = time.perf_counter()-persisting
             simulating = time.perf_counter()
             report(stage='simulation')
             with frozen_features(engine), simulation_profile(engine) as phases, simulation_progress(engine, report if progress is not None or cancel_requested is not None else None) as progress_stats:
@@ -193,7 +220,8 @@ class WorkspaceSession:
             timings['snapshot_save'] = time.perf_counter()-saving
             timings['worker_total'] = time.perf_counter()-started
             self.engine, self.signature = engine, signature
-            return {'path': str(path), 'timings': timings, 'reused_features': reuse, 'progress_metrics': progress_stats,
+            return {'path': str(path), 'timings': timings, 'reused_features': reuse, 'restored_features': restored_features,
+                    'cache_warning': cache_warning, 'progress_metrics': progress_stats,
                     'setup_workspace': str(setup_path)}
         except BaseException:
             # A rule/saving error must not discard already prepared feature data.

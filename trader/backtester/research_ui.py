@@ -11,19 +11,37 @@ import streamlit as st
 
 from research import (research_frame, local_times, finite, selection_mask, describe, density,
                       entry_samples, forward_samples, quantile_report, time_stability,
-                      lag_relationship, excursions, walk_forward)
+                      lag_relationship, excursions, walk_forward, conditional_returns)
 from ui import dataframe, palette, style_figure
 from chart_controls import chart_controls
 
 TOOLS = ['欄位分布與 describe', '分位數與後續報酬', '進場樣本比較', '時間穩定性',
-         '相關性與落後分析', 'MAE／MFE 與持倉時間', '滾動樣本外驗證']
+         '相關性與落後分析', 'MAE／MFE 與持倉時間', '滾動樣本外驗證', '多欄位條件與後續報酬']
 SCOPES = {'區間內全部 K 棒': 'all', '進場訊號 K 棒（去重）': 'entry', '選取交易時段（聯集）': 'trades'}
+TOOL_HELP = dict(zip(TOOLS, [
+    '觀察單一欄位的分布、集中與離散程度。describe 使用全部有效資料；KDE 是平滑後的密度估計，箱型圖可辨識離群值，ECDF 回答低於某門檻的資料比例。',
+    '把研究欄位依分位數分組，比較每組在後續 N 根原始 K 棒後的平均報酬、勝率與樣本數。屬探索結果，不代表樣本外獲利。',
+    '比較全部母體、進場與獲利／虧損進場時的欄位分布。同一訊號先去重；依指標實際可取得時間對齊，避免使用未來資料。',
+    '按年、月或盤中時段比較欄位分位數，以及每月後續報酬。可觀察指標的分布漂移與規則是否只在特定時期有效。',
+    'Spearman 衡量單調關係，範圍為 -1 到 1。配對筆數表顯示可靠度；正落後棒數代表用較早的主欄位對照現在的另一欄位。相關不等於因果。',
+    'MAE 為持倉期間最大不利變動，MFE 為最大有利變動。僅使用完整落在持倉中的 K 棒，不假定同一根內高低價的先後。',
+    '每輪只用訓練區間選分位規則，再驗證下一段未見資料；跨入測試區的訓練標籤會剔除。對照測試基準與成本敏感度，判斷是否過度擬合。',
+    '先用多欄位條件（AND／OR）選出訊號，再比較 5／60／120 等根數的後續報酬與同母體基準。N 根永遠依未篩選的原始時間序列計數，樣本可能重疊，不能直接加總為策略資金曲線。',
+]))
+RESULT_HELP = {
+    'describe': 'count 為有效筆數；mean／std 為平均／標準差；25%、50%、75% 為四分位數。與缺失／非有限筆數一起判讀，避免只看平均值。',
+    '直方圖＋KDE': '柱高與曲線都是密度，不是交易筆數或勝率。多個峰可能代表不同市場狀態；頻寬越大曲線越平滑。',
+    '箱型圖 · 1.5 × IQR': '箱體是第 25～75 百分位，中線是中位數；鬚線延伸至 1.5 倍四分位距內的最遠資料。鬚外為離群值，不一定是錯誤資料。',
+    'ECDF 累積分布': 'X 為指標數值、Y 為小於等於該數值的比例。可用 ECDF 查詢門檻讀取百分比，不必靠密度圖猜比例。',
+    '組合條件後續報酬': '每個棒數分別列出母體基準與符合條件的樣本。平均／中位淨報酬與 P05～P95 都是百分比；勝率為扣成本後報酬大於零的比例。樣本數不同時須謹慎比較。',
+    '符合條件的前瞻樣本': 'Time 為訊號 K 棒時間，available 為訊號可取得時間，target_Time 為目標棒可取得時間。gross_pct／net_pct 分別為扣成本前／後的方向性百分比報酬。',
+}
 
 
 @st.cache_resource(max_entries=3, show_spinner=False)
-def prepared(token, fields, _frame):
+def prepared(token, fields, _frame, preserve=()):
     # The immutable feature batch is identified by bars_file, not each backtest ID.
-    return research_frame(_frame, fields)
+    return research_frame(_frame, fields, preserve)
 
 
 def thin(frame, limit=5000):
@@ -53,6 +71,11 @@ def compute(bars, records, selected, config):
     """Compute only the chosen tool. Outputs are small; retain one result per session."""
     field, tool = config['field'], config['tool']
     mask = selection_mask(bars, records, field, config['start'], config['end'], config['scope'], selected)
+    population_mask = mask.copy()
+    if tool == TOOLS[7]:
+        from filters import apply_filters
+        matching = apply_filters(bars, config.get('conditions', []), config.get('match', 'AND'))
+        mask &= bars.index.isin(matching.index)
     values = bars.loc[mask, field]
     description, quality = describe(values)
     result = {'tables': [], 'figures': [], 'notes': [], 'quality': quality, 'appearance': config['appearance']}
@@ -74,7 +97,7 @@ def compute(bars, records, selected, config):
     elif spans:
         result['notes'].append('所選區間超過 50 段，走勢省略區間底色；統計仍精確使用全部區間聯集。')
     result['timeline'] = line
-    if not quality['有效'] and tool != TOOLS[5]:
+    if not quality['有效'] and tool not in (TOOLS[5], TOOLS[7]):
         result['notes'].append('目前範圍沒有有效數值，請調整欄位、日期或統計母體。')
         return result
     sample = finite(values).dropna()
@@ -224,7 +247,19 @@ def compute(bars, records, selected, config):
         else:
             result['notes'].append('樣本不足或指標無變化，無法建立滾動驗證。至少需要 30 筆有效的完整前瞻樣本。')
         result['notes'].append('前半段先訓練，再逐段擴大訓練窗；每輪僅用訓練資料選平均淨報酬最佳的分位區間，固定切點後檢驗下一段。訓練目標期間跨入測試區的樣本會排除。')
-    if tool in (TOOLS[1], TOOLS[3], TOOLS[6]):
+    elif tool == TOOLS[7]:
+        report, details, _ = conditional_returns(bars, field, population_mask,
+            config.get('conditions', []), config.get('match', 'AND'), config['horizons'],
+            config['end'], config['side'], config['cost'])
+        table('組合條件後續報酬', report)
+        table('符合條件的前瞻樣本', details)
+        plot = go.Figure()
+        for label, group in report.groupby('樣本', sort=False):
+            plot.add_trace(go.Bar(x=group['後續棒數'].astype(str), y=group['平均淨報酬_pct'], name=label))
+        plot.update_layout(height=360, barmode='group', xaxis_title='後續原始 K 棒數', yaxis_title='平均淨報酬（%）')
+        figure('組合條件 vs 母體報酬', plot)
+        result['notes'].append('條件值只使用訊號棒的欄位；確認自行建立的指標沒有引用未來資料。不同棒數各自排除統計終點以後才完成的目標樣本。')
+    if tool in (TOOLS[1], TOOLS[3], TOOLS[6], TOOLS[7]):
         result['notes'].append('報酬為訊號棒收盤至後續 N 根收盤的方向性變化，扣除設定的來回成本；只保留目標時間不超過統計終點的樣本。樣本可能重疊，並非原策略重跑或可直接加總的資金曲線。')
     return result
 
@@ -234,59 +269,104 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         st.info('此資料集沒有數值欄位。')
         return
     key = hashlib.sha256(f'{source}:{scale}:{name}'.encode()).hexdigest()[:12]
-    a, b = st.columns([1, 2])
-    field = a.selectbox('研究欄位', numeric, index=numeric.index('ATR') if 'ATR' in numeric else 0, key='study-field-'+key)
-    tool = b.selectbox('分析工具', TOOLS, key='study-tool-'+key)
+    a, b = st.columns([1, 2], vertical_alignment='bottom')
+    field = a.selectbox('研究欄位', numeric, index=numeric.index('ATR') if 'ATR' in numeric else 0, key='study-field-'+key,
+                        help='要觀察分布或分位表現的主數值欄位。組合條件工具的篩選可另外使用其他數值、文字與時間欄位。')
+    tool = b.selectbox('分析工具', TOOLS, key='study-tool-'+key, help='\n\n'.join(name+'：'+text for name, text in TOOL_HELP.items()))
+    st.markdown('**使用與判讀**', help=TOOL_HELP[tool])
+    conditions, match = [], 'AND'
+    if tool == TOOLS[7]:
+        from filter_ui import render_filters, current_filter_spec
+        canonical = {column: str(column).lower() for column in frame if str(column).lower() in ('open', 'high', 'low', 'close', 'volume')}
+        frame = frame.rename(columns=canonical, copy=False)
+        condition_key = 'study-combination-'+key
+        render_filters(frame, condition_key, preview_only=True)
+        spec = current_filter_spec(condition_key)
+        conditions, match = spec['conditions'], spec['match']
     bounds = local_times(frame.Time.iloc[[0, -1]])
     pending = st.session_state.pop('_research_pending_range', None)
     brushed = pending is not None and pending[0] == key
     if brushed:
         _, x0, x1 = pending
-        st.session_state['study-dates-'+key] = (x0.date(), x1.date())
-        st.session_state['study-start-'+key] = x0.time()
-        st.session_state['study-end-'+key] = x1.time()
+        st.session_state['study-start-'+key] = x0.strftime('%Y/%m/%d %H:%M:%S')
+        st.session_state['study-end-'+key] = x1.strftime('%Y/%m/%d %H:%M:%S')
+    # Migrate the former time-only widget values without dropping their dates.
+    for suffix, boundary in [('start', bounds.iloc[0]), ('end', bounds.iloc[-1])]:
+        state_key = 'study-'+suffix+'-'+key
+        value = st.session_state.get(state_key)
+        if value is not None and not isinstance(value, str):
+            old_dates = st.session_state.get('study-dates-'+key, (bounds.iloc[0].date(), bounds.iloc[-1].date()))
+            date_value = old_dates[0 if suffix == 'start' else -1]
+            st.session_state[state_key] = datetime.combine(date_value, value).strftime('%Y/%m/%d %H:%M:%S')
     with st.form('research-settings-'+key):
-        scope = st.selectbox('統計母體', list(SCOPES), key='study-scope-'+key,
+        c1, c2, c3 = st.columns([1.2, 1, 1], vertical_alignment='bottom')
+        scope = c1.selectbox('統計母體', list(SCOPES), key='study-scope-'+key,
                             help='多筆交易時段取聯集；進場訊號依當次回測全部交易對齊並去重。')
-        c1, c2, c3 = st.columns([2, 1, 1])
-        dates = c1.date_input('統計日期（台北）', value=(bounds.iloc[0].date(), bounds.iloc[-1].date()), key='study-dates-'+key)
-        start_time = c2.time_input('起始時間', value=bounds.iloc[0].time(), step=60, key='study-start-'+key)
-        end_time = c3.time_input('結束時間', value=bounds.iloc[-1].time(), step=60, key='study-end-'+key)
+        for column, suffix, boundary, label in [(c2, 'start', bounds.iloc[0], '起始時間'), (c3, 'end', bounds.iloc[-1], '結束時間')]:
+            with column, st.container(key='datetime_study_'+key+'_'+suffix):
+                value = st.text_input(label, value=boundary.strftime('%Y/%m/%d %H:%M:%S'), key='study-'+suffix+'-'+key,
+                    placeholder='YYYY/MM/DD HH:mm:ss', help='台北時間，包含該秒。可直接輸入完整日期時間，或點右側日曆一次選擇日期與時間。')
+            if suffix == 'start':
+                start_text = value
+            else:
+                end_text = value
         bins, bandwidth, threshold = 30, 1., 35.
-        horizons, horizon, quantiles, side, cost, folds = [5, 20, 60], 20, 5, 1, 0., 4
+        horizons, horizon, quantiles, side, cost, folds = [5, 60, 120], 20, 5, 1, 0., 4
         others, lags, period, selected_only = [], [0, 1, 5, 20], 'month', False
         if tool in (TOOLS[0], TOOLS[2]):
-            p, q = st.columns(2)
-            bins = p.slider('直方圖分箱數', 5, 100, 30)
-            bandwidth = q.slider('KDE 頻寬倍率（Scott）', .25, 3., 1., .05)
+            p, q = st.columns(2, vertical_alignment='bottom')
+            bins = p.slider('直方圖分箱數', 5, 100, 30, help='分箱越多越細，樣本較少時容易顯得鋸齒；此設定只影響直方圖顯示，不改變 describe。')
+            bandwidth = q.slider('KDE 頻寬倍率（Scott）', .25, 3., 1., .05, help='以 Scott 頻寬乘上此倍率；小於 1 顯示更多局部起伏，大於 1 更平滑，不代表統計顯著性。')
             if tool == TOOLS[0]:
-                threshold = st.number_input('ECDF 查詢門檻', value=35., format='%.5f')
-        if tool in (TOOLS[1], TOOLS[3], TOOLS[6]):
-            p, q = st.columns(2)
+                threshold = st.number_input('ECDF 查詢門檻', value=35., format='%.5f', help='計算所選母體中，欄位值小於等於此門檻的比例。')
+        if tool in (TOOLS[1], TOOLS[3], TOOLS[6], TOOLS[7]):
+            p, q = st.columns(2, vertical_alignment='bottom')
             side = 1 if p.selectbox('報酬方向', ['多方', '空方'], help='與 short／long 資料集模式獨立。') == '多方' else -1
             cost = q.number_input('來回總成本（bps）', min_value=0., max_value=10000., value=0., step=1., help='1 bps = 0.01%；手續費、稅與滑價的合計估計。')
-            if tool == TOOLS[1]:
-                horizons = st.multiselect('後續 K 棒數', [1, 3, 5, 10, 20, 30, 60, 120, 240], default=[5, 20, 60])
+            if tool in (TOOLS[1], TOOLS[7]):
+                horizons = st.multiselect('後續 K 棒數', [1, 3, 5, 10, 20, 30, 60, 120, 240], default=[5, 60, 120],
+                    accept_new_options=True, placeholder='選擇或輸入正整數，按 Enter 加入',
+                    help='可直接輸入自訂棒數（如 360、720），按 Enter 加入，並同時比較多個期間。以原始 K 棒列數計算；1T 的 60 根是 60 根交易分鐘棒，休市跳空不補棒。')
             else:
-                horizon = int(st.number_input('後續 K 棒數', 1, 10000, 20))
+                horizon = int(st.number_input('後續 K 棒數', 1, 10000, 20, help='以原始 K 棒順序計算，目標棒完成時間不可超過結束時間。'))
             if tool in (TOOLS[1], TOOLS[6]):
-                quantiles = st.slider('分位組數', 2, 10, 5)
+                quantiles = st.slider('分位組數', 2, 10, 5, help='依欄位數值把樣本近似等量分組；重複值多時實際組數可能減少。')
             if tool == TOOLS[6]:
-                folds = st.slider('樣本外驗證輪數', 2, 8, 4)
+                folds = st.slider('樣本外驗證輪數', 2, 8, 4, help='逐步擴大訓練窗，每輪驗證下一段資料；輪數多時每輪測試樣本較少。')
         if tool == TOOLS[3]:
-            period = {'每月': 'month', '每年': 'year', '盤中時段': 'session'}[st.selectbox('時間分組', ['每月', '每年', '盤中時段'])]
+            period = {'每月': 'month', '每年': 'year', '盤中時段': 'session'}[st.selectbox('時間分組', ['每月', '每年', '盤中時段'], help='比較不同期間的分位數；盤中分為 08:45–13:45 與其餘時段。')]
         if tool == TOOLS[4]:
             choices = [c for c in numeric if c != field]
-            others = st.multiselect('比較欄位（最多 7 個）', choices, default=choices[:1], max_selections=7)
-            lags = st.multiselect('主欄位落後棒數', [0, 1, 2, 3, 5, 10, 20, 60, 120], default=[0, 1, 5, 20])
+            others = st.multiselect('比較欄位（最多 7 個）', choices, default=choices[:1], max_selections=7, help='與主欄位一起計算 Spearman 矩陣；散佈圖與落後分析使用第一個比較欄位。')
+            lags = st.multiselect('主欄位落後棒數', [0, 1, 2, 3, 5, 10, 20, 60, 120], default=[0, 1, 5, 20], help='0 是同期，正數是較早的主欄位值與現在的比較欄位。棒數依未篩選的原始序列計算。')
         if tool == TOOLS[5]:
-            selected_only = st.checkbox('只分析左側已選取交易', value=selected is not None, disabled=selected is None)
+            selected_only = st.checkbox('只分析左側已選取交易', value=selected is not None, disabled=selected is None, help='未勾選時分析當次回測中進場時間位於所選範圍的全部交易；勾選時再限制為左側已選取交易。')
             st.caption('MAE／MFE 依交易進場時間與上方區間篩選，涵蓋完整持倉；不使用「統計母體」限制交易內 K 棒。')
-        apply = st.form_submit_button('套用區間並分析', type='primary', use_container_width=True)
-    if len(dates) != 2:
-        st.info('請選擇完整的起訖日期。')
+        with st.container(key='research_apply'):
+            _, footer = st.columns([3, 1], gap='small')
+            with footer:
+                apply = st.form_submit_button('套用區間並分析', type='primary', use_container_width=True,
+                                               help='套用目前時間、統計母體與工具設定。完整原始資料參與統計；圖表抽點不影響計算。')
+    if tool in (TOOLS[1], TOOLS[7]):
+        try:
+            if any(not str(value).strip().isdecimal() for value in horizons):
+                raise ValueError
+            horizons = list(dict.fromkeys(int(str(value).strip()) for value in horizons))
+            if any(value <= 0 or value > np.iinfo(np.int64).max for value in horizons):
+                raise ValueError
+        except (ValueError, TypeError):
+            st.error('後續 K 棒數請輸入正整數，例如 360、720。')
+            return
+        if not horizons:
+            st.info('請至少選擇或輸入一個後續 K 棒數。')
+            return
+    try:
+        start, end = pd.Timestamp(start_text), pd.Timestamp(end_text)
+        if pd.isna(start) or pd.isna(end) or start.tzinfo is not None or end.tzinfo is not None:
+            raise ValueError('請使用台北本地時間')
+    except (ValueError, TypeError):
+        st.error('請輸入完整起訖時間：YYYY/MM/DD HH:mm:ss（台北時間）。')
         return
-    start, end = datetime.combine(dates[0], start_time), datetime.combine(dates[1], end_time)
     if start > end:
         st.error('起始時間不可晚於結束時間。')
         return
@@ -299,14 +379,17 @@ def render_research(frame, numeric, data, selected, source, scale, name):
     config = dict(field=field, tool=tool, start=str(start), end=str(end), scope=SCOPES[scope],
                   bins=bins, bandwidth=bandwidth, threshold=threshold, horizons=horizons, horizon=horizon,
                   quantiles=quantiles, side=side, cost=cost, folds=folds, others=others, lags=lags,
-                  period=period, selected_only=selected_only, appearance=appearance, bars_token=token)
+                  period=period, selected_only=selected_only, appearance=appearance, bars_token=token,
+                  conditions=conditions, match=match)
     selection = chosen.get('交易編號', chosen.index.to_series()).astype(str).tolist()
     identity_config = {k: v for k, v in config.items() if k != 'appearance'}
     identity = hashlib.sha256((json.dumps(identity_config, sort_keys=True)+str(data['created_at'])+str(selection)).encode()).hexdigest()
     required = [field, *others]
+    preserved = tuple(dict.fromkeys(condition['field'] for condition in conditions))
+    required.extend(preserved)
     if tool == TOOLS[5]:
         required += ['high', 'low']
-    bars = prepared(token, tuple(dict.fromkeys(required)), _frame=frame)
+    bars = prepared(token, tuple(dict.fromkeys(required)), _frame=frame, preserve=preserved)
     records = data['Records']
     if name is not None and 'name' in records:
         records = records.loc[records.name == name]
@@ -323,12 +406,13 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         st.info('請按「套用區間並分析」更新結果。切換回測、欄位或時間範圍後會重新計算。')
         return
     result = cached[1]
-    st.caption(f'{start:%Y-%m-%d %H:%M} → {end:%Y-%m-%d %H:%M} · {scope} · 統計使用完整原始資料')
+    st.caption(f'{start:%Y/%m/%d %H:%M:%S} → {end:%Y/%m/%d %H:%M:%S} · {scope} · 統計使用完整原始資料')
     st.caption(f'全時段走勢共 {len(bars):,} 根，圖上最多顯示 5,000 筆；框選後可按「以框選區間更新統計」。抽點不影響統計。')
     st.markdown(' ｜ '.join(f'**{label}** {value:,}' for label, value in result['quality'].items()))
     if 'tTime' not in bars:
         st.caption('此資料集沒有 tTime：進場比較採嚴格早於成交時間的上一列；請確認所選週期的指標於當時已可取得。')
     chart_key = 'research_timeline'
+    st.markdown('**欄位全時段走勢**', help='顯示完整時間區間的主欄位，底色標示本次統計範圍；可水平框選後套用。圖表最多顯示 5,000 個點，但所有統計使用完整原始樣本。')
     with st.container(key=chart_key, border=True):
         timeline = themed_chart(result['timeline'], appearance, result['appearance'])
         event = st.plotly_chart(timeline, use_container_width=True, theme=None, key='study-timeline-'+identity,
@@ -352,7 +436,7 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         if view not in ('全部', '總覽') and not title.startswith(view):
             continue
         with plot_column:
-            st.markdown(f'**{title}**')
+            st.markdown(f'**{title}**', help=RESULT_HELP.get(title, TOOL_HELP[tool]))
             with st.container(key=f'research_plot_{i}', border=True):
                 st.plotly_chart(themed_chart(figure, appearance, result['appearance']), theme=None, use_container_width=True,
                                 key=f'study-{identity}-{i}')
@@ -361,13 +445,23 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         if view not in ('全部', '總覽', 'describe'):
             continue
         with table_column:
-            st.markdown(f'**{title}**')
+            st.markdown(f'**{title}**', help=RESULT_HELP.get(title, TOOL_HELP[tool]))
             if table.empty:
                 st.info('目前沒有可用樣本。')
             else:
-                dataframe(table, key=f'research_table_{i}', use_container_width=True, hide_index=True)
-                st.download_button('下載 '+title+' CSV', table.to_csv(index=False).encode('utf-8-sig'),
-                                   f'research-{i}.csv', 'text/csv', key=f'study-export-{i}')
+                if len(table) > 5000:
+                    dataframe(table.head(1000), key=f'research_table_{i}', use_container_width=True, hide_index=True)
+                    st.caption(f'共 {len(table):,} 筆，畫面僅預覽前 1,000 筆；統計使用全部樣本。')
+                    if st.button('產生完整 '+title+' CSV', key='study-build-export-'+str(i)):
+                        st.session_state['_research_table_csv'] = (identity, i, table.to_csv(index=False).encode('utf-8-sig'))
+                    export = st.session_state.get('_research_table_csv')
+                    if export and export[:2] == (identity, i):
+                        st.download_button('下載 '+title+' CSV', export[2],
+                                           f'research-{i}.csv', 'text/csv', key=f'study-export-{i}')
+                else:
+                    dataframe(table, key=f'research_table_{i}', use_container_width=True, hide_index=True)
+                    st.download_button('下載 '+title+' CSV', table.to_csv(index=False).encode('utf-8-sig'),
+                                       f'research-{i}.csv', 'text/csv', key=f'study-export-{i}')
     for note in result['notes']:
         st.caption(note)
     with st.expander('取出本次篩選的原始欄位資料'):

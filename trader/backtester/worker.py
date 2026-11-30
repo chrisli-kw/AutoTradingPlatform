@@ -29,7 +29,7 @@ def stop_process(process):
 
 
 class BacktestWorker:
-    protocol_version = 10
+    protocol_version = 12
 
     def __init__(self, legacy_workspace=False):
         self.legacy_workspace = legacy_workspace

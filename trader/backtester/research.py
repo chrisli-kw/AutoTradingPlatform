@@ -11,7 +11,7 @@ def local_times(values):
     return times
 
 
-def research_frame(frame, fields):
+def research_frame(frame, fields, preserve=()):
     mapping = {str(c).lower(): c for c in frame}
     requested = {mapping.get(str(c).lower(), c) if c not in frame else c: c for c in fields}
     columns = list(dict.fromkeys([mapping.get('time', 'Time'), *requested,
@@ -30,7 +30,7 @@ def research_frame(frame, fields):
     if 'tTime' in result:
         result['tTime'] = local_times(result.tTime)
     for column in result:
-        if column not in ('Time', 'tTime'):
+        if column not in ('Time', 'tTime', *preserve):
             result[column] = pd.to_numeric(result[column], errors='coerce')
     return result.dropna(subset=['Time']).sort_values('Time', kind='stable').reset_index(drop=True)
 
@@ -143,6 +143,31 @@ def quantile_report(samples, bins=5):
         樣本數=('net_pct', 'count'), 指標最小=('feature', 'min'), 指標最大=('feature', 'max'),
         平均淨報酬_pct=('net_pct', 'mean'), 中位淨報酬_pct=('net_pct', 'median'),
         勝率_pct=('net_pct', lambda v: 100*v.gt(0).mean())).reset_index()
+
+
+def conditional_returns(bars, field, mask, conditions, match, horizons, end, side=1, cost_bps=0.):
+    """Filter signal rows, never the timeline used to count forward bars."""
+    from filters import apply_filters
+    selected = apply_filters(bars, conditions, match) if conditions else bars
+    matches = np.asarray(mask, dtype=bool) & bars.index.isin(selected.index)
+    rows, details = [], []
+    work = bars.copy(deep=False)
+    work['_condition_signal_'] = 1.
+    for horizon in horizons:
+        samples = forward_samples(work, '_condition_signal_', horizon, mask, end, side, cost_bps)
+        samples['feature'] = bars.loc[samples.index, field]
+        hit = samples.loc[samples.index.isin(bars.index[matches])]
+        for label, group in [('母體基準', samples), ('符合組合條件', hit)]:
+            values = group.net_pct
+            rows.append({'後續棒數': int(horizon), '樣本': label, '樣本數': len(group),
+                         '平均淨報酬_pct': values.mean(), '中位淨報酬_pct': values.median(),
+                         '勝率_pct': 100*values.gt(0).mean() if len(group) else np.nan,
+                         'P05_pct': values.quantile(.05), 'P25_pct': values.quantile(.25),
+                         'P75_pct': values.quantile(.75), 'P95_pct': values.quantile(.95)})
+        part = hit.copy()
+        part.insert(0, '後續棒數', int(horizon))
+        details.append(part)
+    return pd.DataFrame(rows), pd.concat(details, ignore_index=True) if details else pd.DataFrame(), matches
 
 
 def time_stability(bars, field, mask, period='month'):

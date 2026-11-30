@@ -42,6 +42,11 @@ def seed_filters(key, conditions):
     _save(scope, model)
 
 
+def current_filter_spec(key):
+    _, model = _model(key)
+    return {'conditions': model.get('applied_conditions', []), 'match': model['match']}
+
+
 def _datetime_value(label, row, attribute, row_key, scope, model):
     """Keep one timestamp text field; the shell adds its inline date picker."""
     text_key = row_key+':'+attribute
@@ -56,7 +61,7 @@ def _datetime_value(label, row, attribute, row_key, scope, model):
                              placeholder='YYYY-MM-DD HH:mm:ss', on_change=from_text)
 
 
-def render_filters(frame, key):
+def render_filters(frame, key, preview_only=False):
     scope, model = _model(key)
     if not model['rows']:
         model['rows'] = [dict(id=uuid.uuid4().hex)]
@@ -95,7 +100,7 @@ def render_filters(frame, key):
                      on_change=lambda: (model.update(match=st.session_state[match_key]), _save(scope, model)))
         for index, row in enumerate(model['rows']):
             with st.container(key='filter_row_'+row['id']):
-                widths = [3, 2.2, 1.9, 1.9, .65, .65] if row.get('op') == '介於' else [3, 2.2, 3.8, .65, .65]
+                widths = [3, 2.2, 1.9, 1.9, 1.3] if row.get('op') == '介於' else [3, 2.2, 3.8, 1.3]
                 columns = st.columns(widths, gap='small', vertical_alignment='bottom')
             row_key = prefix+':'+row['id']
             fields = frame.columns.tolist()
@@ -156,22 +161,28 @@ def render_filters(frame, key):
                     condition['value'] = value
                 else:
                     st.caption('不需要條件值')
-            with columns[-2], st.container(key='filter_add_'+row['id']):
-                st.button('＋', key=row_key+':add', help='新增條件（最多 20 條）', disabled=len(model['rows']) >= 20,
-                          on_click=edit_rows, args=(row['id'], True), use_container_width=True)
-            with columns[-1], st.container(key='filter_remove_'+row['id']):
-                st.button('−', key=row_key+':remove', help='刪除此條件', on_click=edit_rows,
-                          args=(row['id'], False), use_container_width=True)
+            with columns[-1], st.container(key='filter_actions_'+row['id']):
+                with st.container(key='filter_add_'+row['id']):
+                    st.button('＋', key=row_key+':add', help='新增條件（最多 20 條）', disabled=len(model['rows']) >= 20,
+                              on_click=edit_rows, args=(row['id'], True), use_container_width=True)
+                with st.container(key='filter_remove_'+row['id']):
+                    st.button('−', key=row_key+':remove', help='刪除此條件', on_click=edit_rows,
+                              args=(row['id'], False), use_container_width=True)
             if op not in (*NULL_OPS, '為空字串', '非空字串') and (not (str(condition.get('value', '')) if kind == 'str' else str(condition.get('value', '')).strip()) or
                     op == '介於' and not str(condition.get('upper', '')).strip()):
                 continue
             conditions.append(condition)
-        st.button('清除條件', key=prefix+':clear', on_click=clear, use_container_width=True)
+        with st.container(key='filter_clear_'+scope):
+            _, footer = st.columns([3, 1], gap='small')
+            with footer:
+                st.button('清除條件', key=prefix+':clear', on_click=clear, use_container_width=True)
+    model['applied_conditions'] = conditions
     if not conditions:
         return frame, 'all'
     token = hashlib.sha256(json.dumps([model['match'], conditions], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     try:
-        filtered = apply_filters(frame, conditions, model['match'])
+        inputs = frame.loc[:, list(dict.fromkeys(condition['field'] for condition in conditions))] if preview_only else frame
+        filtered = apply_filters(inputs, conditions, model['match'])
     except ValueError as error:
         st.error(str(error))
         return frame.iloc[:0], token

@@ -73,7 +73,8 @@ class ChartSettings:
             st.session_state[date_key] = preset(st.session_state[range_key])
             store(False)
 
-        range_column, calendar_column = st.columns([1.15, 1], gap='small', vertical_alignment='bottom')
+        with st.container(key='chart_range_controls'):
+            range_column, calendar_column = st.columns([1.15, 1], gap='small', vertical_alignment='bottom')
         with range_column:
             st.radio('瀏覽期間', choices, horizontal=True, key=range_key, on_change=choose_range)
         with calendar_column:

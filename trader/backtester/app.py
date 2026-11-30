@@ -126,7 +126,7 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
         if stage == 'heartbeat':
             poll.empty()
             return
-        labels = {'setup': '初始化工作區', 'features': '載入資料／準備特徵',
+        labels = {'setup': '初始化工作區', 'cache': '載入本機特徵快取', 'features': '載入資料／準備特徵',
                   'simulation': '策略模擬', 'saving': '儲存回測結果'}
         label = labels.get(stage, stage)
         if current is not None and total:
@@ -167,6 +167,8 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
         details.caption(f"總耗時 {result['timings']['request_total']:,.2f} 秒")
         st.toast(
             f"回測完成，已保存最近 {st.session_state.get('history_limit', 5)} 次結果。")
+        if result.get('cache_warning'):
+            st.warning(result['cache_warning'])
         stop_slot.empty()
     except CancelledError:
         stop_slot.empty()
@@ -335,6 +337,7 @@ def render_diagnostics():
         st.caption(
             '本次重用資料與特徵：'+('是' if profile['reused_features'] else '否（首次載入／手動初始化）'))
         names = {'workspace_setup': '工作區初始化', 'data_and_features': '載入資料／準備特徵',
+                 'feature_cache_save': '本機特徵快取儲存',
                  'trade_loop': '策略逐棒模擬', 'result_processing': '結果整理與 Summary',
                  'simulation_and_summary': '策略模擬與 Summary', 'snapshot_save': '快照儲存',
                  'worker_total': '回測程序合計', 'request_total': '回測請求合計（含程序啟動）'}
@@ -503,7 +506,7 @@ for key, value in load_risk_thresholds().items():
 @st.dialog('資料來源與快取', width='large')
 def settings_dialog():
     with st.container(key='settings_dialog_content'):
-        reload_column, release_column = st.columns(2, gap='small')
+        reload_column, release_column = st.columns(2, gap='small', vertical_alignment='center')
         with reload_column:
             if st.button('重新讀取快照', use_container_width=True):
                 st.session_state.pop('snapshot_cache', None)
@@ -512,7 +515,7 @@ def settings_dialog():
             if st.button('釋放回測快取', use_container_width=True):
                 if 'backtest_worker' in st.session_state:
                     st.session_state.pop('backtest_worker').close()
-                st.success('下次回測將重新初始化')
+                st.success('已釋放記憶體快取；下次從本機特徵快取載入。更新資料請手動初始化。')
         try:
             settings = engine_runtime.load_settings()
         except (OSError, ValueError, TypeError):

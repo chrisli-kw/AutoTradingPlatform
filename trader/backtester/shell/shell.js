@@ -254,24 +254,27 @@
   }
   function bindDatePickers(){
     for(const [input,cleanup] of datePickers)if(!doc.contains(input)){cleanup();datePickers.delete(input);}
-    doc.querySelectorAll('[class*="st-key-datetime_filter_"] input:not([type="date"])').forEach(input=>{
+    doc.querySelectorAll('[class*="st-key-datetime_filter_"] input:not([type="date"]),[class*="st-key-datetime_study_"] input:not([type="datetime-local"])').forEach(input=>{
       const previous=datePickers.get(input);
       if(previous&&doc.contains(previous.button))return;
       if(previous){previous();datePickers.delete(input);}
       const root=input.closest('[data-testid="stTextInputRootElement"]')||input.parentElement;
-      const picker=doc.createElement('input');picker.type='date';picker.className='studio-filter-calendar-native';picker.tabIndex=-1;picker.setAttribute('aria-hidden','true');
+      const precise=!!input.closest('[class*="st-key-datetime_study_"]');
+      const picker=doc.createElement('input');picker.type=precise?'datetime-local':'date';if(precise)picker.step='1';picker.className='studio-filter-calendar-native';picker.tabIndex=-1;picker.setAttribute('aria-hidden','true');
       const button=doc.createElement('button');button.type='button';button.className='studio-filter-calendar-button';button.setAttribute('aria-label','選擇日期');button.title='選擇日期';
       button.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2m-8 3h2m4 0h2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
       function sync(){
         const match=input.value.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-        picker.value=match?match[1]+'-'+match[2].padStart(2,'0')+'-'+match[3].padStart(2,'0'):'';
+        const date=match?match[1]+'-'+match[2].padStart(2,'0')+'-'+match[3].padStart(2,'0'):'';
+        const clock=input.value.trim().match(/[T ](\d{2}:\d{2}(?::\d{2})?)/);
+        picker.value=precise&&date?date+'T'+(clock?.[1]||'00:00:00'):date;
         picker.style.colorScheme=doc.querySelector('[data-studio-appearance]')?.dataset.studioAppearance==='oled'?'dark':'light';
       }
       button.onclick=()=>{sync();if(picker.showPicker)picker.showPicker();else{picker.focus();picker.click();}};
       picker.onchange=()=>{
         if(!picker.value)return;
         const match=input.value.trim().match(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(.*)$/);
-        const value=picker.value+(match?.[1]||'');
+        const value=precise?picker.value.replace(/-/g,'/').replace('T',' ')+(picker.value.length===16?':00':''):picker.value+(match?.[1]||'');
         input.focus();Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set.call(input,value);
         input.dispatchEvent(new win.Event('input',{bubbles:true}));
         win.requestAnimationFrame(()=>{if(doc.contains(input))input.blur();});

@@ -1120,6 +1120,21 @@ async def check_floating_progress(cdp):
 
 
 async def self_check_editor_workflow(cdp, strategy):
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1920,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+    toolbar=await cdp.evaluate('(()=>{const mode=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]").firstElementChild;return [mode,...document.querySelectorAll(".st-key-editor_save button,.st-key-editor_run button,.st-key-editor_toolbar [data-testid=stPopoverButton]")].map(e=>e.getBoundingClientRect().height).filter(height=>height>0)})()')
+    assert len(toolbar)==4 and all(abs(height-toolbar[0]*1.05)<.5 for height in toolbar[1:]),toolbar
+    centers=await cdp.evaluate('(()=>{const root=document.querySelector(".st-key-execution_mode"),label=root.querySelector("label[data-baseweb=checkbox]"),nodes=[label.firstElementChild,root.querySelector("[data-testid=stWidgetLabel] p"),root.querySelector("[data-testid=stTooltipHoverTarget]"),...document.querySelectorAll(".st-key-editor_save button,.st-key-editor_run button,.st-key-editor_toolbar [data-testid=stPopoverButton]")];return nodes.filter(e=>e&&e.getBoundingClientRect().height>0).map(e=>{const r=e.getBoundingClientRect();return r.top+r.height/2})})()')
+    assert len(centers)==6 and max(centers)-min(centers)<1,centers
+    print('Toolbar: buttons 5% taller; switch, label, help and three buttons share a horizontal center:',toolbar,centers)
+    await cdp.click('.st-key-editor_toolbar [data-testid=stPopoverButton]')
+    popup_heights=await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] [data-testid=stFormSubmitButton] button")).map(e=>e.getBoundingClientRect().height).filter(height=>height>0)')
+    assert len(popup_heights)==2 and all(abs(height-toolbar[0])<1 for height in popup_heights),popup_heights
+    popup_fonts=await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] [data-testid=stFormSubmitButton] button p")).filter(e=>e.getBoundingClientRect().height>0).map(e=>parseFloat(getComputedStyle(e).fontSize))')
+    from theme_options import UI_SCALE
+    assert len(popup_fonts)==2 and all(abs(size-11.2*UI_SCALE)<.1 for size in popup_fonts),popup_fonts
+    await cdp.click('.st-key-editor_toolbar [data-testid=stPopoverButton]')
+    print('Compact data-operation menu:',popup_heights)
     frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
     editor=frame+'.contentWindow.ace.edit("editor")'
     await cdp.click_element('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(b=>b.textContent.trim()==="StopProfit")')
@@ -1142,7 +1157,7 @@ async def self_check_editor_workflow(cdp, strategy):
     assert await cdp.evaluate('!document.querySelector(".studio-mode-title")')
     button_heights = await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-editor_toolbar .st-key-editor_save button,.st-key-editor_toolbar .st-key-editor_run button,.st-key-editor_toolbar [data-testid=stPopoverButton]")).map(b=>({tag:b.tagName,test:b.dataset.testid,height:b.getBoundingClientRect().height})).filter(b=>b.height>0)')
     from theme_options import UI_SCALE
-    assert len(button_heights)==3 and all(abs(b['height']-50*UI_SCALE)<1 for b in button_heights), button_heights
+    assert len(button_heights)==3 and all(abs(b['height']-23.1*UI_SCALE)<1 for b in button_heights), button_heights
     await cdp.evaluate(frame+'.scrollIntoView({block:"center"})')
     before=await cdp.evaluate(frame+'.getBoundingClientRect().height')
     point=await cdp.evaluate('(()=>{const f='+frame+',r=f.getBoundingClientRect(),g=f.contentDocument.getElementById("height-grip").getBoundingClientRect();return {x:r.x+g.x+g.width/2,y:r.y+g.y+g.height/2}})()')
@@ -1355,7 +1370,7 @@ async def check():
                           comparison_snapshot, bars_key='comparisonfixture', history_limit=10)
         fixture_source = imports + (
             'class FixtureWorker:\n'
-            '    protocol_version=10\n'
+            '    protocol_version=12\n'
             '    def close(self): pass\n'
             '    def execute(self, workspace, output, mode, log, fresh_data=False, progress=None, history_limit=5):\n'
             '        log.write_text("fixture run", encoding="utf-8")\n'
@@ -1556,6 +1571,9 @@ async def check():
                 return
             if '--indicator-persistence-only' in sys.argv:
                 await check_indicator_persistence(cdp, output)
+                return
+            if '--editor-workflow-only' in sys.argv:
+                await self_check_editor_workflow(cdp, strategy)
                 return
             await cdp.wait_for('!!document.querySelector("[data-history-delete]")')
             assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(48, 44, 38)"')

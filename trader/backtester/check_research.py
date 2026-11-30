@@ -9,7 +9,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from research import (research_frame, entry_samples, selection_mask, describe, density,
                       forward_samples, quantile_report, time_stability, lag_relationship,
-                      excursions, walk_forward)
+                      excursions, walk_forward, conditional_returns)
 from research_ui import compute, TOOLS
 
 
@@ -119,6 +119,36 @@ class ResearchTests(unittest.TestCase):
         config = self.config(TOOLS[0]); config['start'] = '2030-01-01'; config['end'] = '2030-01-02'
         self.assertEqual(compute(self.bars, self.records, None, config)['quality']['有效'], 0)
 
+    def test_combined_conditions_count_forward_bars_before_filtering(self):
+        bars = self.bars.copy()
+        bars['tag'] = np.where(np.arange(len(bars)) % 10 == 0, 'signal', 'other')
+        bars['ATR'] = np.nan  # An unrelated missing main field must not remove returns.
+        conditions = [dict(field='tag', op='等於', value='signal'), dict(field='other', op='小於', value='25')]
+        expected = bars.copy(deep=True)
+        report, details, mask = conditional_returns(bars, 'ATR', np.ones(len(bars), bool), conditions,
+            'AND', [5, 60, 120], bars.tTime.max(), cost_bps=10.)
+        self.assertEqual(np.flatnonzero(mask).tolist(), [0, 10, 20])
+        self.assertEqual(report.loc[report['樣本'].eq('符合組合條件'), '樣本數'].tolist(), [3, 3, 3])
+        for horizon in [5, 60, 120]:
+            observed = details.loc[details['後續棒數'].eq(horizon)]
+            returns = (bars.close.iloc[np.array([0,10,20])+horizon].to_numpy()/bars.close.iloc[[0,10,20]].to_numpy()-1)*100-.1
+            np.testing.assert_allclose(observed.net_pct, returns)
+        pd.testing.assert_frame_equal(bars, expected)
+        empty, _, _ = conditional_returns(bars, 'ATR', np.ones(len(bars), bool),
+            [dict(field='tag', op='等於', value='missing')], 'AND', [5], bars.tTime.max())
+        self.assertEqual(empty.loc[empty['樣本'].eq('符合組合條件'), '樣本數'].iloc[0], 0)
+
+    def test_combined_datetime_or_conditions_and_endpoint_use_exact_seconds(self):
+        conditions = [dict(field='Time', op='介於', value='2026-01-01 09:02:30', upper='2026-01-01 09:04:30'),
+                      dict(field='other', op='等於', value='10')]
+        end = self.bars.tTime.iloc[12]
+        report, details, mask = conditional_returns(self.bars, 'ATR', np.ones(len(self.bars), bool),
+            conditions, 'OR', [5], end, side=-1)
+        self.assertEqual(np.flatnonzero(mask).tolist(), [3, 4, 10])
+        self.assertEqual(details.Time.tolist(), self.bars.Time.iloc[[3,4]].tolist())
+        self.assertTrue(details.target_Time.le(end).all())
+        self.assertEqual(report.loc[report['樣本'].eq('符合組合條件'), '樣本數'].iloc[0], 2)
+
     def test_monthly_stats_and_positive_lag_are_exact(self):
         bars = pd.DataFrame({'Time': pd.to_datetime(['2025-12-31', '2026-01-01', '2026-01-02']),
                              'x': [1., 2., 9.], 'y': [0., 1., 2.]})
@@ -128,6 +158,31 @@ class ResearchTests(unittest.TestCase):
         lag = lag_relationship(self.bars, 'other', 'other', np.ones(len(self.bars), dtype=bool), [0, 5])
         np.testing.assert_allclose(lag.Spearman, [1., 1.])
         self.assertEqual(lag['樣本數'].tolist(), [600, 595])
+
+    def test_large_combination_details_preview_and_export_are_bounded(self):
+        import json
+        from streamlit.testing.v1 import AppTest
+        code = '''
+import hashlib, numpy as np, pandas as pd, streamlit as st
+from research_ui import render_research, TOOLS
+key=hashlib.sha256(b'KBars_short:1T:TX').hexdigest()[:12]
+st.session_state.setdefault('study-tool-'+key,TOOLS[-1])
+times=pd.date_range('2026-01-01',periods=7000,freq='min')
+bars=pd.DataFrame({'Time':times,'close':100+np.arange(7000)*.01,'ATR':np.arange(7000,dtype=float)})
+render_research(bars,['ATR'],{'created_at':'large-fixture','Records':pd.DataFrame()},None,'KBars_short','1T','TX')
+'''
+        page = AppTest.from_string(code).run(timeout=20)
+        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
+        self.assertFalse(page.exception)
+        details = page.session_state['_research_result'][1]['tables'][1][1]
+        self.assertGreater(len(details), 20000)
+        payloads = [json.loads(e.proto.json_args) for e in page.get('component_instance')]
+        tables = [json.loads(item['payload']) for item in payloads if 'payload' in item]
+        self.assertEqual(max(len(table['data']) for table in tables), 1000)
+        self.assertNotIn('_research_table_csv', page.session_state.filtered_state)
+        next(w for w in page.button if w.label == '產生完整 符合條件的前瞻樣本 CSV').click().run(timeout=20)
+        self.assertFalse(page.exception)
+        self.assertEqual(page.session_state['_research_table_csv'][2].count(b'\n'), len(details)+1)
 
     def test_research_streamlit_tools_render_and_apply(self):
         from streamlit.testing.v1 import AppTest

@@ -132,7 +132,7 @@ def render_kbars(data, selected):
         st.warning('快照沒有 KBar 資料')
         return
     st.subheader('KBar 與技術指標', help='選擇資料集、週期、商品與技術指標；交易選取會同步標示進出場。\n\n走勢圖支援同步游標、縮放與放大檢視。原始資料與欄位統計可依選定時間區間分析。')
-    source_column, scale_column, product_column = st.columns(3)
+    source_column, scale_column, product_column = st.columns(3, vertical_alignment='bottom')
     with source_column:
         source = remembered_widget(st.selectbox, '資料集', sources, key='kbar_source', index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
     if selected is not None and source != 'KBars_'+data['mode']:
@@ -215,7 +215,7 @@ def render_kbars(data, selected):
         st.info('選取範圍沒有 KBar。')
         return
     with settings:
-        limit_column, padding_column = st.columns(2)
+        limit_column, padding_column = st.columns(2, vertical_alignment='bottom')
     limit = int(chart_settings.widget(limit_column.number_input, '最多顯示 K 棒數', 'limit', 5000,
                                       min_value=100, max_value=100000, step=100))
     if trade is None:
