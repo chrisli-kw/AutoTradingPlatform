@@ -121,7 +121,7 @@
   function scheduleClose(){if(!pinned){win.clearTimeout(hideTimer);hideTimer=win.setTimeout(closePreview,200);}}
   function closeAllPreviews(){closePreview();if(comparison)comparison.remove();comparison=null;summaries.clear();}
   function columns(){
-    const cards=Array.from(doc.querySelectorAll('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])')).filter(card=>!card.closest('.st-key-history_clear_footer'));
+    const cards=Array.from(doc.querySelectorAll('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark]):not([data-history-record-action])')).filter(card=>!card.closest('.st-key-history_clear_footer'));
     const positions=[...new Set(cards.map(card=>Math.round(card.getBoundingClientRect().left)))].sort((a,b)=>a-b);
     return {cards,positions};
   }
@@ -145,13 +145,14 @@
       const x=Math.round(card.getBoundingClientRect().left);
       const col=Math.max(0,positions.indexOf(x));
       const previous=summaries.get(col);if(previous)previous.panel.remove();
-      entry.card=card;entry.panel.style.gridColumn=String(col+1);summaries.set(col,entry);
+      entry.card=card;summaries.set(col,entry);
+      const bounds=card.getBoundingClientRect(),panel=entry.panel;
+      const width=Math.min(bounds.width,parseFloat(win.getComputedStyle(panel).maxWidth)||380,win.innerWidth-24);
+      const top=Math.max(12,Math.min(win.innerHeight-132,bounds.bottom+6));
+      panel.style.width=width+'px';
+      panel.style.left=Math.max(12,Math.min(win.innerWidth-width-12,bounds.left))+'px';
+      panel.style.top=top+'px';panel.style.maxHeight=Math.max(120,win.innerHeight-top-12)+'px';
     }
-    // Anchor directly below the history strip, keeping every card row reachable.
-    const anchor=doc.querySelector('.st-key-history_records')||doc.querySelector('.st-key-global_header');
-    const top=Math.max(12,(anchor?.getBoundingClientRect().bottom||0)+6);
-    comparison.style.top=top+'px';comparison.style.gridTemplateColumns=`repeat(${positions.length},minmax(0,1fr))`;
-    for(const entry of summaries.values())entry.panel.style.maxHeight=Math.max(120,win.innerHeight-top-12)+'px';
     if(!summaries.size){comparison.remove();comparison=null;}
   }
   function pinSummary(card,item){
@@ -175,19 +176,24 @@
     popup.append(table);doc.body.append(popup);
     const r=card.getBoundingClientRect(),p=popup.getBoundingClientRect();
     popup.style.left=Math.max(12,Math.min(win.innerWidth-p.width-12,r.left))+'px';
-    popup.style.top=Math.max(12,Math.min(win.innerHeight-p.height-12,r.bottom+8))+'px';
+    const top=Math.max(12,Math.min(win.innerHeight-132,r.bottom+6));
+    popup.style.top=top+'px';popup.style.maxHeight=Math.max(120,win.innerHeight-top-12)+'px';
     popup.onpointerenter=()=>win.clearTimeout(hideTimer);popup.onpointerleave=scheduleClose;
     if(freeze)close.focus();
   }
   function bindPreviews(){
-    const cards=Array.from(doc.querySelectorAll('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark])')).filter(card=>!card.closest('.st-key-history_clear_footer'));
+    const cards=Array.from(doc.querySelectorAll('.st-key-history_records .stButton>button:not([data-history-delete]):not([data-history-mark]):not([data-history-record-action])')).filter(card=>!card.closest('.st-key-history_clear_footer'));
     cards.forEach((card,index)=>{
-      const item=history[index];if(!item)return;
+      const item=history.find(item=>item.card_label===card.textContent.trim());if(!item){card.dataset.historyRecord='false';return;}
       card.__summaryItem=item;
       card.dataset.historyMarked=String(!!item.marked);
+      card.dataset.historyRecord=String(!!item.new_record);
+      const existingRecord=card.parentElement.querySelector('[data-history-record-action]');
+      if(existingRecord)existingRecord.setAttribute('aria-pressed',String(!!item.new_record));
       const existingMark=card.parentElement.querySelector('[data-history-mark]');
       if(existingMark){existingMark.setAttribute('aria-pressed',String(!!item.marked));existingMark.title=item.marked?'取消此回測標記':'標記此回測（僅標色）';}
       if(card.dataset.summaryBound)return;
+      card.parentElement.querySelectorAll('.studio-history-action').forEach(action=>action.remove());
       card.dataset.summaryBound='true';
       card.dataset.historyCard='true';
       card.onpointerenter=()=>{win.clearTimeout(hideTimer);win.clearTimeout(showTimer);showTimer=win.setTimeout(()=>preview(card,card.__summaryItem),400);};
@@ -206,11 +212,26 @@
       mark.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 5 3 3v2H7v-2l3-3zM12 13v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       mark.onpointerenter=()=>{win.clearTimeout(showTimer);closePreview();};
       mark.onclick=event=>{event.preventDefault();event.stopPropagation();if(locked)return;closePreview();mark.disabled=true;parent.postMessage({isStreamlitMessage:true,type:'streamlit:setComponentValue',dataType:'json',value:{type:'set_history_mark',id:card.__summaryItem.id,marked:!card.__summaryItem.marked,context:snapshotContext,token:Date.now()+':'+Math.random()}},'*');};
-      card.parentElement.style.position='relative';card.parentElement.append(trigger,mark);
+      const record=doc.createElement('button');record.type='button';record.className='studio-history-action studio-history-record';record.dataset.historyRecordAction='true';record.setAttribute('aria-label','設為 Benchmark');record.setAttribute('aria-pressed',String(!!item.new_record));record.title='設為 Benchmark（績效比較基準）';
+      record.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+      record.onpointerenter=()=>{win.clearTimeout(showTimer);closePreview();};
+      record.onclick=event=>{event.preventDefault();event.stopPropagation();if(locked)return;closePreview();record.disabled=true;parent.postMessage({isStreamlitMessage:true,type:'streamlit:setComponentValue',dataType:'json',value:{type:'set_history_record',id:card.__summaryItem.id,context:snapshotContext,token:Date.now()+':'+Math.random()}},'*');};
+      card.parentElement.style.position='relative';card.parentElement.append(trigger,mark,record);
     });
     const busy=locked||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running';
-    doc.querySelectorAll('[data-history-delete],[data-history-mark]').forEach(button=>button.disabled=busy);
+    doc.querySelectorAll('[data-history-delete],[data-history-mark],[data-history-record-action]').forEach(button=>button.disabled=busy);
     layoutComparisons();
+  }
+  function closeDataOperations(event){
+    const action=event.target.closest?.('[data-testid="stPopoverBody"] button');
+    if(!action)return;
+    const label=action.textContent.trim();
+    if(label!=='重新初始化並回測'&&!label.startsWith('重新載入策略腳本'))return;
+    const panel=action.closest('[data-testid="stPopoverBody"]');
+    const trigger=Array.from(doc.querySelectorAll('.st-key-editor_toolbar [data-testid="stPopoverButton"]')).find(button=>button.textContent.includes('資料操作'));
+    // Let the original submit event finish, then close before the run disables controls.
+    // Do not dispatch Escape: that would also close a floating editor.
+    win.setTimeout(()=>{if(trigger&&doc.contains(trigger)&&doc.contains(panel)&&panel.getBoundingClientRect().height>0)trigger.click();},0);
   }
   function closeSettings(event){
     if(event.key!=='Escape')return;
@@ -269,7 +290,7 @@
     const show=()=>{
       if(tip||button.disabled)return;
       tip=doc.createElement('div');tip.id='studio-history-clear-tip';tip.className='studio-history-clear-tip';tip.setAttribute('role','tooltip');
-      tip.textContent='只清除 '+(win.__backtestHistoryMode||'short')+' 紀錄，保留最高總損益的一筆；並列時優先保留橘色標記，其次為最新一筆。';
+      tip.textContent='只清除 '+(win.__backtestHistoryMode||'short')+' 紀錄，保留目前 Benchmark（手動或自動指定）；未指定時才保留最高總損益的一筆。';
       button.setAttribute('aria-describedby',tip.id);doc.body.append(tip);
       const r=button.getBoundingClientRect(),t=tip.getBoundingClientRect();
       tip.style.left=Math.max(12,Math.min(win.innerWidth-t.width-12,r.right-t.width))+'px';
@@ -390,9 +411,9 @@
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
     parent.__backtestLatestSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...parent.__backtestLatestSummary},'*'));
-    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
+    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('click',closeDataOperations,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
-  window.addEventListener('pagehide',()=>{datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
+  window.addEventListener('pagehide',()=>{datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('click',closeDataOperations,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
   parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
 })();

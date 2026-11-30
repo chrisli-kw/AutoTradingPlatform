@@ -1,5 +1,11 @@
 /* Same-origin layout bridge: preserve existing Streamlit widgets and iframe editors. */
 (() => {
+  // Initialize before the render message or the strategy/chart widgets arrive.
+  const root=parent.document.documentElement;
+  for(const id of ['workspace','statistics','trades']){
+    try{const saved=JSON.parse(parent.localStorage.getItem('backtester-panels-v2:'+id)||'{}');if(Number.isFinite(saved.ratio))root.style.setProperty('--studio-split-'+id,String(saved.ratio));}catch(_){}
+  }
+  root.dataset.studioSplitsReady='true';
   // Scale static chrome only; measured drag/resize coordinates stay in CSS pixels.
   const scaleStyle=css=>{const scale=Number(parent.getComputedStyle(parent.document.documentElement).getPropertyValue('--studio-ui-scale'))||1;return css.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');};
 
@@ -11,6 +17,7 @@ function install(args){
   if(instance)instance.cleanup();
   const storeKey='backtester-panels-v2:'+args.layout_id;
   let saved={};try{saved=JSON.parse(win.localStorage.getItem(storeKey)||'{}')}catch(_){}
+  if(!saved||typeof saved!=='object')saved={};
   const state={ratio:Number.isFinite(saved.ratio)?saved.ratio:args.ratio};
   let group=null,left=null,right=null,handles=[],drag=null,overlay=null,raf=0,notifying=0,observer=null;
   const gap=24;
@@ -32,10 +39,11 @@ function install(args){
     [left,right].forEach(column=>{column.style.height='calc(100dvh - var(--studio-header-height, 200px) - 24px)';column.style.overflowY='auto';column.style.overflowX='hidden';column.style.overscrollBehaviorY='contain';column.style.scrollbarGutter='stable';column.style.alignSelf='start'});
     const usable=base.width-gap;
     state.ratio=Math.max(args.min_left/usable,Math.min(state.ratio,1-args.min_right/usable));
+    root.style.setProperty('--studio-split-'+args.layout_id,String(state.ratio));
     group.style.setProperty('display','grid','important');group.style.gridTemplateColumns=`minmax(0,${state.ratio}fr) minmax(0,${1-state.ratio}fr)`;
     group.style.setProperty('gap',gap+'px','important');group.style.setProperty('position','relative','important');
     group.style.width='100%';group.style.marginLeft='0px';group.dataset.splitExtra='0';group.dataset.splitLeft='0';
-    const center=left.getBoundingClientRect().width+gap/2;
+    const center=usable*state.ratio+gap/2;
     handles.forEach(handle=>{handle.hidden=false;handle.style.left=(center-6)+'px';handle.setAttribute('aria-valuemin','0');handle.setAttribute('aria-valuemax','100');handle.setAttribute('aria-valuenow',String(Math.round(state.ratio*100)))});
     if(notifyWidgets)notify();
   }

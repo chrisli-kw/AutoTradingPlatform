@@ -260,7 +260,10 @@
     const grid=parent.document.createElement('div');grid.style.cssText=scaleStyle('display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px 12px');
     for(const item of payload?.items||[]){
       const cell=parent.document.createElement('div'),label=parent.document.createElement('span'),value=parent.document.createElement('strong');
-      cell.dataset.editorMetric=item.key;cell.style.cssText=scaleStyle('display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font:12px system-ui');label.textContent=item.label;label.style.color='var(--studio-muted)';value.textContent=item.value;value.style.cssText=scaleStyle('font-size:16px;font-weight:500;font-variant-numeric:tabular-nums');value.dataset.summaryChange=String(item.change||0);value.dataset.recordHigh=String(!!item.record_high);value.style.color=item.record_high?'#d6a66d':item.change>0?'var(--studio-down)':item.change<0?'var(--studio-up)':'var(--studio-foreground)';cell.append(label,value);grid.append(cell);
+      cell.dataset.editorMetric=item.key;cell.style.cssText=scaleStyle('display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font:12px system-ui');label.textContent=item.label;label.style.color='var(--studio-muted)';value.textContent=item.value;value.style.cssText=scaleStyle('font-size:16px;font-weight:500;font-variant-numeric:tabular-nums');value.dataset.summaryChange=String(item.change||0);value.dataset.recordHigh=String(!!item.record_high);value.style.color=item.record_high?'#d6a66d':item.change>0?'var(--studio-down)':item.change<0?'var(--studio-up)':'var(--studio-foreground)';
+      cell.append(label,value);
+      if(item.delta){const delta=parent.document.createElement('span');delta.dataset.editorDelta=item.key;delta.textContent=item.delta;delta.style.cssText=scaleStyle('font-size:13.6px;font-variant-numeric:tabular-nums;white-space:nowrap');delta.style.color=item.key==='TotalProfit'&&item.record_high?'#d6a66d':item.delta_change>0?'var(--studio-down)':item.delta_change<0?'var(--studio-up)':'var(--studio-foreground)';cell.append(delta);}
+      grid.append(cell);
     }
     if(!payload?.items?.length)grid.textContent='尚無回測結果';
     floatingSummary.append(grid);
@@ -275,10 +278,18 @@
       if(root){progressObserver=new parent.MutationObserver(queueFloatingProgress);progressObserver.observe(root,{subtree:true,childList:true,characterData:true,attributes:true});}
     }
     const source=parent.document.querySelector('.st-key-backtest_progress [data-testid="stProgress"]');
-    const html=source?.outerHTML||'';
+    const stopSource=parent.document.querySelector('.st-key-stop_backtest button');
+    let stopButton=target.querySelector('[data-editor-stop]');
+    if(stopSource&&!stopButton){
+      stopButton=parent.document.createElement('button');stopButton.type='button';stopButton.className='studio-stop-backtest';stopButton.dataset.editorStop='true';stopButton.textContent='■';stopButton.title='停止回測';stopButton.setAttribute('aria-label','停止回測');
+      stopButton.onclick=()=>{const button=parent.document.querySelector('.st-key-stop_backtest button');if(button&&!button.disabled){stopButton.disabled=true;button.click();}};
+      target.append(stopButton);
+    }
+    if(stopButton){stopButton.hidden=!stopSource;stopButton.disabled=!!stopSource?.disabled;}
+    const html=(source?.outerHTML||'')+String(!!stopSource);
     if(target.__progressHTML===html)return;target.__progressHTML=html;
     if(!source){target.replaceChildren();target.style.marginTop='0';return;}
-    if(!target.firstElementChild){target.append(source.cloneNode(true));target.style.marginTop='8px';}
+    if(!target.querySelector('[data-testid="stProgress"]')){target.prepend(source.cloneNode(true));target.style.marginTop='8px';}
     else mirrorProgress(source,target.firstElementChild);
     target.firstElementChild.querySelectorAll('[role="progressbar"]>div>div>div,[data-testid="stProgressBar"]').forEach(node=>{if(node.style.backgroundColor!=='rgb(53, 149, 107)')node.style.backgroundColor='#35956b';});
   }

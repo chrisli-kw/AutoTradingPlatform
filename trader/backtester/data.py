@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from result_statistics import is_highest_profit
+from result_statistics import is_highest_profit, record_baseline, meets_benchmark
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SNAPSHOT = ROOT / 'runtime' / 'backtester' / 'latest.pkl'
@@ -71,12 +71,27 @@ def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', meta
             counts[item_mode] += 1
     payload['history_storage'] = 'per_mode'
     payload['history_mark_scope'] = 'per_mode'
-    # Only a newly saved maximum moves the bookmark; viewing history never does.
-    if is_highest_profit(payload['Summary'], history_for_mode(payload, mode)):
+    # Manual and automatic designations share the same comparison baseline.
+    # Compare before retention so pruning cannot silently lower that baseline.
+    previous_record = record_baseline([item for item in history if item.get('mode', 'short') == mode])
+    if meets_benchmark(payload['Summary'], previous_record):
+        if previous_record is not None:
+            comparison = {key: previous_record[key] for key in ('created_at', 'mode', 'Summary') if key in previous_record}
+            comparison['Summary'] = dict(previous_record.get('Summary', {}))
+            previous_records = previous_record.get('Records')
+            if isinstance(previous_records, pd.DataFrame):
+                columns = [key for key in ('entry_price', 'exit_price', 'drawdown', 'close_Time') if key in previous_records]
+                comparison['Records'] = previous_records[columns].copy()
+            # Keep only the prior record's summary/risk inputs, without nesting
+            # its own lineage or retaining its large KBar feature snapshot.
+            payload['history'][0]['previous_record'] = comparison
         for item in payload['history']:
             if item.get('mode', 'short') == mode:
                 item['marked'] = item['created_at'] == payload['created_at']
+                item['new_record'] = item['created_at'] == payload['created_at']
         payload['history'][0]['marked_at'] = payload['created_at']
+        payload['history'][0]['benchmark_at'] = payload['created_at']
+        payload['history'][0]['benchmark_source'] = 'auto'
         payload['marked_at'] = payload['created_at']
     payload['marked'] = bool(payload['history'][0].get('marked'))
     bars_key = bars_key or uuid.uuid4().hex
@@ -113,8 +128,10 @@ def history_for_mode(payload, mode=None, limit=None):
 def history_cards_for_mode(payload, mode, limit=None):
     """Promote the marked maximum for display; keep stored history chronological."""
     history = history_for_mode(payload, mode, limit)
-    record = next((item for item in history if item.get('marked') and
-                   is_highest_profit(item.get('Summary', {}), history)), None)
+    record = next((item for item in history if item.get('new_record') is True), None)
+    if record is None:
+        record = next((item for item in history if item.get('marked') and
+                       is_highest_profit(item.get('Summary', {}), history)), None)
     ordered = ([record]+[item for item in history if item is not record]) if record is not None else history
     return [{**item, 'display_new_record': item is record} for item in ordered]
 
@@ -132,18 +149,18 @@ def delete_history(path, created_at):
 
 
 def clear_history_except_best(path, mode):
-    """Prune one mode in one atomic write, retaining its marked maximum (or newest tie)."""
+    """Prune one mode atomically, retaining its designated Benchmark."""
     if mode not in ('short', 'long'):
         raise ValueError('mode 必須是 short 或 long')
     path = Path(path)
     payload = load_snapshot(path, include_bars=False)
     history = [dict(item) for item in history_for_mode(payload)]
     candidates = [item for item in history if item.get('mode', 'short') == mode]
-    maxima = [item for item in candidates if is_highest_profit(item.get('Summary', {}), candidates)]
-    if not maxima:
+    best = record_baseline(candidates)
+    if best is None:
         raise ValueError('找不到可比較的回測總損益，未清除任何紀錄。')
-    best = next((item for item in maxima if item.get('marked')), maxima[0])
     best['marked'] = True
+    best['new_record'] = True
     best.setdefault('marked_at', datetime.now(timezone.utc).isoformat())
     remaining = [item for item in history if item.get('mode', 'short') != mode or item is best]
     payload['history_mark_scope'] = 'per_mode'
@@ -186,6 +203,34 @@ def _retain_history(path, payload, history, remaining):
                 candidate.unlink(missing_ok=True)
             except OSError:
                 pass  # A reader may still hold the file; the saved history is authoritative.
+    return True
+
+
+def set_history_record(path, created_at):
+    """Designate one comparison record per mode, independent of the bookmark."""
+    path = Path(path)
+    payload = load_snapshot(path, include_bars=False)
+    history = [dict(item) for item in history_for_mode(payload)]
+    chosen = next((item for item in history if item['created_at'] == created_at), None)
+    if chosen is None:
+        return False
+    scoped = [item for item in history if item.get('mode', 'short') == chosen.get('mode', 'short')]
+    previous = record_baseline(scoped)
+    if previous is not None and previous['created_at'] != created_at:
+        comparison = {key: previous[key] for key in ('created_at', 'mode', 'Summary') if key in previous}
+        comparison['Summary'] = dict(previous.get('Summary', {}))
+        records = previous.get('Records')
+        if isinstance(records, pd.DataFrame):
+            comparison['Records'] = records[[key for key in ('entry_price', 'exit_price', 'drawdown', 'close_Time') if key in records]].copy()
+        chosen['previous_record'] = comparison
+    for item in scoped:
+        item['new_record'] = item is chosen
+        item['marked'] = item is chosen
+    chosen['benchmark_at'] = datetime.now(timezone.utc).isoformat()
+    chosen['benchmark_source'] = 'manual'
+    payload['history'] = history
+    payload['marked'] = any(item.get('marked') and item['created_at'] == payload['created_at'] for item in history)
+    _atomic_pickle(payload, path)
     return True
 
 
@@ -264,6 +309,26 @@ def load_snapshot(path=DEFAULT_SNAPSHOT, include_bars=True):
         elif migrate_marks and not marked and history and is_highest_profit(history[0].get('Summary', {}), history):
             history[0]['marked'] = True
             history[0]['marked_at'] = history[0]['created_at']
+        # Old persistent workers could move the automatic pin without updating
+        # the separate Benchmark flag. Reconcile that legacy write on loading.
+        designated = [item for item in history if item.get('new_record') is True]
+        automatic = [item for item in history if item.get('marked') and
+                     item.get('marked_at') == item.get('created_at')]
+        if designated:
+            chosen = max(designated, key=lambda item: item.get('benchmark_at', item['created_at']))
+            if automatic:
+                candidate = max(automatic, key=lambda item: item['created_at'])
+                if (candidate['created_at'] > chosen.get('benchmark_at', chosen['created_at'])
+                        and meets_benchmark(candidate.get('Summary', {}), chosen)):
+                    previous = {key: chosen[key] for key in ('created_at', 'mode', 'Summary') if key in chosen}
+                    records = chosen.get('Records')
+                    if isinstance(records, pd.DataFrame):
+                        previous['Records'] = records[[key for key in ('entry_price', 'exit_price', 'drawdown', 'close_Time') if key in records]].copy()
+                    candidate.setdefault('previous_record', previous)
+                    candidate['benchmark_source'] = 'auto'
+                    chosen = candidate
+            for item in history:
+                item['new_record'] = item is chosen
     payload['history_mark_scope'] = 'per_mode'
     payload['marked'] = any(item.get('marked') and item['created_at'] == payload['created_at'] for item in history_for_mode(payload))
     if payload['version'] == 2 and include_bars and payload.get('bars_file'):
@@ -307,6 +372,12 @@ def trade_window(frame, trade=None, context=100, start=None, end=None):
         left = frame.Time.searchsorted(opening, side='left')
         right = frame.Time.searchsorted(closing, side='right')
         return frame.iloc[max(0, left-context):min(len(frame), right+context)]
+    if frame.Time.is_monotonic_increasing:
+        left = frame.Time.searchsorted(pd.Timestamp(start), side='left') if start is not None else 0
+        right = frame.Time.searchsorted(pd.Timestamp(end)+pd.Timedelta(days=1), side='left') if end is not None else len(frame)
+        # A positional slice keeps the immutable source arrays shared. Boolean
+        # indexing copied every feature before overview aggregation, even on cache hits.
+        return frame.iloc[left:max(left, right)]
     mask = pd.Series(True, index=frame.index)
     if start is not None:
         mask &= frame.Time >= pd.Timestamp(start)

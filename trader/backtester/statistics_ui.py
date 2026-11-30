@@ -50,22 +50,34 @@ def render_reasons(frame):
     if table.empty:
         st.info('沒有對應條件紀錄。')
         return
+    table = table.sort_values(column, kind='stable')
     period = st.session_state.get('_condition_period')
     key = f"reason_statistics-{direction}-{subset}-{period}-{st.session_state.get('_period_epoch', 0)}"
     st.caption('點選一筆條件可前往交易明細，並套用該條件與目前的年度／月份範圍。')
+    def choose_reason(event):
+        rows = event.get('selection', {}).get('rows', [])
+        if not rows or type(rows[0]) is not int or not 0 <= rows[0] < len(table):
+            return False
+        event_id = event.get('event_id')
+        seen = st.session_state.setdefault('_reason_drill_events', [])
+        if not event_id or event_id in seen:
+            return False
+        conditions = [dict(field=column, op='等於', value=str(table.iloc[rows[0]][column]))]
+        if period:
+            year, month = period
+            start = pd.Timestamp(year=year, month=month or 1, day=1)
+            end = start+(pd.DateOffset(months=1) if month else pd.DateOffset(years=1))-pd.Timedelta(days=1)
+            conditions.append(dict(field='close_Time', op='介於', value=str(start.date()), upper=str(end.date())))
+        seen.append(event_id)
+        del seen[:-64]
+        st.session_state['_statistics_drill'] = conditions
+        st.session_state['_requested_topic'] = '交易與 KBar 分析'
+        # Change the component key when returning, without another statistics render.
+        st.session_state['_period_epoch'] = st.session_state.get('_period_epoch', 0)+1
+        return True
+
     event = dataframe(table, hide_index=True, use_container_width=True, key=key,
-                      on_select='rerun', selection_mode='single-row')
-    rows = event['selection']['rows']
-    if not rows or not 0 <= rows[0] < len(table):
-        return
-    conditions = [dict(field=column, op='等於', value=str(table.iloc[rows[0]][column]))]
-    if period:
-        year, month = period
-        start = pd.Timestamp(year=year, month=month or 1, day=1)
-        end = start+(pd.DateOffset(months=1) if month else pd.DateOffset(years=1))-pd.Timedelta(days=1)
-        conditions.append(dict(field='close_Time', op='介於', value=str(start.date()), upper=str(end.date())))
-    st.session_state['_statistics_drill'] = conditions
-    st.session_state['_requested_topic'] = '交易與 KBar 分析'
-    # A new selection component is required when coming back to statistics.
-    st.session_state['_period_epoch'] = st.session_state.get('_period_epoch', 0)+1
-    st.rerun()
+                      on_select='rerun', selection_mode='single-row', on_selection_change=choose_reason)
+    # Fallback for offline runners that inject component state without callbacks.
+    if event.get('received') and choose_reason(event):
+        st.rerun()

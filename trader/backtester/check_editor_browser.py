@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from statistics import median
 import urllib.request
 import textwrap
 from types import SimpleNamespace
@@ -388,6 +389,146 @@ async def check_indicator_persistence(cdp, output):
     print('Indicators: empty default; OHLC/volume overlay; trade select/clear/reselect, topic changes, F5 and bare-URL reopening retain choices; explicit clear persists')
 
 
+async def check_split_first_paint(cdp, output):
+    await cdp.wait_for('!!document.querySelector("[data-layout=workspace][data-resize-kind=center]")')
+    dimensions=await cdp.evaluate('(()=>{const g=document.querySelector("[data-resizable-layout=workspace]"),c=g.querySelector(":scope>[data-testid=stColumn]");return {width:g.clientWidth,left:c.getBoundingClientRect().width}})()')
+    await cdp.drag('[data-layout=workspace][data-resize-kind=center]',(dimensions['width']-24)*.61-dimensions['left'])
+    saved=await cdp.evaluate('JSON.parse(localStorage.getItem("backtester-panels-v2:workspace")).ratio')
+    assert abs(saved-.61)<.005, saved
+    await cdp.evaluate('localStorage.setItem("backtester-panels-v2:statistics",JSON.stringify({ratio:.44}));localStorage.setItem("backtester-panels-v2:trades",JSON.stringify({ratio:.57}))')
+    script='''(()=>{window.__splitPaintFrames=[];const keys={workspace:'workspace_left',statistics:'statistics_left',trades:'trade_panel'};
+      function sample(){for(const [id,key] of Object.entries(keys)){const node=document.querySelector('.st-key-'+key),left=node?.closest('[data-testid=stColumn]'),group=left?.parentElement;
+        if(group&&getComputedStyle(group).visibility!=='hidden'&&innerWidth>=780&&group.querySelectorAll(':scope>[data-testid=stColumn]').length===2){const r=group.getBoundingClientRect(),c=left.getBoundingClientRect();if(r.width>24&&c.width>0)window.__splitPaintFrames.push({id,ratio:c.width/(r.width-24),t:performance.now()});}}
+        if(window.__splitPaintFrames.length<2000)requestAnimationFrame(sample);}
+      requestAnimationFrame(sample);})()'''
+    await cdp.call('Page.addScriptToEvaluateOnNewDocument',source=script)
+    results=[]
+    async def verify(id,ratio):
+        await cdp.wait_for('document.querySelectorAll("[data-resizable-layout='+id+']>.studio-panel-resizer").length===1&&!!document.querySelector("[data-qa-runs]")')
+        await cdp.wait_for('window.__splitPaintFrames?.filter(f=>f.id==='+json.dumps(id)+').length>=5')
+        values=await cdp.evaluate('window.__splitPaintFrames.filter(f=>f.id==='+json.dumps(id)+').map(f=>f.ratio)')
+        assert all(abs(value-ratio)<.006 for value in values), (id,ratio,values[:20])
+        results.append(dict(layout=id,first_ratio=values[0],min_ratio=min(values),max_ratio=max(values),samples=len(values)))
+    for id,ratio in [('workspace',saved),('statistics',.44),('trades',.57)]:
+        await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1&view='+id)
+        await verify(id,ratio)
+        await cdp.evaluate('window.__splitReloadGuard=true')
+        await cdp.call('Page.reload')
+        await cdp.wait_for('window.__splitReloadGuard===undefined')
+        await verify(id,ratio)
+    old_target=(await cdp.call('Target.getTargetInfo'))['targetInfo']['targetId']
+    new_target=(await cdp.call('Target.createTarget',url='about:blank'))['targetId']
+    pages=json.load(urllib.request.urlopen('http://127.0.0.1:19225/json',timeout=2))
+    fresh=CDP(await websocket_connect(next(p for p in pages if p['id']==new_target)['webSocketDebuggerUrl']))
+    await fresh.call('Page.enable')
+    await fresh.call('Target.closeTarget',targetId=old_target)
+    cdp.socket.close();cdp.socket=fresh.socket;cdp.number=fresh.number
+    await cdp.call('Page.addScriptToEvaluateOnNewDocument',source=script)
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
+    await verify('trades',.57)
+    await cdp.check_independent_scroll('trades')
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=360,height=1000,deviceScaleFactor=1,mobile=False)
+    await cdp.wait_for('document.querySelector("[data-resizable-layout=trades]").dataset.splitStacked==="true"')
+    assert await cdp.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.wait_for('document.querySelector("[data-resizable-layout=trades]").dataset.splitStacked==="false"')
+    (output/'split-first-paint.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
+    print('Split first paint:',json.dumps(results),'drag persistence, all topics, F5, actual tab reopening, independent scrolling and mobile passed')
+
+
+async def check_drill_performance(cdp):
+    samples=[]
+    for _ in range(5 if '--repeat-drill' in sys.argv else 1):
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="年度／月份與條件統計").click()')
+        reason='document.querySelector(".st-key-statistics_right iframe").contentDocument'
+        await cdp.wait_for(reason+'.querySelectorAll("tbody tr").length>0')
+        await cdp.wait_for('!!document.querySelector("[data-qa-started]")&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+        before=await cdp.evaluate('Number(document.querySelector("[data-qa-started]").dataset.qaStarted)')
+        started=time.perf_counter()
+        await cdp.evaluate(reason+'.querySelector("tbody tr").click()')
+        await cdp.wait_for('new URLSearchParams(location.search).get("view")==="trades"')
+        await cdp.wait_for('document.querySelector(".st-key-kbar_figure .js-plotly-plot")?._fullData?.length>=2')
+        await cdp.wait_for('document.querySelector(".st-key-trade_panel iframe")?.contentDocument.querySelectorAll("tbody tr").length>0')
+        await cdp.wait_for('Number(document.querySelector("[data-qa-started]").dataset.qaStarted)>'+str(before)+'&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+        passes=await cdp.evaluate('Number(document.querySelector("[data-qa-started]").dataset.qaStarted)')-before
+        samples.append(round((time.perf_counter()-started)*1000,1))
+        print('Condition-to-trades:',json.dumps({'elapsed_ms':samples[-1],'script_passes':passes,'fixture_history':100 if '--drill-many-history' in sys.argv else 5}))
+        if '--expect-one-drill-run' in sys.argv:
+            assert passes==1, passes
+    print('Drill benchmark samples_ms:',samples,'warm_median_ms:',median(samples[1:] or samples))
+
+
+async def check_operations_popover(cdp):
+    trigger='.st-key-editor_toolbar [data-testid=stPopoverButton]'
+    await cdp.click(trigger)
+    await cdp.wait_for('!!document.querySelector("[data-testid=stPopoverBody]")')
+    await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.trim()==="重新初始化並回測")')
+    await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody]")',timeout=1)
+    await cdp.wait_for('document.querySelector(".st-key-backtest_progress").textContent.includes("載入資料")')
+    await cdp.wait_for('document.querySelector("[data-qa-executions]")?.dataset.qaExecutions==="1"&&document.querySelector("[data-qa-fresh-executions]")?.dataset.qaFreshExecutions==="1"')
+    await cdp.click(trigger)
+    await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stPopoverBody] button")).find(b=>b.textContent.startsWith("重新載入策略腳本"))')
+    await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody]")')
+    assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions==="1"')
+    print('Data operations: initialize submits exactly once, popover closes immediately during feature loading, progress completes; reload action closes without rerunning')
+
+
+async def check_record_deltas(cdp, output):
+    await cdp.choose_appearance('OLED 深色')
+    await cdp.wait_for('document.querySelector("[data-studio-appearance]")?.dataset.studioAppearance==="oled"')
+    await cdp.wait_for('document.querySelectorAll(".st-key-global_summary [data-testid=stMetricDelta]").length===6')
+    def metric(key, selector):
+        return 'document.querySelector(".st-key-metric_'+key+' '+selector+'")'
+    await cdp.wait_for(metric('TotalProfit','[data-testid=stMetricDelta]')+'.textContent.trim()==="(+1)"')
+    assert await cdp.evaluate('getComputedStyle('+metric('TotalProfit','[data-testid=stMetricDelta]')+').color==="rgb(214, 166, 109)"')
+    await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03")).click()')
+    await cdp.wait_for(metric('TotalProfit','[data-testid=stMetricDelta]')+'.textContent.trim()==="(-2)"')
+    expected={'TotalProfit':'(-2)','WinRate':'(+2.00%)','ProfitRatio':'(0.00)','TotalTrade':'(+2)','LossBelowThreshold':'(+2)','DrawdownEpisodes':'(-1)'}
+    colors=await cdp.evaluate('(()=>{const colors={};for(const name of ["up","down","foreground"]){const e=document.createElement("span");e.style.color="var(--studio-"+name+")";document.body.append(e);colors[name]=getComputedStyle(e).color;e.remove();}return colors})()')
+    for key, text in expected.items():
+        delta=metric(key,'[data-testid=stMetricDelta]')
+        await cdp.wait_for(delta+'.textContent.trim()==='+json.dumps(text))
+        color=colors['down'] if text.startswith('(+') else colors['up'] if text.startswith('(-') else colors['foreground']
+        assert await cdp.evaluate('getComputedStyle('+delta+').color==='+json.dumps(color)), key
+        ratio=await cdp.evaluate('parseFloat(getComputedStyle('+delta+').fontSize)/parseFloat(getComputedStyle('+metric(key,'[data-testid=stMetricValue]')+').fontSize)')
+        assert abs(ratio-.85)<.01, (key,ratio)
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
+    await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
+    await cdp.wait_for('document.querySelectorAll("[data-editor-delta]").length===6')
+    assert await cdp.evaluate('document.querySelector("[data-editor-delta=TotalProfit]").textContent.trim()==="(+1)"')
+    ratio=await cdp.evaluate('parseFloat(getComputedStyle(document.querySelector("[data-editor-delta=TotalProfit]")).fontSize)/parseFloat(getComputedStyle(document.querySelector("[data-editor-metric=TotalProfit] strong")).fontSize)')
+    assert abs(ratio-.85)<.01, ratio
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for('!document.querySelector("[data-editor-window]")')
+    screenshot=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+    (output/'record-deltas-oled.png').write_bytes(base64.b64decode(screenshot['data']))
+    await cdp.click('.st-key-history_mode label[data-baseweb=checkbox]')
+    await cdp.wait_for(metric('TotalProfit','[data-testid=stMetricValue]')+'.textContent.trim()==="9,000"')
+    await cdp.wait_for('document.querySelectorAll(".st-key-global_summary [data-testid=stMetricDelta]").length===0')
+    await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
+    await cdp.wait_for('document.querySelectorAll("[data-editor-metric]").length===6')
+    assert await cdp.evaluate('document.querySelectorAll("[data-editor-delta]").length===0')
+    print('Single-record mode: all six native and floating deltas hidden')
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.click('.st-key-history_mode label[data-baseweb=checkbox]')
+    await cdp.wait_for('!!Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03"))')
+    await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03")).click()')
+    await cdp.wait_for(metric('TotalProfit','[data-testid=stMetricValue]')+'.textContent.trim()==="476,501"')
+    await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03")).parentElement.querySelector("[data-history-record-action]").click()')
+    await cdp.wait_for('document.querySelector("[data-history-card]").textContent.includes("476,501")&&document.querySelector("[data-history-card]").textContent.startsWith("Benchmark")')
+    assert await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).filter(e=>getComputedStyle(e).backgroundColor==="rgb(214, 166, 109)").length===1')
+    await cdp.wait_for(metric('TotalProfit','[data-testid=stMetricDelta]')+'.textContent.trim()==="(-2)"')
+    sizes=await cdp.evaluate('Array.from(document.querySelector("[data-history-card]").parentElement.querySelectorAll(".studio-history-action")).map(e=>({width:parseFloat(getComputedStyle(e).width),height:parseFloat(getComputedStyle(e).height),right:e.getBoundingClientRect().right}))')
+    assert len(sizes)==3 and all(abs(s['width']/s['height']-1)<.01 for s in sizes),sizes
+    assert sizes[0]['right']<sizes[1]['right']<sizes[2]['right'],sizes
+    await cdp.call('Page.reload')
+    await cdp.wait_for('document.querySelector("[data-history-card]")?.textContent.includes("476,501")&&document.querySelector("[data-history-card]")?.dataset.historyRecord==="true"')
+    print('Manual star: non-maximum promoted to Benchmark, predecessor delta retained, three compact actions ordered delete/pin/star, designation survives reload')
+    print('Record deltas: all six metrics match the marked maximum; increase/red, decrease/green, unchanged/neutral, record/orange; 85% native/floating type and per-mode baselines passed')
+
+
 async def check_trade_selection_persistence(cdp):
     table='document.querySelector(".st-key-trade_panel iframe").contentDocument'
     graph='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
@@ -550,7 +691,7 @@ async def check_history_clear(cdp, output):
     await cdp.call('Input.dispatchMouseEvent',type='mousePressed',button='left',buttons=1,clickCount=1,**point)
     await cdp.call('Input.dispatchMouseEvent',type='mouseReleased',button='left',buttons=0,clickCount=1,**point)
     await cdp.wait_for(cards+'.length===1')
-    assert await cdp.evaluate(cards+'[0].textContent.includes("476,503") && '+cards+'[0].textContent.includes("New Record")')
+    assert await cdp.evaluate(cards+'[0].textContent.includes("476,503") && '+cards+'[0].textContent.includes("Benchmark")')
     await cdp.wait_for(button+'.disabled')
     await cdp.call('Page.reload')
     await cdp.wait_for(cards+'.length===1')
@@ -584,7 +725,7 @@ async def check_history_layout(cdp, output):
         await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
         await cdp.evaluate('document.activeElement?.blur()')
         await cdp.evaluate('document.querySelector(".st-key-history_records").scrollTop=0')
-        assert await cdp.evaluate('(()=>{const list=document.querySelector(".st-key-history_records"),r=list.getBoundingClientRect(),cards=Array.from(list.querySelectorAll("[data-history-card]"));return cards.every(c=>{const b=c.getBoundingClientRect(),p=c.querySelector("p"),t=p.getBoundingClientRect();return b.top>=r.top&&b.bottom<=r.bottom-2&&b.height<42&&t.top-b.top>=7&&b.bottom-t.bottom>=7&&p.textContent.match(/(?:No\\. \\d+|New Record) \\| \\d{2}\\/\\d{2} \\d{2}:\\d{2}:\\d{2} \\| [\\d,]+$/)&&!p.textContent.match(/short|long/);})})()')
+        assert await cdp.evaluate('(()=>{const list=document.querySelector(".st-key-history_records"),r=list.getBoundingClientRect(),cards=Array.from(list.querySelectorAll("[data-history-card]"));return cards.every(c=>{const b=c.getBoundingClientRect(),p=c.querySelector("p"),t=p.getBoundingClientRect();return b.top>=r.top&&b.bottom<=r.bottom-2&&b.height<42&&t.top-b.top>=7&&b.bottom-t.bottom>=7&&p.textContent.match(/(?:No\\. \\d+|Benchmark) \\| \\d{2}\\/\\d{2} \\d{2}:\\d{2}:\\d{2} \\| [\\d,]+$/)&&!p.textContent.match(/short|long/);})})()')
         image=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
         (output/f'history-single-line-{mode}.png').write_bytes(base64.b64decode(image['data']))
         await cdp.evaluate('document.querySelector(".st-key-history_records").scrollTop=10000')
@@ -868,6 +1009,70 @@ async def check_search_replace(cdp, floating=False):
     print('Search/replace: Ctrl+F and Ctrl+H, all five '+('floating' if floating else 'inline')+' tabs; replace-all undo/redo and Escape passed')
 
 
+async def check_summary_alignment(cdp):
+    await cdp.wait_for('document.querySelectorAll("[data-history-card]").length===2&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+    await cdp.evaluate('document.querySelectorAll("[data-history-card]")[0].click()')
+    await cdp.wait_for('document.querySelectorAll(".studio-summary-comparison .studio-summary-preview").length===1')
+    await cdp.evaluate('document.querySelectorAll("[data-history-card]")[1].click()')
+    await cdp.wait_for('document.querySelectorAll(".studio-summary-comparison .studio-summary-preview").length===2')
+    for width in (1440,1920):
+        await cdp.call('Emulation.setDeviceMetricsOverride',width=width,height=1200,deviceScaleFactor=1,mobile=False)
+        await cdp.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        geometry=await cdp.evaluate('''Array.from(document.querySelectorAll('.studio-summary-comparison .studio-summary-preview')).map(panel=>{
+          const card=Array.from(document.querySelectorAll('[data-history-card]')).find(card=>card.__summaryItem?.id===panel.dataset.summaryId),r=card.getBoundingClientRect(),p=panel.getBoundingClientRect();
+          return {left:p.left-r.left,gap:p.top-r.bottom,right:p.right,bottom:p.bottom};
+        })''')
+        assert len(geometry)==2 and all(abs(item['left'])<1 and 5<=item['gap']<=7 and item['bottom']<=1200 for item in geometry),geometry
+        print('Two-record summary alignment:',width,geometry)
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for('!document.querySelector(".studio-summary-comparison")')
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1&compare=1')
+    await cdp.wait_for('document.querySelectorAll("[data-history-card]").length===10')
+    await cdp.evaluate('document.querySelectorAll("[data-history-card]")[0].click()')
+    await cdp.evaluate('document.querySelectorAll("[data-history-card]")[1].click()')
+    await cdp.wait_for('document.querySelectorAll(".studio-summary-comparison .studio-summary-preview").length===2')
+    await cdp.evaluate('document.querySelectorAll("[data-history-card]")[5].click()')
+    await cdp.wait_for('document.querySelectorAll(".studio-summary-comparison .studio-summary-preview").length===2&&!!Array.from(document.querySelectorAll(".studio-summary-comparison .studio-summary-preview")).find(e=>e.textContent.includes("No. 06"))')
+    assert await cdp.evaluate('Array.from(document.querySelectorAll(".studio-summary-comparison .studio-summary-preview")).every(panel=>{const card=Array.from(document.querySelectorAll("[data-history-card]")).find(card=>card.__summaryItem?.id===panel.dataset.summaryId);return Math.abs(panel.getBoundingClientRect().left-card.getBoundingClientRect().left)<1})')
+    print('Multi-row summaries: actual card anchors retained; latest selection in the same column replaces its predecessor')
+
+
+async def check_stop_backtest(cdp):
+    profit='document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]").textContent'
+    before=await cdp.evaluate(profit)
+    for floating in (False,True):
+        if floating:
+            frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
+            await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
+            await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
+        await cdp.evaluate('document.querySelector(".st-key-editor_run button").click()')
+        stop='[data-editor-stop]' if floating else '.st-key-stop_backtest button'
+        await cdp.wait_for('!!document.querySelector('+json.dumps(stop)+')&&!document.querySelector('+json.dumps(stop)+').disabled')
+        await cdp.wait_for('!!document.querySelector('+json.dumps(('[data-editor-progress]' if floating else '.st-key-backtest_progress_row')+' [role=progressbar]')+')')
+        layout=await cdp.evaluate('''(()=>{
+          const floating='''+str(floating).lower()+''',root=document.querySelector(floating?'[data-editor-progress]':'.st-key-backtest_progress_row'),
+            button=root.querySelector(floating?'[data-editor-stop]':'.st-key-stop_backtest button'),
+            bar=root.querySelector('[role=progressbar]'),fill=bar.querySelector('div>div>div'),
+            saved=fill.style.cssText,right=button.getBoundingClientRect().right;
+          fill.style.transition='none';fill.style.width='20%';const small=fill.getBoundingClientRect().width;
+          fill.style.width='80%';const large=fill.getBoundingClientRect().width;
+          const result={edge:root.getBoundingClientRect().right-right,movement:button.getBoundingClientRect().right-right,
+            vertical:button.getBoundingClientRect().top+button.getBoundingClientRect().height/2-fill.getBoundingClientRect().top-fill.getBoundingClientRect().height/2,
+            overlap:bar.getBoundingClientRect().right-button.getBoundingClientRect().left,
+            growth:large-small,track:bar.getBoundingClientRect().width,container:root.getBoundingClientRect().width};
+          fill.style.cssText=saved;return result;
+        })()''')
+        assert abs(layout['edge'])<4 and abs(layout['movement'])<.5 and abs(layout['vertical'])<1 and -7<=layout['overlap']<=-2.5 and layout['growth']>layout['track']*.5 and layout['track']>layout['container']*.85,layout
+        print('Fixed progress stop geometry:',floating,layout)
+        await cdp.click(stop)
+        await cdp.wait_for('document.querySelector(".st-key-backtest_progress")?.textContent.includes("已停止回測")')
+        assert await cdp.evaluate(profit)==before
+        if floating:
+            assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
+            await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    print('Stop: original and floating buttons interrupt the run, preserve the snapshot and keep the floating editor open')
+
+
 async def check_floating_progress(cdp):
     frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
     await cdp.wait_for('!!'+frame)
@@ -881,6 +1086,7 @@ async def check_floating_progress(cdp):
     print('Toolbar sizing: appearance/settings at 75%, mode/fold/expand equal heights; five fold dropdown options passed:',sizes)
     await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
     await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
+    await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"&&!!document.querySelector("[data-qa-executions]")&&!window.__backtestModeChanging')
     await cdp.evaluate('window.__progressSamples=[];window.__progressTimer=setInterval(()=>{const p=document.querySelector("[data-editor-progress] [data-testid=stProgress]");if(p)window.__progressSamples.push(p.textContent)},20);window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI.focus()')
     await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
     await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
@@ -1112,12 +1318,22 @@ async def check():
         older['open_reason'] = '建倉 - c2'
         records = pd.concat([records, older], ignore_index=True)
         tester = SimpleNamespace(KBars_long={'1T': frame}, KBars_short={'1T': frame})
-        for run in range(5):
+        for run in range(100 if '--drill-many-history' in sys.argv else 2 if '--summary-alignment-only' in sys.argv else 5):
             run_records=records.copy()
             run_records.loc[0, 'profit']+=run
-            save_snapshot(tester, {'Summary': {'TotalTrade': 2127, 'WinRate': 56.46, 'TotalProfit': 476499+run,
-                                              'ProfitRatio': 2, 'Wins': 2, 'Losses': 1},
-                                   'Records': run_records}, snapshot, bars_key='browserfixture')
+            summary={'TotalTrade': 2127, 'WinRate': 56.46, 'TotalProfit': 476499+run,
+                     'ProfitRatio': 2, 'Wins': 2, 'Losses': 1}
+            if '--record-deltas-only' in sys.argv:
+                summary.update(TotalTrade=2127-run,WinRate=60.-run)
+                run_records['drawdown']=[-11.,0.,0.,0.] if run==4 else [0.]*4
+                run_records['exit_price']=run_records['exit_price'].astype(float)
+                if run!=4:
+                    run_records.loc[:1,'exit_price']=run_records.loc[:1,'entry_price']*.98
+            save_snapshot(tester, {'Summary': summary,
+                                   'Records': run_records}, snapshot, bars_key='browserfixture',history_limit=100 if '--drill-many-history' in sys.argv else 5)
+        if '--record-deltas-only' in sys.argv:
+            save_snapshot(tester,{'Summary':{'TotalProfit':9000,'TotalTrade':4,'WinRate':50.,'ProfitRatio':2.},
+                                 'Records':records},snapshot,mode='long',bars_key='browserfixture')
         comparison_snapshot = temporary/'comparison.pkl'
         mode_snapshot = temporary/'modes.pkl'
         mode_times = pd.date_range('2025-01-01', periods=4, freq='D')
@@ -1139,12 +1355,13 @@ async def check():
                           comparison_snapshot, bars_key='comparisonfixture', history_limit=10)
         fixture_source = imports + (
             'class FixtureWorker:\n'
-            '    protocol_version=7\n'
+            '    protocol_version=10\n'
             '    def close(self): pass\n'
             '    def execute(self, workspace, output, mode, log, fresh_data=False, progress=None, history_limit=5):\n'
             '        log.write_text("fixture run", encoding="utf-8")\n'
+            + ('        import time\n        progress(stage="features")\n        time.sleep(1.)\n' if '--operations-popover-only' in sys.argv else '') +
             '        progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
-            + ('        import time\n        for step in range(1,21):\n            progress(stage="simulation",current=step,total=20,elapsed=step*.06)\n            time.sleep(.06)\n' if '--editor-progress-only' in sys.argv else '') +
+            + ('        import time\n        for step in range(1,81):\n            progress(stage="simulation",current=step,total=80,elapsed=step*.06)\n            time.sleep(.06)\n' if '--stop-backtest-only' in sys.argv else '        import time\n        for step in range(1,21):\n            progress(stage="simulation",current=step,total=20,elapsed=step*.06)\n            time.sleep(.06)\n' if '--editor-progress-only' in sys.argv else '') +
             '        self.calls=getattr(self,"calls",[])+[bool(fresh_data)]\n'
             '        from data import load_snapshot, _atomic_pickle\n'
             '        payload=load_snapshot(output,include_bars=False)\n'
@@ -1155,6 +1372,7 @@ async def check():
             'if st.query_params.get("studio") == "1":\n'
             '    import preferences\n'
             '    import engine_runtime\n'
+            + ('    import statistics_ui\n    from ui import dataframe as _qa_table\n    statistics_ui.dataframe=lambda *args,**kw: _qa_table(*args,**{k:v for k,v in kw.items() if k!="on_selection_change"})\n' if '--legacy-drill-callback' in sys.argv else '') +
             f'    engine_runtime.SETTINGS_PATH=__import__("pathlib").Path({str(engine_settings)!r})\n'
             f'    preferences.PREFERENCES_PATH=__import__("pathlib").Path({str(temporary/"preferences.json")!r})\n'
             f'    preferences.FILTERS_PATH=__import__("pathlib").Path({str(temporary/"filter_preferences.json")!r})\n'
@@ -1164,7 +1382,9 @@ async def check():
             '        if st.session_state.get("_qa_source_mode")!=st.query_params.get("compare", "0"):\n'
             f'            st.session_state["snapshot_path"]={str(comparison_snapshot)!r} if st.query_params.get("compare")=="1" else {str(snapshot)!r}\n'
             '            st.session_state["_qa_source_mode"]=st.query_params.get("compare", "0")\n'
+            '    st.session_state["_qa_started_runs"]=st.session_state.get("_qa_started_runs",0)+1\n'
             f'    runpy.run_path({str(Path(__file__).with_name("app.py"))!r}, run_name="__main__")\n'
+            '    st.markdown(f\'<span data-qa-started="{st.session_state["_qa_started_runs"]}" hidden></span>\',unsafe_allow_html=True)\n'
             '    st.session_state["_qa_runs"]=st.session_state.get("_qa_runs",0)+1\n'
             '    st.markdown(f\'<span data-qa-runs="{st.session_state["_qa_runs"]}" hidden></span>\',unsafe_allow_html=True)\n'
             '    st.markdown(f\'<span data-qa-executions="{len(getattr(st.session_state["backtest_worker"],"calls",[]))}" hidden></span>\',unsafe_allow_html=True)\n'
@@ -1295,11 +1515,29 @@ async def check():
             if '--editor-progress-only' in sys.argv:
                 await check_floating_progress(cdp)
                 return
+            if '--stop-backtest-only' in sys.argv:
+                await check_stop_backtest(cdp)
+                return
+            if '--summary-alignment-only' in sys.argv:
+                await check_summary_alignment(cdp)
+                return
             if '--chart-settings-only' in sys.argv:
                 await check_chart_settings(cdp)
                 return
             if '--trade-selection-only' in sys.argv:
                 await check_trade_selection_persistence(cdp)
+                return
+            if '--record-deltas-only' in sys.argv:
+                await check_record_deltas(cdp, output)
+                return
+            if '--operations-popover-only' in sys.argv:
+                await check_operations_popover(cdp)
+                return
+            if '--drill-performance-only' in sys.argv:
+                await check_drill_performance(cdp)
+                return
+            if '--split-first-paint-only' in sys.argv:
+                await check_split_first_paint(cdp, output)
                 return
             if '--analysis-navigation-only' in sys.argv:
                 await check_analysis_navigation(cdp, output)

@@ -10,6 +10,9 @@ from threading import Thread, Lock
 import traceback
 import weakref
 import time
+import tempfile
+import uuid
+from concurrent.futures import CancelledError
 
 
 def stop_process(process):
@@ -26,7 +29,7 @@ def stop_process(process):
 
 
 class BacktestWorker:
-    protocol_version = 7
+    protocol_version = 10
 
     def __init__(self, legacy_workspace=False):
         self.legacy_workspace = legacy_workspace
@@ -34,12 +37,48 @@ class BacktestWorker:
         self.responses = Queue()
         self.lock = Lock()
         self.finalizer = None
+        self.control_directory = tempfile.TemporaryDirectory(prefix='backtest-control-')
+        self.cancel_path = None
+        self.pending_response = False
+
+    def cancel(self):
+        """Stop this request at a progress boundary, retaining the worker's features."""
+        if self.cancel_path is not None:
+            self.cancel_path.touch(exist_ok=True)
+
+    def _drain_cancelled(self, timeout, progress=None):
+        if not self.pending_response:
+            return
+        deadline = time.monotonic()+timeout
+        try:
+            while True:
+                try:
+                    response = self.responses.get(timeout=max(.001, min(.2, deadline-time.monotonic())))
+                except Empty:
+                    if time.monotonic() >= deadline:
+                        raise
+                    if progress:
+                        progress(stage='heartbeat')
+                    continue
+                if response.get('event') != 'progress':
+                    break
+        except Empty:
+            self.close()
+            raise TimeoutError('前次回測未回應停止要求，已結束程序；請重新執行')
+        self.pending_response = False
+        if self.cancel_path is not None:
+            self.cancel_path.unlink(missing_ok=True)
+        self.cancel_path = None
 
     def close(self):
         self.process = None
         if self.finalizer is not None and self.finalizer.alive:
             self.finalizer()
         self.finalizer = None
+        self.pending_response = False
+        if self.cancel_path is not None:
+            self.cancel_path.unlink(missing_ok=True)
+        self.cancel_path = None
 
     def _start(self):
         self.responses = Queue()
@@ -68,19 +107,30 @@ class BacktestWorker:
 
     def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5):
         with self.lock:
+            self._drain_cancelled(timeout, progress)
             # A forced reload restarts imports too, rather than retaining stale modules.
             if fresh_data or self.process is None or self.process.poll() is not None:
                 self.close()
                 self._start()
+            self.cancel_path = Path(self.control_directory.name)/(uuid.uuid4().hex+'.cancel')
             request = dict(workspace=str(workspace), output=str(output), mode=mode,
                            log_path=str(log_path), fresh_data=fresh_data, history_limit=history_limit,
-                           legacy_workspace=self.legacy_workspace)
+                           legacy_workspace=self.legacy_workspace, cancel_path=str(self.cancel_path))
             try:
                 self.process.stdin.write(json.dumps(request)+'\n')
                 self.process.stdin.flush()
                 deadline = time.monotonic()+timeout
                 while True:
-                    response = self.responses.get(timeout=max(.001, deadline-time.monotonic()))
+                    try:
+                        response = self.responses.get(timeout=max(.001, min(.2, deadline-time.monotonic())))
+                    except Empty:
+                        if time.monotonic() >= deadline:
+                            raise
+                        # Yield to Streamlit's stop/rerun request even while feature
+                        # loading has not emitted another progress event yet.
+                        if progress:
+                            progress(stage='heartbeat')
+                        continue
                     if response.get('event') != 'progress':
                         break
                     if progress:
@@ -90,6 +140,16 @@ class BacktestWorker:
             except (Empty, OSError, BrokenPipeError):
                 self.close()
                 raise TimeoutError('回測程序中斷或超時，已清除快取；可重新執行')
+            except BaseException:
+                # Streamlit interrupts this request on stop. The child unwinds
+                # its simulation and keeps its prepared engine alive for reuse.
+                self.cancel()
+                self.pending_response = True
+                raise
+            self.cancel_path.unlink(missing_ok=True)
+            self.cancel_path = None
+            if response.get('cancelled'):
+                raise CancelledError(response.get('error', '回測已停止'))
             if not response.get('ok'):
                 raise RuntimeError(response.get('error', '回測失敗'))
             return response
@@ -104,6 +164,7 @@ def serve():
         protocol.flush()
     for line in sys.stdin:
         request = json.loads(line)
+        cancel_path = Path(request.pop('cancel_path'))
         legacy = request.pop('legacy_workspace', False)
         if session.legacy_workspace != legacy:
             session = WorkspaceSession(legacy_workspace=legacy)
@@ -111,11 +172,15 @@ def serve():
             with open(request.pop('log_path'), 'w', encoding='utf-8') as log:
                 with redirect_stdout(log), redirect_stderr(log):
                     try:
-                        result = session.execute(**request, progress=progress)
+                        result = session.execute(**request, progress=progress, cancel_requested=cancel_path.exists)
+                    except CancelledError:
+                        raise
                     except BaseException:
                         traceback.print_exc()
                         raise
             response = {'ok': True, **result}
+        except CancelledError as error:
+            response = {'ok': False, 'cancelled': True, 'error': str(error)}
         except BaseException as error:
             response = {'ok': False, 'error': str(error)}
         sys.stdout.write(json.dumps(response)+'\n')

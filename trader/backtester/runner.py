@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tokenize
 from contextlib import contextmanager
+from concurrent.futures import CancelledError
 import time
 import uuid
 from types import ModuleType
@@ -109,8 +110,12 @@ class WorkspaceSession:
         self.engine_factory = engine_factory or engine_runtime.create_engine
         self.settings = None
 
-    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5):
-        report = progress or (lambda **event: None)
+    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None):
+        def report(**event):
+            if cancel_requested is not None and cancel_requested():
+                raise CancelledError('回測已停止，已完成的特徵快取保留')
+            if progress is not None:
+                progress(**event)
         report(stage='setup')
         started = time.perf_counter()
         workspace = Path(workspace).resolve()
@@ -168,7 +173,7 @@ class WorkspaceSession:
             self.engine, self.signature = engine, signature
             simulating = time.perf_counter()
             report(stage='simulation')
-            with frozen_features(engine), simulation_profile(engine) as phases, simulation_progress(engine, progress) as progress_stats:
+            with frozen_features(engine), simulation_profile(engine) as phases, simulation_progress(engine, report if progress is not None or cancel_requested is not None else None) as progress_stats:
                 if self.legacy_workspace:
                     exec(compile(run, str(workspace), 'exec'), namespace)
                 else:

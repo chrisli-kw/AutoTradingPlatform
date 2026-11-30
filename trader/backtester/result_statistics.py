@@ -2,39 +2,92 @@
 import pandas as pd
 from decimal import Decimal, InvalidOperation
 
+SUMMARY_KEYS = ('TotalProfit', 'WinRate', 'ProfitRatio', 'TotalTrade', 'LossBelowThreshold', 'DrawdownEpisodes')
+
+
+def record_baseline(history):
+    """Use the designated Benchmark; fall back to a legacy marked/newest maximum."""
+    history = list(history or [])
+    designated = next((item for item in history if item.get('new_record') is True), None)
+    if designated is not None:
+        return designated
+    best, maxima = None, []
+    for item in history or []:
+        value = _profit_number(item.get('Summary', {}).get('TotalProfit'))
+        if value is None:
+            continue
+        if best is None or value > best:
+            best, maxima = value, [item]
+        elif value == best:
+            maxima.append(item)
+    return next((item for item in maxima if item.get('marked')), maxima[0] if maxima else None)
+
+
+def comparison_baseline(history, created_at=None):
+    """A current record compares to its predecessor; other runs compare to it."""
+    history = list(history or [])
+    selected = next((item for item in history if created_at is not None and item.get('created_at') == created_at), None)
+    if selected is not None:
+        history = [item for item in history if item.get('mode', 'short') == selected.get('mode', 'short')]
+    record = record_baseline(history)
+    if record is None or created_at is None or record.get('created_at') != created_at:
+        return record
+    previous = record.get('previous_record')
+    if (isinstance(previous, dict) and previous.get('mode', 'short') == record.get('mode', 'short')
+            and _profit_number(previous.get('Summary', {}).get('TotalProfit')) is not None):
+        return previous
+    # Older snapshots have no lineage. Infer the previous maximum using only
+    # retained runs older than this record, never the immediately preceding run.
+    index = next(index for index, item in enumerate(history) if item is record)
+    return record_baseline(history[index+1:])
+
+
+def _profit_number(value):
+    try:
+        value = Decimal(str(value).replace(',', ''))
+        return value if value.is_finite() else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
 
 def is_highest_profit(summary, history):
     """Highlight a maximum within the supplied history scope; ignore missing values."""
-    def number(value):
-        try:
-            value = Decimal(str(value).replace(',', ''))
-            return value if value.is_finite() else None
-        except (InvalidOperation, ValueError, TypeError):
-            return None
-    current = number(summary.get('TotalProfit'))
-    profits = [number(item.get('Summary', {}).get('TotalProfit')) for item in history or []]
+    current = _profit_number(summary.get('TotalProfit'))
+    profits = [_profit_number(item.get('Summary', {}).get('TotalProfit')) for item in history or []]
     profits = [value for value in profits if value is not None]
     return current is not None and bool(profits) and current >= max(profits)
 
 
-def summary_changes(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
-    """Numeric direction at displayed precision; unavailable baselines stay neutral."""
-    keys = ['TotalProfit', 'WinRate', 'ProfitRatio', 'TotalTrade', 'LossBelowThreshold', 'DrawdownEpisodes']
+def meets_benchmark(summary, benchmark):
+    """Compare a new result to the current designation, regardless of its source."""
+    current = _profit_number(summary.get('TotalProfit'))
+    previous = _profit_number(benchmark.get('Summary', {}).get('TotalProfit')) if benchmark else None
+    return current is not None and (previous is None or current >= previous)
+
+
+def summary_deltas(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+    """Differences at displayed precision, including risk counts at current thresholds."""
     current = {**summary, **risk_counts(records, loss_threshold_pct, drawdown_threshold_pct)}
     baseline = ({**previous.get('Summary', {}),
                  **risk_counts(previous.get('Records'), loss_threshold_pct, drawdown_threshold_pct)} if previous else {})
-    changes = dict.fromkeys(keys, 0)
-    for key in keys:
+    differences = dict.fromkeys(SUMMARY_KEYS)
+    for key in SUMMARY_KEYS:
         precision = Decimal('.01') if key in ('WinRate', 'ProfitRatio') else Decimal('1')
         try:
             now = Decimal(str(current.get(key)).replace(',', ''))
             before = Decimal(str(baseline.get(key)).replace(',', ''))
             if now.is_finite() and before.is_finite():
                 now, before = now.quantize(precision), before.quantize(precision)
-                changes[key] = int(now > before)-int(now < before)
+                differences[key] = now-before
         except (InvalidOperation, ValueError, TypeError):
             pass
-    return changes
+    return differences
+
+
+def summary_changes(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+    """Numeric direction at displayed precision; unavailable baselines stay neutral."""
+    deltas = summary_deltas(summary, records, previous, loss_threshold_pct, drawdown_threshold_pct)
+    return {key: (int(value > 0)-int(value < 0) if value is not None else 0) for key, value in deltas.items()}
 
 
 def risk_counts(records, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):

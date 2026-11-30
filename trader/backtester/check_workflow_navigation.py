@@ -14,16 +14,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from data import save_snapshot
 
 
-def select_row(page, prefix, predicate=None):
+def select_row(page, prefix, predicate=None, wire=False):
     component = next(e for e in page.get('component_instance') if e.proto.id.split('-')[-1] == prefix or prefix in e.proto.id)
     args = json.loads(component.proto.json_args)
     payload = json.loads(args['payload'])
     rows = [] if predicate is None else [next(i for i, r in enumerate(payload['data']) if predicate(dict(zip(payload['columns'], r))))]
     key = next(key for key in page.session_state.filtered_state if component.proto.id.endswith(key))
     import uuid
-    page.session_state[key] = dict(revision=args['revision'], event_id=uuid.uuid4().hex,
-                                   selection_session=args.get('selection_session'), selection=dict(rows=rows, columns=[]))
-    page.run()
+    event = dict(revision=args['revision'], event_id=uuid.uuid4().hex,
+                 selection_session=args.get('selection_session'), selection=dict(rows=rows, columns=[]))
+    if wire:
+        states = page._tree.get_widget_states()
+        states.widgets.add(id=component.proto.id,json_value=json.dumps(event))
+        page._run(states)
+    else:
+        page.session_state[key] = event
+        page.run()
 
 
 def widget(page, kind, label):
@@ -428,6 +434,32 @@ if st.radio('page',['chart','other'])=='chart':
         self.assertTrue((path.parent/best['bars_file']).is_file())
         self.assertEqual(len(list(path.with_suffix('.kbars').glob('*.pkl'))),3)
 
+    def test_bulk_clear_keeps_manual_benchmark_even_when_profit_is_lower(self):
+        from data import clear_history_except_best, load_snapshot, history_for_mode, set_history_record
+        from result_statistics import record_baseline
+        tester = SimpleNamespace(KBars_short={'1T':self.frame}, KBars_long={'1T':self.frame})
+        for mode, other in [('short', 'long'), ('long', 'short')]:
+            with self.subTest(mode=mode):
+                path = self.folder/(mode+'-manual.pkl')
+                for index, (run_mode, profit) in enumerate([(mode, 500), (mode, 100), (other, 900), (mode, 600)]):
+                    save_snapshot(tester, {'Summary': {'TotalProfit': profit}, 'Records':pd.DataFrame({'profit':[profit]})},
+                                  path, mode=run_mode, bars_key='manual'+str(index), history_limit=100)
+                before = load_snapshot(path, include_bars=False)
+                benchmark = next(item for item in history_for_mode(before, mode) if item['Summary']['TotalProfit']==100)
+                other_ids = [item['created_at'] for item in history_for_mode(before, other)]
+                set_history_record(path, benchmark['created_at'])
+                result = clear_history_except_best(path, mode)
+                self.assertEqual(result, {'removed':2, 'retained_id':benchmark['created_at']})
+                after = load_snapshot(path, include_bars=False)
+                kept = history_for_mode(after, mode)
+                self.assertEqual(len(kept), 1)
+                self.assertEqual(kept[0]['created_at'], benchmark['created_at'])
+                self.assertEqual(kept[0]['Records'].profit.tolist(), [100])
+                self.assertTrue(kept[0]['new_record'])
+                self.assertEqual(record_baseline(kept)['created_at'], benchmark['created_at'])
+                self.assertTrue((path.parent/kept[0]['bars_file']).is_file())
+                self.assertEqual([item['created_at'] for item in history_for_mode(after, other)], other_ids)
+
     def test_indicator_choices_survive_selection_schema_navigation_and_reopening(self):
         from preferences import save_source_paths
         from workspace import STRATEGY_CLASSES
@@ -483,7 +515,8 @@ if st.radio('page',['chart','other'])=='chart':
         path = self.folder/'snapshot.pkl'
         save_snapshot(SimpleNamespace(KBars_long={'1T':self.frame},KBars_short={'1T':self.frame}),
                       {'Summary': {}, 'Records': records}, path, mode='short')
-        page = AppTest.from_file(str(Path(__file__).with_name('app.py')))
+        app = str(Path(__file__).with_name('app.py'))
+        page = self.app(f"import streamlit as st\nimport runpy\nst.session_state['_script_starts']=st.session_state.get('_script_starts',0)+1\nrunpy.run_path({app!r},run_name='__main__')\n")
         page.session_state['snapshot_path'] = str(path)
         page.session_state['topic'] = '年度／月份與條件統計'
         page.run()
@@ -495,7 +528,9 @@ if st.radio('page',['chart','other'])=='chart':
         select_row(page, 'monthly_statistics-', lambda row: row['month'] == 2)
         self.assertEqual(page.session_state['_condition_period'], (2026, 2))
         widget(page, 'radio', '條件類型').set_value('加碼').run()
-        select_row(page, 'reason_statistics-', lambda row: row['open_reason'] == '加碼 - c1')
+        before = page.session_state['_script_starts']
+        select_row(page, 'reason_statistics-', lambda row: row['open_reason'] == '加碼 - c1', wire=True)
+        self.assertEqual(page.session_state['_script_starts']-before,1)
         self.assertFalse(page.exception)
         self.assertEqual(page.session_state['topic'], '交易與 KBar 分析')
         table = next(e for e in page.get('component_instance') if 'trades-' in e.proto.id)
