@@ -1108,7 +1108,7 @@ class FuturesBackTester:
         self.created_features = KBars_short[primary_short].columns.to_list()
         self.created_feature_key = feature_key
 
-    def simulate_trades(self, config, mode):
+    def simulate_trades(self, config, mode, window=None):
         started = time.perf_counter()
         config = config(self.account_name, config.name, backtest=True)
         position = Position(self.account_name, config.name, backtest=True)
@@ -1122,9 +1122,35 @@ class FuturesBackTester:
             return pd.DataFrame(Position(self.account_name, config.name).exits)
 
         trade_mode = 'short' if mode == 'short' else 'long'
-        trades = self.trades_by_mode.get(trade_mode, self.trades_long).copy()
+        trades = self.trades_by_mode.get(trade_mode, self.trades_long)
         kbar_context = self.kbar_context.get(trade_mode, [])
+        if window is not None:
+            start, stop = window
+            def local_timestamp(value):
+                timestamp = pd.Timestamp(value)
+                if timestamp.tzinfo is not None:
+                    return timestamp.tz_convert('Asia/Taipei').tz_localize(None)
+                return timestamp
+
+            indices = [i for i, trade in enumerate(trades)
+                       if start <= local_timestamp(trade['Time']) <= local_timestamp(trade['tTime']) <= stop]
+            trades = trades[indices]
+            if kbar_context:
+                kbar_context = [kbar_context[i] for i in indices]
+        else:
+            trades = trades.copy()
         use_kwargs = bool(kbar_context)
+        position_events = []
+        last_seen = {}
+        max_qty = {str(key): int(value) for key, value in (getattr(config, 'max_qty', {}) or {}).items()
+                   if isinstance(value, (int, float, np.integer, np.floating))
+                   and np.isfinite(value) and value >= 0 and value == int(value)}
+
+        def record_position(data, before):
+            name = data['name']
+            after = position.total_qty.get(name, 0)
+            if after != before:
+                position_events.append((data['timestamp'], str(name), int(after - before)))
 
         for i, trade in enumerate(tqdm(trades)):
             trade_kwargs = dict(kbar_context[i]) if use_kwargs else {}
@@ -1140,6 +1166,8 @@ class FuturesBackTester:
                 'timestamp': trade['tTime'],
                 'price': price
             }
+            if window is not None:
+                last_seen[name] = data
             # 建倉邏輯
             if not position.is_open(name):
                 if config.examineOpen(trade, **trade_kwargs):
@@ -1148,6 +1176,7 @@ class FuturesBackTester:
                         'reason': f'建倉 - {config.reasons.open}'
                     })
                     config.avg_cost = position.open(data)
+                    record_position(data, 0)
                     continue
 
             else:
@@ -1167,43 +1196,61 @@ class FuturesBackTester:
                             'reason': f'加碼 - {config.reasons.raise_position}'
                         })
                         config.avg_cost = position.open(data)
+                        record_position(data, total_qty)
                         continue
 
                 # 平倉邏輯
                 if config.stop_loss(trade, position.entries, **trade_kwargs):
+                    before = position.total_qty.get(name, 0)
                     data.update({
                         'quantity': config.stop_loss_qty,
                         'reason': f'停損 - {config.reasons.stop_loss}'
                     })
                     config.avg_cost = position.close(data)
+                    record_position(data, before)
                 elif config.stop_profit(trade, position.entries, **trade_kwargs):
+                    before = position.total_qty.get(name, 0)
                     data.update({
                         'quantity': config.stop_profit_qty,
                         'reason': f'停利 - {config.reasons.stop_profit}'
                     })
                     config.avg_cost = position.close(data)
+                    record_position(data, before)
 
-        if position.entries:
-            data.update({
-                'quantity': sum(e['quantity'] for e in position.entries),
-                'reason': '回測結束'
-            })
+        if window is None and position.entries:
+            before = position.total_qty.get(data['name'], 0)
+            data.update({'quantity': sum(e['quantity'] for e in position.entries), 'reason': '回測結束'})
             config.avg_cost = position.close(data)
+            record_position(data, before)
+        elif window is not None:
+            # Validation windows reset positions, closing each product on its last bar.
+            for name, tick in last_seen.items():
+                quantity = position.total_qty.get(name, 0)
+                if quantity > 0:
+                    data = {**tick, 'quantity': quantity, 'reason': '回測結束'}
+                    config.avg_cost = position.close(data)
+                    record_position(data, quantity)
 
-        return (
-            pd.DataFrame(position.exits)
-            .rename(columns={'reason': 'close_reason'})
-        )
+        records = pd.DataFrame(position.exits).rename(columns={'reason': 'close_reason'})
+        parameters = {key: value.item() if isinstance(value, np.generic) else value
+                      for key in ('mode', 'open_qty', 'raise_qty', 'raiseQuota', 'stop_loss_qty', 'stop_profit_qty')
+                      if isinstance(value := getattr(config, key, None), (str, int, float, bool, np.generic))}
+        records.attrs['position_metadata'] = {'events': position_events, 'max_qty': max_qty,
+                                              'parameters': parameters,
+                                              'open_at_end': any(qty > 0 for qty in position.total_qty.values())}
+        return records
 
-    def run(self, config=None, mode='short'):
+    def run(self, config=None, mode='short', window=None):
 
         self._prepare_features(config)
 
-        trades = self.simulate_trades(config, mode)
+        trades = self.simulate_trades(config, mode) if window is None else self.simulate_trades(config, mode, window)
+        position_metadata = trades.attrs.pop('position_metadata', {})
+        position_metadata['primary_scale'] = getattr(self, 'primary_scale_by_mode', {}).get(mode)
 
         if trades.empty:
             trades['drawdown'] = pd.Series(index=trades.index, dtype=float)
-            return {'Summary': {}, 'Records': trades}
+            return {'Summary': {}, 'Records': trades, 'PositionMetadata': position_metadata}
 
         trades = trades.sort_values('close_time', kind='stable').copy()
         trades['duration'] = (
@@ -1222,5 +1269,5 @@ class FuturesBackTester:
         return {
             'Predictions': self._get_predictions(mode),
             'Summary': compute_profits(trades),
-            'Records': trades
+            'Records': trades, 'PositionMetadata': position_metadata,
         }

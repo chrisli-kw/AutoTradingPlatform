@@ -34,8 +34,9 @@ def _references(node):
     return visit(table)
 
 
-def strategy_tree(path):
-    source, _, _, _ = read_workspace(path)
+def strategy_tree(path, source=None):
+    if source is None:
+        source, _, _, _ = read_workspace(path)
     tree = ast.parse(source, filename=str(path))
     bindings = {}
     selected = set()

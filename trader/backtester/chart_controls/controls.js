@@ -5,10 +5,10 @@
 
 let cleanup=()=>{},activeKey=null,refreshCurrent=()=>{};
 const send=(type,extra={})=>parent.postMessage({isStreamlitMessage:true,type,...extra},'*');
-function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
+function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=true){
   const host=window.frameElement,hostCard=host?.closest('.st-key-'+key);
   if(!host?.isConnected||!hostCard||hostCard.getBoundingClientRect().width===0){cleanup();activeKey=null;return;}
-  const identity=key+':'+revision+':'+syncGroup+':'+reorderKeys.join(',');
+  const identity=key+':'+revision+':'+syncGroup+':'+reorderKeys.join(',')+':'+allowExpand;
   if(activeKey===identity){refreshCurrent();return;}
   cleanup();
   activeKey=identity;
@@ -85,8 +85,13 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
   }
   function move(event){lastPoint={x:event.clientX,y:event.clientY};if(!raf)raf=win.requestAnimationFrame(draw);}
   function placeExpandIcon(){
-    if(expanded||!card||!plot||!expandZone)return;
+    if(expanded||!card||!plot)return;
     const border=(plot.closest('.stPlotlyChart')||plot).getBoundingClientRect();
+    if(gripZone){
+      gripZone.style.top=(border.top-card.getBoundingClientRect().top)+'px';
+      gripZone.style.height=border.height+'px';gripZone.style.bottom='auto';
+    }
+    if(!expandZone)return;
     // Anchor below the actual chart border, independent of Streamlit's footer spacing.
     expandZone.style.top=Math.round(border.bottom-card.getBoundingClientRect().top+20)+'px';
     expandZone.style.bottom='auto';
@@ -169,6 +174,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
   function finishDrag(commit){
     if(dragFrame)win.cancelAnimationFrame(dragFrame);dragFrame=0;
     const state=dragState;dragState=null;dragLine?.remove();dragLine=null;dragShield?.remove();dragShield=null;card?.classList.remove('studio-chart-reordering');
+    state?.grip?.blur();
     if(commit&&state?.moved&&state.target)emitMove(state.target,state.before);
   }
   function startWindowResize(event,edge){
@@ -200,6 +206,8 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
     card.querySelectorAll('.studio-chart-toolbar,.studio-chart-expand-zone,.studio-chart-grip-zone,[data-chart-resize-edge],[data-window-resize]').forEach(node=>node.remove());
     plot.querySelectorAll('.studio-chart-crosshair').forEach(node=>node.remove());
     card.style.position='relative';card.dataset.chartExpanded='false';
+    card.dataset.chartCustomExpand=String(allowExpand);
+    card.dataset.chartReorderable=String(reorderKeys.includes(key));
     toolbar=doc.createElement('div');toolbar.className='studio-chart-toolbar';toolbar.style.cssText=scaleStyle('display:flex;align-items:center;gap:8px;justify-content:flex-end;min-height:34px;padding:2px 8px;touch-action:none;');
     windowTitle=doc.createElement('span');windowTitle.textContent='拖曳移動／四邊或右下角調整大小';windowTitle.style.cssText=scaleStyle('font:12px system-ui;color:var(--studio-muted);margin-right:auto');windowTitle.hidden=true;toolbar.append(windowTitle);
     maximize=doc.createElement('button');maximize.type='button';maximize.textContent='最大化／還原';maximize.dataset.chartMaximize=key;maximize.hidden=true;
@@ -221,7 +229,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
       handle.style.cssText=scaleStyle('position:absolute;z-index:20;touch-action:none;')+({n:'top:0;left:8px;right:8px;height:8px;cursor:ns-resize',s:'bottom:0;left:8px;right:18px;height:8px;cursor:ns-resize',e:'right:0;top:8px;bottom:18px;width:8px;cursor:ew-resize',w:'left:0;top:8px;bottom:8px;width:8px;cursor:ew-resize'}[edge]);
       handle.onpointerdown=event=>startWindowResize(event,edge);card.append(handle);resizeEdges.push(handle);
     }
-    expandZone=doc.createElement('div');expandZone.className='studio-chart-expand-zone';expandZone.append(button);button.onclick=expand;card.append(expandZone);card.prepend(toolbar);
+    if(allowExpand){expandZone=doc.createElement('div');expandZone.className='studio-chart-expand-zone';expandZone.append(button);button.onclick=expand;card.append(expandZone);}card.prepend(toolbar);
     if(reorderKeys.includes(key)){
       gripZone=doc.createElement('div');gripZone.className='studio-chart-grip-zone';
       const grip=doc.createElement('button');grip.type='button';grip.dataset.chartReorder=key;grip.setAttribute('aria-label','拖曳調整圖表順序');grip.title='上下拖曳調整順序；也可使用鍵盤上下鍵';
@@ -229,7 +237,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
       grip.onkeydown=event=>{if(['ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();const direction=event.key==='ArrowUp'?-1:1,target=reorderKeys[reorderKeys.indexOf(key)+direction];if(target)emitMove(target,direction<0);}};
       grip.onpointerdown=event=>{
         if(expanded||event.button!==0)return;event.preventDefault();event.stopPropagation();
-        dragState={start:event.clientY,y:event.clientY,moved:false};dragLine=doc.createElement('div');doc.body.append(dragLine);
+        dragState={start:event.clientY,y:event.clientY,moved:false,grip};dragLine=doc.createElement('div');doc.body.append(dragLine);
         dragShield=doc.createElement('div');dragShield.dataset.chartDragShield=key;dragShield.style.cssText='position:fixed;inset:0;z-index:2147483647;cursor:grabbing;touch-action:none;background:transparent';doc.body.append(dragShield);
         dragShield.onpointermove=event=>{if(!dragState)return;dragState.y=event.clientY;dragState.moved ||= Math.abs(event.clientY-dragState.start)>5;if(dragState.moved)card.classList.add('studio-chart-reordering');updateDrag();};
         dragShield.onpointerup=()=>finishDrag(true);dragShield.onpointercancel=()=>finishDrag(false);
@@ -264,7 +272,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
   owners.set(key,owner);
   bind();
 }
-window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys,event.data.args.workspace);send('streamlit:setFrameHeight',{height:0});}});
+window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys,event.data.args.workspace,event.data.args.allow_expand!==false);send('streamlit:setFrameHeight',{height:0});}});
 window.addEventListener('pagehide',()=>cleanup());
 send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:0});
 })();

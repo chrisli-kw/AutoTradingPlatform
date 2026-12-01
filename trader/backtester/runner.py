@@ -113,7 +113,7 @@ class WorkspaceSession:
         self.prepared_cache = prepared_cache
         self.persist_features = prepared_cache is not None or (not self.legacy_workspace and engine_factory is None)
 
-    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None):
+    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None, validation=None):
         def report(**event):
             if cancel_requested is not None and cancel_requested():
                 raise CancelledError('回測已停止，已完成的特徵快取保留')
@@ -126,8 +126,22 @@ class WorkspaceSession:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         workspace = Path(workspace).resolve()
-        plan = legacy_workspace_plan if self.legacy_workspace else workspace_plan
-        setup, run, strategy, setup_path = plan(workspace, mode, self.setup_workspace)
+        if mode is not None and mode not in ('short', 'long'):
+            raise ValueError('mode must be short or long')
+        version = None
+        if self.legacy_workspace:
+            setup, run, strategy, setup_path = legacy_workspace_plan(workspace, mode, self.setup_workspace)
+        else:
+            source, _, digest, classes = read_workspace(workspace)
+            strategy = strategy_tree(workspace, source)
+            setup_path = engine_runtime.SETTINGS_PATH
+            version = {'sha256': digest, 'classes': classes, 'source': ast.unparse(strategy)}
+        if validation is not None:
+            if version is None:
+                raise ValueError('樣本外驗證需要五區塊策略腳本')
+            from validation import run_validation
+            return run_validation(workspace, version, mode or 'short', validation, self.engine_factory,
+                                  engine_runtime.load_settings(), report)
         # Dataset/features stay frozen for this workspace until explicit initialization.
         signature = str(workspace) if self.legacy_workspace else 'runtime:'+str(engine_runtime.SETTINGS_PATH.resolve())
         cache = self.prepared_cache
@@ -215,7 +229,9 @@ class WorkspaceSession:
                                  mode=namespace.get('mode', 'short'), bars_key=self.bars_key, history_limit=history_limit,
                                  metadata={'workspace': str(workspace), 'fresh_data': fresh_data,
                                            'setup_workspace': str(setup_path),
-                                           'engine_settings': self.settings,
+                                           'engine_settings': self.settings, 'strategy_version': version,
+                                           'effective_period': {key: str(getattr(engine, key, '') or '')
+                                                                for key in ('start_date', 'end_date')},
                                            'reused_features': reuse, 'timings': dict(timings)})
             timings['snapshot_save'] = time.perf_counter()-saving
             timings['worker_total'] = time.perf_counter()-started

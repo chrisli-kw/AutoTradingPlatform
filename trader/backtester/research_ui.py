@@ -51,7 +51,8 @@ def thin(frame, limit=5000):
 def themed_chart(figure, appearance, original):
     """Switch palettes without recomputing full-data statistics."""
     chart = go.Figure(figure)
-    before, after = palette(original), palette(appearance)
+    before = original if isinstance(original, dict) else palette(original)
+    after = palette(appearance)
     replacements = {before[key]: after[key] for key in ('accent', 'surface', 'down', 'up')}
     for trace in chart.data:
         for component in ('marker', 'line'):
@@ -82,6 +83,7 @@ def compute(bars, records, selected, config):
     table = lambda title, data: result['tables'].append((title, data))
     figure = lambda title, data: result['figures'].append((title, data))
     colors = palette(config['appearance'])
+    result['appearance'] = colors
     color = colors['accent']
     line = go.Figure(go.Scattergl(x=thin(bars).Time, y=finite(thin(bars)[field]), name=field,
                                  mode='lines', connectgaps=False, line=dict(color=color)))

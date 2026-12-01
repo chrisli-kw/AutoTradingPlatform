@@ -12,6 +12,24 @@ import preferences
 
 
 class MemoryChecks(unittest.TestCase):
+    def test_performance_layout_version_bypasses_an_existing_old_chart_cache(self):
+        import pandas as pd
+        import performance_panels as panels
+        prices = pd.DataFrame(dict(open=[100.,101.], high=[102.,103.], low=[99.,100.], close=[101.,102.]),
+                              index=pd.date_range('2026-01-01', periods=2))
+        panels.price_panel.clear()
+        try:
+            with patch.object(panels, '_style', return_value={'layout': {'margin': {'t': 18}}}):
+                old = panels.price_panel('cached-layout-fixture', 'light', 'warm', prices, layout_version=1)
+            self.assertEqual(old['layout']['margin']['t'], 18)
+            retained = panels.price_panel('cached-layout-fixture', 'light', 'warm', prices, layout_version=1)
+            self.assertEqual(retained['layout']['margin']['t'], 18)
+            updated = panels.price_panel('cached-layout-fixture', 'light', 'warm', prices,
+                                         layout_version=panels.PERFORMANCE_LAYOUT_VERSION)
+            self.assertEqual(updated['layout']['margin']['t'], 64)
+        finally:
+            panels.price_panel.clear()
+
     def test_all_widget_types_survive_navigation_and_new_session(self):
         script = '''
 import streamlit as st

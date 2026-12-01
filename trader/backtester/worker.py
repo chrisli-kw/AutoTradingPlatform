@@ -29,7 +29,7 @@ def stop_process(process):
 
 
 class BacktestWorker:
-    protocol_version = 12
+    protocol_version = 13
 
     def __init__(self, legacy_workspace=False):
         self.legacy_workspace = legacy_workspace
@@ -105,7 +105,7 @@ class BacktestWorker:
 
         Thread(target=read_responses, daemon=True).start()
 
-    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5):
+    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5, validation=None):
         with self.lock:
             self._drain_cancelled(timeout, progress)
             # A forced reload restarts imports too, rather than retaining stale modules.
@@ -116,6 +116,8 @@ class BacktestWorker:
             request = dict(workspace=str(workspace), output=str(output), mode=mode,
                            log_path=str(log_path), fresh_data=fresh_data, history_limit=history_limit,
                            legacy_workspace=self.legacy_workspace, cancel_path=str(self.cancel_path))
+            if validation is not None:
+                request['validation'] = validation
             try:
                 self.process.stdin.write(json.dumps(request)+'\n')
                 self.process.stdin.flush()

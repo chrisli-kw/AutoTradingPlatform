@@ -105,6 +105,32 @@
   let progressObserver=null,progressRoot=null,progressFrame=0;
   let externalFloating=false,floatingTabs=null;
   let preferredHeight=null;
+  const inlineTabs=document.createElement('nav');inlineTabs.id='editor-tab-control';
+  inlineTabs.setAttribute('role','tablist');inlineTabs.setAttribute('aria-label','策略區塊');
+  document.getElementById('label').after(inlineTabs);
+  for(const name of ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']){
+    const button=document.createElement('button');button.type='button';button.textContent=name;
+    button.dataset.inlineEditorTab=name;button.setAttribute('role','tab');button.setAttribute('aria-selected','false');
+    button.onclick=()=>{
+      saveHistory();
+      const target=Array.from(parent.document.querySelectorAll('.st-key-strategy_tabs button[role=tab]')).find(tab=>tab.textContent.trim()===name);
+      target?.click();
+    };
+    button.onkeydown=event=>{
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      const tabs=Array.from(inlineTabs.querySelectorAll('button')),index=tabs.indexOf(button);
+      const next=tabs[event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length];
+      next.click();
+      parent.requestAnimationFrame(()=>{
+        for(const frame of parent.document.querySelectorAll('iframe')){
+          if(frame.getBoundingClientRect().width>0&&frame.contentWindow.__backtestEditorId)
+            frame.contentDocument.querySelector('[data-inline-editor-tab="'+next.dataset.inlineEditorTab+'"]')?.focus({preventScroll:true});
+        }
+      });
+    };
+    inlineTabs.append(button);
+  }
   const unifiedScroll=window.createBacktestUnifiedScroll({editor,
     floating:()=>!!(document.fullscreenElement||overlayFrame||externalFloating),expand,scaleStyle,
     canReveal:()=>!syncing&&!restoringView});
@@ -376,12 +402,13 @@
     const {args, theme} = event.data;
     const scale=args.ui_scale || 1;
     baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');
-    editor.setFontSize(14*scale);
+    editor.setFontSize(args.font_size || 14*scale);
     if(preferredHeight===null){try{preferredHeight=Number(parent.localStorage.getItem('backtester-height:'+args.editor_id)||parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}
     height = preferredHeight || args.height || 500;
     window.__backtestEditorSavedCode=args.saved_source ?? args.code ?? '';
     window.__backtestEditorId=args.editor_id;
     document.getElementById('label').textContent = args.label || 'Python';
+    inlineTabs.querySelectorAll('button').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.inlineEditorTab===args.label)));
     const dark = args.appearance ? args.appearance === 'oled'
       : (theme ? theme.base === 'dark' || /^#0|^#1|^#2/i.test(theme.backgroundColor || '') : true);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';

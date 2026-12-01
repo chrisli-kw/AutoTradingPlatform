@@ -58,7 +58,9 @@ def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', meta
                 elif previous.get('version') == 1:
                     for key in ('KBars_long', 'KBars_short'):
                         item.setdefault(key, previous.get(key, {}))
-    payload['metadata'] = metadata or {}
+    payload['metadata'] = dict(metadata or {})
+    if isinstance(results.get('PositionMetadata'), dict):
+        payload['metadata']['positions'] = results['PositionMetadata']
     candidates = [{'created_at': payload['created_at'], 'mode': mode,
                            'Summary': dict(results['Summary']), 'Records': results['Records'],
                            'metadata': payload['metadata']}, *history]
@@ -282,7 +284,7 @@ def select_result(payload, created_at=None, mode=None):
     if chosen is None:
         return {**payload, 'history_available': True}
     selected = {key: value for key, value in payload.items()
-                if key not in ('KBars_long', 'KBars_short', 'bars_file', 'Records', 'marked', 'marked_at')}
+                if key not in ('KBars_long', 'KBars_short', 'bars_file', 'Records', 'metadata', 'marked', 'marked_at')}
     selected.update(chosen)
     selected['history_available'] = isinstance(chosen.get('Records'), pd.DataFrame)
     selected.setdefault('Records', pd.DataFrame())
@@ -408,6 +410,14 @@ def indicator_snapshot(frame, trade):
                                   if str(c).lower() in ('open', 'high', 'low', 'close', 'volume')})
 
 
+def format_candle_hover(figure):
+    """Keep the unified date and OHLC values without the trace name."""
+    for trace in figure.select_traces(selector=dict(type='candlestick')):
+        trace.update(hoverinfo='x+y', xhoverformat='%Y %b %d')
+        figure.layout['xaxis' + (trace.xaxis or 'x')[1:]].hoverformat = '%Y %b %d'
+    return figure
+
+
 def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_gaps=None):
     trades = trade_records(trade)
     indicators = [c for c in indicators if c in frame.columns]
@@ -482,4 +492,4 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
     figure.update_layout(height=600+170*(count-1), margin=dict(l=25, r=25, t=40, b=30),
                          hovermode='x unified', template='plotly_dark', showlegend=False)
     figure.update_xaxes(rangeslider_visible=False, showspikes=False, showticklabels=True, ticks='outside', automargin=True)
-    return figure
+    return format_candle_hover(figure)

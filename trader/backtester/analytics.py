@@ -132,6 +132,11 @@ def split_performance_chart(figure):
 def render_analytics(records, data, section='performance'):
     import streamlit as st
 
+    if section == 'performance':
+        if records.empty:
+            st.info('本次沒有成交明細。持倉分析仍可顯示有資料的時段。')
+        from performance_panels import render_performance
+        return render_performance(records, data)
     if records.empty:
         st.info('本次沒有交易，尚無績效統計。')
         return
@@ -139,6 +144,3 @@ def render_analytics(records, data, section='performance'):
     if section in ('period', 'reason'):
         from statistics_ui import render_period, render_reasons
         return render_period(frame, data) if section == 'period' else render_reasons(frame)
-    if section == 'performance':
-        from performance_panels import render_performance
-        render_performance(records, data)

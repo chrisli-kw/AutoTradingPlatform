@@ -4,10 +4,57 @@ import re
 UI_SCALE = 1.1
 
 
-def scale_css(css):
+def scale_css(css, scale=UI_SCALE):
     """Scale fixed UI dimensions while retaining native browser coordinates."""
     return re.sub(r'(?<![\w#])(-?\d*\.?\d+)px\b',
-                  lambda match: f'{float(match[1])*UI_SCALE:g}px', css)
+                  lambda match: f'{float(match[1])*scale:g}px', css)
+
+
+COLOR_ROLES = {
+    'background': '頁面背景', 'surface': '區塊底色', 'foreground': '主要文字',
+    'muted': '次要文字', 'border': '邊界', 'accent': '強調色',
+}
+DENSITIES = ('compact', 'standard', 'comfortable')
+
+
+def normalize_profile(value):
+    value = value if isinstance(value, dict) else {}
+    colors = value.get('colors')
+    colors = colors if isinstance(colors, dict) else {}
+    profile = {'colors': {}}
+    for mode in ('light', 'oled'):
+        entries = colors.get(mode)
+        profile['colors'][mode] = {
+            key: entries[key].lower() for key in COLOR_ROLES
+            if isinstance(entries, dict) and isinstance(entries.get(key), str)
+            and re.fullmatch(r'#[0-9a-fA-F]{6}', entries[key])
+        }
+    for field, default, lower, upper in [('scale', 110, 90, 130), ('editor_font', 15, 11, 24)]:
+        number = value.get(field)
+        profile[field] = number if type(number) is int and lower <= number <= upper else default
+    density = value.get('density')
+    profile['density'] = density if density in DENSITIES else 'standard'
+    return profile
+
+
+def ui_scale():
+    import streamlit as st
+    return st.session_state.get('studio_profile', {}).get('scale', 110) / 100
+
+
+def color_mix(first, second, fraction):
+    channels = [round(int(first[i:i+2], 16) * (1-fraction) + int(second[i:i+2], 16) * fraction)
+                for i in (1, 3, 5)]
+    return '#' + ''.join(f'{channel:02x}' for channel in channels)
+
+
+def contrast(first, second):
+    def luminance(value):
+        rgb = [int(value[i:i+2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= .04045 else ((c+.055)/1.055)**2.4 for c in rgb]
+        return sum(c*w for c, w in zip(linear, (.2126, .7152, .0722)))
+    low, high = sorted((luminance(first), luminance(second)))
+    return (high+.05)/(low+.05)
 
 
 COLOR_SCHEMES = {'warm': '暖白石墨', 'slate': '清晰藍灰', 'terminal': '精密終端', 'indigo': '柔和紫灰'}
@@ -25,8 +72,16 @@ ALTERNATE_COLORS = {
         'light': ['#f1f0f7','#ffffff','#eeebf6','#2d2844','#625b79','#9b90b6','#ded8eb','#6c6293','#ffffff','#eeebf6','#e2dbee'],
         'oled': ['#000000','#0c0a12','#1a1528','#f0ecfc','#c6bddc','#6b5f86','#332b43','#c0afd9','#22172f','#1a1528','#352a49']}}
 
-def geometry(style):
+def geometry(style, roundness=None):
     radius, button = {'floating': (18, 22), 'crisp': (5, 5), 'inset': (9, 6),
                       'open': (0, 3), 'dock': (12, 6)}.get(style, (18, 22))
-    return {'radius': f'{radius}px', 'button-radius': f'{button}px',
+    def corner(base, maximum):
+        if roundness is None:
+            return f'{base}px'
+        level = max(0, min(100, int(roundness)))
+        if level == 100:
+            return f'{maximum}px'
+        value = base*level/50 if level <= 50 else base+(48-base)*(level-50)/50
+        return f'{value:g}px'
+    return {'radius': corner(radius, 48), 'button-radius': corner(button, 999),
             'shadow': '0 4px 14px color-mix(in srgb,var(--fg) 9%,transparent)' if style == 'floating' else 'none'}

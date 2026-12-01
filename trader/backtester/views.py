@@ -3,9 +3,8 @@ import pandas as pd
 import streamlit as st
 import hashlib
 import uuid
-from data import build_chart, indicator_snapshot, normalize_bars, trade_window, trade_records
-from ui import style_figure, dataframe
-from chart_controls import chart_controls
+from data import indicator_snapshot, normalize_bars, trade_window, trade_records
+from ui import dataframe
 from filters import render_filters, remembered_widget
 from preferences import load_filter_preferences, save_filter_preferences, save_result_selection
 
@@ -234,12 +233,10 @@ def render_kbars(data, selected):
         padding = chart_settings.widget(padding_column.number_input, '價格 Y 軸下方留白（點）', 'padding',
                                          float(default_padding), min_value=0.)
         compress_gaps = chart_settings.widget(settings.checkbox, '壓縮休市時間', 'compress_gaps', True)
-        figure = build_chart(visible, indicators, selected, price_padding=padding, compress_gaps=compress_gaps)
-        style_figure(figure, st.session_state.get('studio_appearance', 'light'))
-        with st.container(key='kbar_figure', border=True):
-            st.plotly_chart(figure, theme=None, use_container_width=True,
-                            key=f'kbar-chart-{source}-{scale}-{selection_key}')
-            chart_controls('kbar_figure', f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{indicators}")
+        from kbar_panels import render_kbar_panels
+        render_kbar_panels(visible, indicators, selected, padding, compress_gaps,
+                          context=f'{source}:{scale}:{name}',
+                          revision=f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{compress_gaps}")
     if selected is not None:
         with st.expander('進出場指標對照', expanded=True):
             st.caption('策略以 tOpen／tTime 成交。訊號列與成交所在列分開呈現；跨週期資料需依原回測可用時間解讀。')
@@ -254,19 +251,18 @@ def render_kbars(data, selected):
             columns = [c for c in ['交易編號', 'Time', 'tTime', 'open', 'close', *indicators] if c in comparison]
             dataframe(comparison[columns], use_container_width=True, key='indicator_compare')
     with st.expander('KBar 原始欄位'):
-        if remembered_widget(st.checkbox, '顯示原始 KBar 預覽', key='kbar_raw_visible'):
-            columns = remembered_widget(st.multiselect, '表格欄位（包含非數值欄位）', schema.columns.tolist(),
-                                     default=['Time', *indicators], key=f'fields-{source}-{scale}')
-            raw = trade_window(frame, trade, int(context)) if trade is not None else trade_window(frame, start=dates[0], end=dates[1])
-            preview = normalize_bars(raw.head(1000))[columns]
-            st.caption('原始資料前 1,000 列；圖表的概覽彙整不會修改原始資料。')
-            dataframe(preview, use_container_width=True, key=f'raw_preview_{source}_{scale}')
-            st.download_button('下載原始預覽 CSV', preview.to_csv(index=False).encode('utf-8-sig'),
-                               'kbars-preview.csv', 'text/csv')
-            csv_token = (data['created_at'], source, scale, filter_token, str(raw.Time.iloc[0]), str(raw.Time.iloc[-1]), tuple(columns))
-            if st.button('產生完整區間 CSV'):
-                export = normalize_bars(raw)[columns].to_csv(index=False).encode('utf-8-sig')
-                st.session_state['kbar_csv'] = (csv_token, export)
-            export = st.session_state.get('kbar_csv')
-            if export and export[0] == csv_token:
-                st.download_button('下載完整區間 CSV', export[1], 'kbars.csv', 'text/csv')
+        columns = remembered_widget(st.multiselect, '表格欄位（包含非數值欄位）', schema.columns.tolist(),
+                                 default=['Time', *indicators], key=f'fields-{source}-{scale}')
+        raw = trade_window(frame, trade, int(context)) if trade is not None else trade_window(frame, start=dates[0], end=dates[1])
+        preview = normalize_bars(raw.head(1000))[columns]
+        st.caption('原始資料前 1,000 列；圖表的概覽彙整不會修改原始資料。')
+        dataframe(preview, use_container_width=True, key=f'raw_preview_{source}_{scale}')
+        st.download_button('下載原始預覽 CSV', preview.to_csv(index=False).encode('utf-8-sig'),
+                           'kbars-preview.csv', 'text/csv')
+        csv_token = (data['created_at'], source, scale, filter_token, str(raw.Time.iloc[0]), str(raw.Time.iloc[-1]), tuple(columns))
+        if st.button('產生完整區間 CSV'):
+            export = normalize_bars(raw)[columns].to_csv(index=False).encode('utf-8-sig')
+            st.session_state['kbar_csv'] = (csv_token, export)
+        export = st.session_state.get('kbar_csv')
+        if export and export[0] == csv_token:
+            st.download_button('下載完整區間 CSV', export[1], 'kbars.csv', 'text/csv')

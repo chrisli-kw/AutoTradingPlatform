@@ -8,12 +8,13 @@ import hashlib
 from threading import RLock
 
 from data import ROOT
-from theme_options import COLOR_SCHEMES, UI_STYLES
+from theme_options import COLOR_SCHEMES, UI_STYLES, normalize_profile
 
 PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
 FILTERS_PATH = ROOT/'runtime'/'backtester'/'filter_preferences.json'
 _LOCK = RLock()
-PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'returns', 'distribution', 'monthly', 'yearly')
+PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'positions', 'equity', 'returns', 'distribution', 'monthly', 'yearly')
+_LEGACY_PANELS = tuple(key for key in PERFORMANCE_PANELS if key not in ('positions', 'equity'))
 
 
 def _load_preferences():
@@ -22,7 +23,15 @@ def _load_preferences():
         result = {key: value for key, value in values.items()
                 if key in ('workspace_path', 'snapshot_path', 'appearance', 'color_scheme', 'ui_style', 'topic') and isinstance(value, str) and value.strip()}
         limit = values.get('history_limit')
+        if 'ui_profile' in values:
+            result['ui_profile'] = normalize_profile(values['ui_profile'])
+        roundness = values.get('roundness')
+        if type(roundness) is int and 0 <= roundness <= 100:
+            result['roundness'] = roundness
         order = values.get('performance_order')
+        if isinstance(order, list) and len(order) == len(_LEGACY_PANELS) and all(isinstance(item, str) for item in order) and set(order) == set(_LEGACY_PANELS):
+            after = order.index('drawdown') + 1
+            order[after:after] = ['positions', 'equity']
         if isinstance(order, list) and len(order) == len(PERFORMANCE_PANELS) and set(order) == set(PERFORMANCE_PANELS):
             result['performance_order'] = order
         if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
@@ -73,7 +82,7 @@ def load_risk_thresholds():
 
 
 def save_application_settings(workspace, snapshot, history_limit, engine_settings, appearance,
-                              loss_threshold_pct=1.5, drawdown_threshold_pct=-10., color_scheme=None, ui_style=None):
+                              loss_threshold_pct=1.5, drawdown_threshold_pct=-10., color_scheme=None, ui_style=None, roundness=None):
     """Save the settings form together; restore engine settings if preferences fail."""
     import engine_runtime
     if isinstance(history_limit, bool) or not isinstance(history_limit, int) or not 1 <= history_limit <= 100:
@@ -83,6 +92,9 @@ def save_application_settings(workspace, snapshot, history_limit, engine_setting
     design = load_design_preferences()
     color_scheme = design['color_scheme'] if color_scheme is None else color_scheme
     ui_style = design['ui_style'] if ui_style is None else ui_style
+    roundness = design['roundness'] if roundness is None else roundness
+    if type(roundness) is not int or not 0 <= roundness <= 100:
+        raise ValueError('圓角程度必須是 0–100 的整數')
     if color_scheme not in COLOR_SCHEMES or ui_style not in UI_STYLES:
         raise ValueError('無效的配色或按鈕／邊界風格')
     if (isinstance(loss_threshold_pct, bool) or not isinstance(loss_threshold_pct, (int, float))
@@ -107,6 +119,7 @@ def save_application_settings(workspace, snapshot, history_limit, engine_setting
             _write_preferences({**_load_preferences(), 'workspace_path': str(workspace), 'snapshot_path': str(snapshot),
                                 'history_limit': history_limit, 'appearance': appearance,
                                 'color_scheme': color_scheme, 'ui_style': ui_style,
+                                'roundness': roundness,
                                 'loss_threshold_pct': float(loss_threshold_pct), 'drawdown_threshold_pct': float(drawdown_threshold_pct)})
         except Exception:
             if changed:
@@ -126,13 +139,34 @@ def load_appearance():
 def load_design_preferences():
     values = _load_preferences()
     return {'color_scheme': values.get('color_scheme') if values.get('color_scheme') in COLOR_SCHEMES else 'warm',
-            'ui_style': values.get('ui_style') if values.get('ui_style') in UI_STYLES else 'floating'}
+            'ui_style': values.get('ui_style') if values.get('ui_style') in UI_STYLES else 'floating',
+            'roundness': values.get('roundness', 50)}
 
 
 def save_appearance(appearance):
     if appearance not in ('light', 'oled'):
         raise ValueError('appearance must be light or oled')
     _update_preferences(appearance=appearance)
+
+
+def save_roundness(value):
+    """Save geometry independently of uncommitted source/engine settings."""
+    if type(value) is not int or not 0 <= value <= 100:
+        raise ValueError('roundness must be an integer from 0 to 100')
+    _update_preferences(roundness=value)
+
+
+def load_ui_profile():
+    return normalize_profile(_load_preferences().get('ui_profile'))
+
+
+def save_ui_appearance(color_scheme, ui_style, roundness, profile):
+    if color_scheme not in COLOR_SCHEMES or ui_style not in UI_STYLES:
+        raise ValueError('無效的外觀設定')
+    if type(roundness) is not int or not 0 <= roundness <= 100:
+        raise ValueError('無效的圓角程度')
+    _update_preferences(color_scheme=color_scheme, ui_style=ui_style,
+                        roundness=roundness, ui_profile=normalize_profile(profile))
 
 
 def save_source_paths(workspace, snapshot):
