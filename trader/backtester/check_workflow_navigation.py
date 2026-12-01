@@ -388,12 +388,11 @@ if st.radio('page',['chart','other'])=='chart':
         self.assertFalse(page.exception)
         self.assertLess(load_performance_order().index('balance'), load_performance_order().index('drawdown'))
         reopened = open_page()
-        with patch('analytics.cached_daily_catalog', side_effect=AssertionError('reopen should default to daily off')):
-            reopened.run()
+        reopened.run()
         self.assertFalse(reopened.exception)
-        self.assertFalse(widget(reopened, 'toggle', '顯示日 K 與均線').value)
+        self.assertTrue(widget(reopened, 'toggle', '顯示日 K 與均線').value)
         self.assertEqual(reopened.session_state['performance_order'], load_performance_order())
-        first = json.loads(reopened.get('plotly_chart')[0].proto.spec)
+        first = json.loads(reopened.get('plotly_chart')[1].proto.spec)
         self.assertTrue(first['data'][0]['name'].endswith('balance'))
         widget(page, 'toggle', '顯示日 K 與均線').set_value(False)
         with patch('analytics.cached_daily_catalog', side_effect=AssertionError('disabled daily cannot load bars')):
@@ -528,6 +527,13 @@ if st.radio('page',['chart','other'])=='chart':
         select_row(page, 'monthly_statistics-', lambda row: row['month'] == 2)
         self.assertEqual(page.session_state['_condition_period'], (2026, 2))
         widget(page, 'radio', '條件類型').set_value('加碼').run()
+        reopened = AppTest.from_file(app)
+        reopened.session_state['snapshot_path'] = str(path)
+        reopened.session_state['topic'] = '年度／月份與條件統計'
+        reopened.run()
+        self.assertFalse(reopened.exception)
+        self.assertEqual(reopened.session_state['_condition_period'], (2026, 2))
+        self.assertEqual(widget(reopened, 'radio', '條件類型').value, '加碼')
         before = page.session_state['_script_starts']
         select_row(page, 'reason_statistics-', lambda row: row['open_reason'] == '加碼 - c1', wire=True)
         self.assertEqual(page.session_state['_script_starts']-before,1)

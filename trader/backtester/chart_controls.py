@@ -6,5 +6,7 @@ _controls = components.declare_component('backtest_chart_controls', path=Path(__
 
 
 def chart_controls(container_key, revision=None, sync_group=None, reorder_keys=None):
+    import streamlit as st
     return _controls(container_key=container_key, revision=revision, sync_group=sync_group,
+                     workspace=st.session_state.get('workspace_path', ''),
                      reorder_keys=reorder_keys or [], key='controls_'+container_key, default=None)

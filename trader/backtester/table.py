@@ -33,6 +33,7 @@ def themed_table(frame, colors, appearance, **options):
             callback(event)
 
     result = _table(payload=payload, revision=revision, appearance=appearance,
+                    state_key=str(st.session_state.get('workspace_path', ''))+':'+str(options.get('state_key', options.get('key', 'table'))),
                     palette={'fg': colors['foreground'], 'surface': colors['surface'],
                              'head': colors['tint'], 'border': colors['border'], 'line': colors['grid'],
                              'accent': colors['accent'], 'hover': colors['soft'], 'selected': colors['selected'],

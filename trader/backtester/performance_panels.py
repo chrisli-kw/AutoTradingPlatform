@@ -15,8 +15,12 @@ TIMELINES = {'price', 'balance', 'drawdown', 'returns'}
 
 
 def daily_enabled():
+    from preferences import load_filter_preferences
+    import hashlib
+    scope = 'view:'+hashlib.sha256(str(st.session_state.get('workspace_path', '')).encode()).hexdigest()
     return bool(st.session_state.get('performance_show_daily',
-                st.session_state.get('_filter_widget_drafts', {}).get('performance_show_daily', False)))
+                st.session_state.get('_filter_widget_drafts', {}).get('performance_show_daily',
+                    load_filter_preferences(scope).get('performance_show_daily', False))))
 
 
 def _style(figure, appearance, color_scheme, height):

@@ -218,7 +218,7 @@ STYLES = """<style>
 .stDialog:has(.st-key-settings_dialog_content)>div,.stDialog:has(.st-key-settings_dialog_content) [role="dialog"]{opacity:1!important;transition:none!important;animation:none!important}
 .stDialog:has(.st-key-settings_dialog_content) button[aria-label="Close"]{color:var(--studio-foreground)!important}
 [role="dialog"]:has(.st-key-settings_dialog_content){position:fixed!important;left:25vw!important;top:25dvh!important;width:50vw!important;max-width:50vw!important;min-width:0!important;height:50dvh!important;max-height:50dvh!important;margin:0!important;transform:none!important;box-sizing:border-box;overflow-y:auto!important;background:var(--studio-surface)!important;color:var(--studio-foreground)!important;border:1px solid var(--studio-border);border-radius:var(--studio-radius)}
-.st-key-settings_footer [data-testid="stFormSubmitButton"] button{width:40%!important;margin-left:auto;display:block}
+.st-key-settings_footer [data-testid="stFormSubmitButton"] button,.st-key-settings_footer .stButton button{width:40%!important;margin-left:auto;display:block}
 [role="dialog"]:has(.st-key-settings_dialog_content)>div{background:var(--studio-surface);color:var(--studio-foreground)}
 .st-key-source_settings .stButton button{padding:0!important;min-height:36px;font-size:20px;border-radius:7px!important}
 .studio-chart-toolbar{display:none!important}
@@ -381,7 +381,7 @@ button[role="tab"] p {color:inherit!important}
 [class*="st-key-filter_actions_"]{display:grid!important;grid-template-columns:28px 28px!important;min-width:62px;width:max-content!important;height:34px!important;min-height:34px!important;gap:6px!important;justify-content:start!important;align-items:center}
 .st-key-chart_range_controls [data-testid="stRadio"] [role="radiogroup"]{min-height:40px;align-items:center}
 .st-key-chart_range_controls [data-testid="stRadio"]{margin:0!important}
-.st-key-research_apply [data-testid="stFormSubmitButton"],[class*="st-key-filter_clear_"] .stButton{display:flex;justify-content:flex-end}
+.st-key-research_apply [data-testid="stFormSubmitButton"],.st-key-research_apply .stButton,[class*="st-key-filter_clear_"] .stButton{display:flex;justify-content:flex-end}
 .st-key-research_apply button,[class*="st-key-filter_clear_"] button{width:75%!important;min-width:105px!important;max-width:180px!important;height:30px!important;min-height:30px!important;padding:0 8px!important;font-size:12px!important;white-space:nowrap}
 .st-key-research_apply button{flex:0 0 auto;width:max-content!important;min-width:156px!important;max-width:none!important;padding:0 14px!important}
 .st-key-research_apply button p{white-space:nowrap}

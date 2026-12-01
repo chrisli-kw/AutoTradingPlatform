@@ -5,7 +5,7 @@
 
 let cleanup=()=>{},activeKey=null,refreshCurrent=()=>{};
 const send=(type,extra={})=>parent.postMessage({isStreamlitMessage:true,type,...extra},'*');
-function install(key,revision,syncGroup,reorderKeys=[]){
+function install(key,revision,syncGroup,reorderKeys=[],workspace=''){
   const host=window.frameElement,hostCard=host?.closest('.st-key-'+key);
   if(!host?.isConnected||!hostCard||hostCard.getBoundingClientRect().width===0){cleanup();activeKey=null;return;}
   const identity=key+':'+revision+':'+syncGroup+':'+reorderKeys.join(',');
@@ -28,6 +28,9 @@ function install(key,revision,syncGroup,reorderKeys=[]){
   let dragState=null,dragLine=null,dragShield=null,dragFrame=0;
   let originalStyle=null,originalHeight=null,raf=0,lastPoint=null,windowObserver=null,maximize=null,windowTitle=null,restoredSize=null,resizeGrip=null;
   let view=null,restoring=false,restoreFrame=0;
+  const viewKey='backtester-chart-view-v1:'+workspace+':'+key+':'+revision;
+  try{const saved=JSON.parse(win.localStorage.getItem(viewKey)||'null');if(Array.isArray(saved)&&saved.length===2)view=saved;}catch(_){}
+  const saveView=()=>{try{win.localStorage.setItem(viewKey,JSON.stringify(view));}catch(_){}};
   let fitFrame=0,fitting=false,expandedPaths=[];
   let lastResizeSize='';
   let resizeEdges=[],resizeShield=null;
@@ -36,7 +39,7 @@ function install(key,revision,syncGroup,reorderKeys=[]){
   function hide(propagate=true){if(svg)svg.style.display='none';lastPoint=null;if(propagate)broadcast('clear');}
   function relayout(event){
     if(restoring)return;
-    if(Object.keys(event).some(key=>/^xaxis\d*\.autorange$/.test(key)&&event[key]===true)){hide();view=null;broadcast('range',null);return;}
+    if(Object.keys(event).some(key=>/^xaxis\d*\.autorange$/.test(key)&&event[key]===true)){hide();view=null;saveView();broadcast('range',null);return;}
     const changed=Object.keys(event).find(key=>/^xaxis\d*\.range/.test(key));
     if(!changed)return;
     hide();
@@ -44,6 +47,7 @@ function install(key,revision,syncGroup,reorderKeys=[]){
     view=Array.isArray(event[axis+'.range'])?event[axis+'.range'].slice():[
       event[axis+'.range[0]']??range[0],event[axis+'.range[1]']??range[1]];
     broadcast('range',view);
+    saveView();
     afterplot();
   }
   function afterplot(){
@@ -192,7 +196,7 @@ function install(key,revision,syncGroup,reorderKeys=[]){
       if(svg&&!doc.contains(svg))plot.append(svg);
       return;
     }
-    detach();card=nextCard;plot=nextPlot;
+    const savedView=view;detach();view=savedView;card=nextCard;plot=nextPlot;
     card.querySelectorAll('.studio-chart-toolbar,.studio-chart-expand-zone,.studio-chart-grip-zone,[data-chart-resize-edge],[data-window-resize]').forEach(node=>node.remove());
     plot.querySelectorAll('.studio-chart-crosshair').forEach(node=>node.remove());
     card.style.position='relative';card.dataset.chartExpanded='false';
@@ -240,14 +244,14 @@ function install(key,revision,syncGroup,reorderKeys=[]){
       const x=axis._offset+axis.d2p(value);
       if(Number.isFinite(x)&&x>=axis._offset&&x<=axis._offset+axis._length)paint(x);else hide(false);
     },range:range=>{
-      if(!plot)return;view=range?range.slice():null;
+      if(!plot)return;view=range?range.slice():null;saveView();
       const update={};Object.keys(plot._fullLayout).filter(name=>/^xaxis\d*$/.test(name)).forEach(name=>{
         update[name+'.autorange']=!range;if(range)update[name+'.range']=range.slice();
       });
       restoring=true;win.Plotly.relayout(plot,update).finally(()=>{restoring=false;});
     }};peers.set(key,peerEntry);}
     plot.addEventListener('pointermove',move);plot.addEventListener('pointerleave',hide);plot.on('plotly_relayout',relayout);plot.on('plotly_afterplot',afterplot);
-    placeExpandIcon();
+    placeExpandIcon();afterplot();
   }
   const keydown=event=>{if(event.key==='Escape'&&dragState){event.preventDefault();finishDrag(false);}else if(event.key==='Escape'&&expanded){event.preventDefault();collapse();}};
   const blur=()=>finishDrag(false);
@@ -260,7 +264,7 @@ function install(key,revision,syncGroup,reorderKeys=[]){
   owners.set(key,owner);
   bind();
 }
-window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys);send('streamlit:setFrameHeight',{height:0});}});
+window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys,event.data.args.workspace);send('streamlit:setFrameHeight',{height:0});}});
 window.addEventListener('pagehide',()=>cleanup());
 send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:0});
 })();

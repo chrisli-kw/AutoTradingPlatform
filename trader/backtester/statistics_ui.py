@@ -5,12 +5,22 @@ import streamlit as st
 from result_statistics import period_statistics, reason_statistics
 from ui import dataframe
 from filters import remembered_widget
+from preferences import load_filter_preferences, save_filter_preferences
+import hashlib
 
 
 def render_period(frame, data):
     identity = (data.get('created_at'), data.get('mode'))
+    scope = 'statistics-period:'+hashlib.sha256((str(st.session_state.get('workspace_path', ''))+str(identity)).encode()).hexdigest()
+    def save_period():
+        save_filter_preferences(scope, {'year': st.session_state.get('_period_year'),
+                                        'period': st.session_state.get('_condition_period')})
     if st.session_state.get('_period_identity') != identity:
-        st.session_state.update(_period_identity=identity, _period_year=None, _condition_period=None,
+        saved = load_filter_preferences(scope)
+        year, period = saved.get('year'), saved.get('period')
+        year = year if type(year) is int else None
+        period = tuple(period) if isinstance(period, list) and len(period) == 2 and period[0] == year else ((year, None) if year else None)
+        st.session_state.update(_period_identity=identity, _period_year=year, _condition_period=period,
                                 _period_epoch=st.session_state.get('_period_epoch', 0)+1)
     year = st.session_state.get('_period_year')
     epoch = st.session_state.get('_period_epoch', 0)
@@ -22,20 +32,24 @@ def render_period(frame, data):
         if rows and 0 <= rows[0] < len(yearly) and pd.notna(yearly.iloc[rows[0]]['year']):
             year = int(yearly.iloc[rows[0]]['year'])
             st.session_state.update(_period_year=year, _condition_period=(year, None))
+            save_period()
             st.rerun()
     else:
         if st.button('← 返回年度統計', key='back_to_years'):
             st.session_state.update(_period_year=None, _condition_period=None, _period_epoch=epoch+1)
+            save_period()
             st.rerun()
         st.caption(f'{year} 年每月統計；點選月份可篩選右側，取消選取則恢復全年。')
         monthly = period_statistics(frame, 'month')
         monthly = monthly.loc[monthly.year == year].sort_values(['month', 'trade_type'])
         event = dataframe(monthly, hide_index=True, use_container_width=True, key=f'monthly_statistics-{year}-{epoch}',
+                          selected_rows=[i for i, month in enumerate(monthly.month) if st.session_state.get('_condition_period') == (year, int(month))],
                           on_select='rerun', selection_mode='single-row')
         rows = event['selection']['rows']
         if rows or event.get('received', False):
             month = int(monthly.iloc[rows[0]]['month']) if rows and 0 <= rows[0] < len(monthly) else None
             st.session_state['_condition_period'] = (year, month)
+            save_period()
     return st.session_state.get('_condition_period')
 
 

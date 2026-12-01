@@ -2,6 +2,8 @@
 import sys
 from pathlib import Path
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -15,6 +17,9 @@ from research_ui import compute, TOOLS
 
 class ResearchTests(unittest.TestCase):
     def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.enterContext(patch('preferences.FILTERS_PATH', Path(directory.name)/'filters.json'))
         n = 600
         times = pd.date_range('2026-01-01 09:00', periods=n, freq='min')
         x = np.arange(n)

@@ -155,6 +155,34 @@ st.markdown(f'<span data-qa-runs="{st.session_state["_qa_runs"]}" hidden></span>
                     await choose('條件值','TX')
                 await apply()
                 print('Research tool:',tool.encode('ascii','backslashreplace').decode(),'rendered')
+            # Research selections must outlive conditional rendering and a new
+            # Streamlit connection; no account or strategy modules are loaded.
+            expected_start = await cdp.evaluate('document.querySelector("input[aria-label=起始時間]").value')
+            async def verify_research_settings():
+                await cdp.wait_for('!!document.querySelector("input[aria-label=起始時間]") && !document.querySelector(".st-key-kbar_figure") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+                await cdp.wait_for('Array.from(document.querySelectorAll("[data-testid=stSelectbox]")).some(e=>e.textContent.includes('+json.dumps(TOOLS[7])+'))')
+                assert await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stMultiSelect]")).some(e=>e.textContent.includes("後續 K 棒數")&&e.textContent.includes("360"))')
+                assert await cdp.evaluate('document.querySelector("input[aria-label=起始時間]").value') == expected_start
+                assert await cdp.evaluate('document.querySelectorAll("[class*=st-key-filter_row_]").length===2')
+                assert await cdp.evaluate('Array.from(document.querySelectorAll("[data-testid=stExpander] details")).find(e=>e.textContent.includes("欄位條件篩選")).open')
+            await radio('走勢與進出場')
+            await cdp.wait_for('!!document.querySelector(".st-key-kbar_figure .js-plotly-plot")')
+            await radio('欄位研究')
+            await verify_research_settings()
+            await cdp.call('Page.reload')
+            await verify_research_settings()
+            old_target=(await cdp.call('Target.getTargetInfo'))['targetInfo']['targetId']
+            new_target=(await cdp.call('Target.createTarget',url='about:blank'))['targetId']
+            pages=json.load(urllib.request.urlopen('http://127.0.0.1:19227/json',timeout=2))
+            fresh=CDP(await websocket_connect(next(p for p in pages if p['id']==new_target)['webSocketDebuggerUrl']))
+            await fresh.call('Page.enable')
+            await fresh.call('Target.closeTarget',targetId=old_target)
+            cdp.socket.close();cdp.socket=fresh.socket;cdp.number=fresh.number
+            await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
+            await cdp.call('Page.navigate',url='http://127.0.0.1:18503')
+            await verify_research_settings()
+            await apply()
+            print('Research persistence: tool, dates, custom 360-bar horizon, combined conditions and section expansion survive navigation, F5 and a genuinely new browser tab')
             await radio('oled')
             await cdp.wait_for('!!document.querySelector("[data-studio-appearance=oled]") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
             await cdp.wait_for('document.querySelector(".st-key-research_timeline .js-plotly-plot")?._fullLayout.paper_bgcolor==="#0d0c09"')

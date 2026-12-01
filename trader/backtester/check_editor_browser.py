@@ -199,6 +199,31 @@ class CDP:
         print('Independent wheel scrolling:',layout,'left / right / boundary containment passed')
 
 
+async def check_ui_presentation_memory(cdp):
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?table_rows=260')
+    table='document.querySelector("iframe").contentDocument'
+    await cdp.wait_for('!!'+table+'?.querySelector("tbody tr")')
+    await cdp.evaluate('(()=>{const d='+table+';d.querySelector("th button").click();d.querySelector("th button").click();const s=d.getElementById("page-size");s.value="100";s.dispatchEvent(new Event("change"));d.getElementById("last").click()})()')
+    await cdp.wait_for(table+'.getElementById("page").textContent==="3 / 3"')
+    expected = await cdp.evaluate(table+'.querySelector("tbody td").textContent')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!'+table+'?.querySelector("tbody tr") && '+table+'.getElementById("page").textContent==="3 / 3"')
+    assert await cdp.evaluate(table+'.getElementById("page-size").value') == '100'
+    assert await cdp.evaluate(table+'.querySelector("tbody td").textContent') == expected
+    await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1&view=trades')
+    graph='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
+    details='Array.from(document.querySelectorAll("[data-testid=stExpander] details")).find(e=>e.querySelector("summary")?.textContent.includes("圖表設定"))'
+    await cdp.wait_for('!!'+graph+'?._fullLayout && !!'+details)
+    await cdp.evaluate('(()=>{const d='+details+';if(!d.open)d.querySelector("summary").click()})()')
+    await cdp.wait_for(details+'.open')
+    await cdp.wait_for('!!document.querySelector(".st-key-kbar_figure [data-chart-expand]")')
+    await cdp.evaluate('(async()=>{await Plotly.relayout('+graph+',{"xaxis.range":["2026-01-01 09:20:00","2026-01-01 10:10:00"],"xaxis.autorange":false});return true})()')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!'+graph+'?._fullLayout && !!'+details+'?.open')
+    await cdp.wait_for(graph+'._fullLayout.xaxis.autorange===false && '+graph+'._fullLayout.xaxis.range[0].includes("09:20")')
+    print('Presentation persistence: table sort/page size/page and expander/chart date zoom survive F5 without replaying actions')
+
+
 async def self_check_editor_persistence(cdp, strategy):
     """A saved strategy plus local view state must survive a new browser tab."""
     body = ('    value = 88\n    def first(self):\n        if True:\n            for i in range(3):\n'
@@ -216,13 +241,19 @@ async def self_check_editor_persistence(cdp, strategy):
     async def select(name):
         await cdp.wait_for('!!document.querySelector(".st-key-strategy_tabs [role=tab]")')
         await cdp.wait_for('typeof window.__backtestExecutionMode==="string"')
-        await cdp.click_element('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(b=>b.textContent.trim()==='+json.dumps(name)+')')
+        # Isolate tab restoration from scrolling up to the tab bar: with one
+        # scrollbar, scrollIntoView intentionally changes the code viewport too.
+        await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(b=>b.textContent.trim()==='+json.dumps(name)+').click()')
         await asyncio.sleep(.3)
         await cdp.wait_for(active+'==='+json.dumps(name)+' && '+editor+'.getValue().includes("marker_179")')
     async def snapshot():
         return await cdp.evaluate('(()=>{const e='+editor+';const fold=f=>({start:f.start,end:f.end,children:f.subFolds.map(fold)});return {folds:e.session.getAllFolds().map(fold),selection:e.selection.toJSON(),top:e.session.getScrollTop(),left:e.session.getScrollLeft()}})()')
     async def verify(expected):
-        await cdp.wait_for('!!'+frame+' && '+editor+'.session.getScrollTop()>'+str(expected['top']-2))
+        try:
+            await cdp.wait_for('!!'+frame+' && '+editor+'.session.getScrollTop()>'+str(expected['top']-2))
+        except AssertionError:
+            print('Editor memory mismatch:',await snapshot(), 'expected:',expected, flush=True)
+            raise
         current=await snapshot()
         assert current['folds']==expected['folds'], (current['folds'],expected['folds'])
         for key in ['start','end']:
@@ -289,6 +320,10 @@ async def self_check_editor_persistence(cdp, strategy):
             await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="StopLoss"')
         await cdp.evaluate(frame+'.contentDocument.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
         await cdp.wait_for('!document.querySelector("[data-editor-window]")')
+    await cdp.evaluate(editor+'.session.insert({row:0,column:0},"# unsaved reopen draft\\n")')
+    await asyncio.sleep(.2)
+    expected=await snapshot()
+    assert 'unsaved reopen draft' not in strategy.read_text(encoding='utf-8')
     old_target=(await cdp.call('Target.getTargetInfo'))['targetInfo']['targetId']
     new_target=(await cdp.call('Target.createTarget',url='about:blank'))['targetId']
     pages=json.load(urllib.request.urlopen('http://127.0.0.1:19225/json',timeout=2))
@@ -300,6 +335,7 @@ async def self_check_editor_persistence(cdp, strategy):
     await cdp.call('Emulation.setDeviceMetricsOverride',width=1440,height=1200,deviceScaleFactor=1,mobile=False)
     await cdp.call('Page.navigate',url='http://127.0.0.1:18502/?studio=1')
     await cdp.wait_for(active+'==="StopLoss" && '+editor+'.getValue().includes("persisted_marker")')
+    assert await cdp.evaluate(editor+'.getValue().includes("unsaved reopen draft")')
     await verify(expected)
     await select('RaisePosition')
     await verify(other)
@@ -1009,6 +1045,70 @@ async def check_search_replace(cdp, floating=False):
     print('Search/replace: Ctrl+F and Ctrl+H, all five '+('floating' if floating else 'inline')+' tabs; replace-all undo/redo and Escape passed')
 
 
+async def check_unified_scroll(cdp):
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1920,height=1200,deviceScaleFactor=1,mobile=False)
+    frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
+    editor=frame+'.contentWindow.ace.edit("editor")'
+    panel='document.querySelector(".st-key-workspace_left").closest("[data-testid=stColumn]")'
+    right='document.querySelector(".st-key-workspace_right").closest("[data-testid=stColumn]")'
+    await cdp.wait_for('!!'+frame+'&&'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    await cdp.wait_for('parseFloat('+frame+'.parentElement.style.height)>'+frame+'.getBoundingClientRect().height*4')
+    state=await cdp.evaluate('(()=>{const f='+frame+',e='+editor+';return {lines:e.session.getLength(),rendered:f.contentDocument.querySelectorAll(".ace_line").length,bar:getComputedStyle(f.contentDocument.querySelector(".ace_scrollbar-v")).display,host:f.parentElement.getBoundingClientRect().height,frame:f.getBoundingClientRect().height}})()')
+    assert state['lines']>500 and state['rendered']<100 and state['bar']=='none',state
+    right_top=await cdp.evaluate(right+'.scrollTop')
+    await cdp.evaluate(panel+'.scrollTop=0')
+    point=await cdp.evaluate('(()=>{const f='+frame+',r=f.getBoundingClientRect(),a=f.contentDocument.getElementById("editor").getBoundingClientRect();return {x:r.left+a.left+100,y:r.top+a.top+80}})()')
+    await cdp.call('Input.dispatchMouseEvent',type='mouseWheel',deltaX=0,deltaY=800,**point)
+    await cdp.wait_for(editor+'.session.getScrollTop()>300')
+    await cdp.wait_for('document.querySelectorAll("[data-inline-editor-expand]:not([hidden])").length===1')
+    geometry=await cdp.evaluate('(()=>{const f='+frame+',p='+panel+',r=f.getBoundingClientRect(),v=p.getBoundingClientRect(),b=document.querySelector("[data-inline-editor-expand]:not([hidden])").getBoundingClientRect();return {frame:r.top,panel:v.top,button:b.bottom,viewport:v.bottom,ace:'+editor+'.session.getScrollTop(),parent:p.scrollTop}})()')
+    assert abs(geometry['frame']-geometry['panel'])<2 and geometry['button']<=geometry['viewport'],geometry
+    await cdp.evaluate(panel+'.scrollTop+=1000')
+    await cdp.wait_for(editor+'.session.getScrollTop()>1200')
+    await cdp.evaluate(editor+'.gotoLine(450,0,true)')
+    await cdp.wait_for(editor+'.getFirstVisibleRow()<=449&&'+editor+'.getLastVisibleRow()>=449')
+    await cdp.evaluate(editor+'.find("value_420",{wrap:true})')
+    await cdp.wait_for(editor+'.getFirstVisibleRow()<=422&&'+editor+'.getLastVisibleRow()>=422')
+    await cdp.evaluate(frame+'.contentDocument.getElementById("fold-level").value="1";'+frame+'.contentDocument.getElementById("fold-level").dispatchEvent(new Event("change"))')
+    await cdp.wait_for(editor+'.session.getScreenLength()<10')
+    await cdp.wait_for('parseFloat('+frame+'.parentElement.style.height)<'+frame+'.getBoundingClientRect().height+10')
+    await cdp.evaluate(frame+'.contentDocument.getElementById("fold-level").value="all";'+frame+'.contentDocument.getElementById("fold-level").dispatchEvent(new Event("change"))')
+    await cdp.wait_for(editor+'.session.getScreenLength()>500')
+    await cdp.wait_for('document.querySelectorAll("[data-inline-editor-expand]:not([hidden])").length===1')
+    await cdp.click('[data-inline-editor-expand]:not([hidden])')
+    await cdp.wait_for('!!document.querySelector("[data-editor-window]")&&!'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    before=await cdp.evaluate(panel+'.scrollTop')
+    await cdp.evaluate(editor+'.session.setScrollTop(300)')
+    assert abs(await cdp.evaluate(panel+'.scrollTop')-before)<1
+    await cdp.call('Input.dispatchKeyEvent',type='keyDown',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.call('Input.dispatchKeyEvent',type='keyUp',key='Escape',code='Escape',windowsVirtualKeyCode=27)
+    await cdp.wait_for('!document.querySelector("[data-editor-window]")&&'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    await cdp.evaluate(panel+'.scrollTop='+panel+'.scrollHeight')
+    await asyncio.sleep(.3)
+    await cdp.wait_for('getComputedStyle(document.querySelector(".st-key-editor_run button")).visibility!=="hidden"')
+    await cdp.click('.st-key-editor_run button')
+    await cdp.wait_for('document.querySelector("[data-qa-executions]")?.dataset.qaExecutions==="1"')
+    await cdp.click_element('Array.from(document.querySelectorAll("[data-testid=stExpander] summary")).find(e=>e.textContent.includes("本次分段耗時"))')
+    await cdp.wait_for('!!document.querySelector(".st-key-profile_timings iframe")')
+    assert abs(await cdp.evaluate(right+'.scrollTop')-right_top)<1
+    await cdp.evaluate(panel+'.scrollTop=0;'+editor+'.gotoLine(320,0,true);'+frame+'.contentWindow.__backtestEditorUI.save()')
+    await cdp.call('Page.reload')
+    await cdp.wait_for('!!'+frame+'&&'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    await cdp.wait_for(editor+'.getCursorPosition().row===319&&'+editor+'.getFirstVisibleRow()<=319&&'+editor+'.getLastVisibleRow()>=319')
+    assert await cdp.evaluate(frame+'.contentDocument.querySelectorAll(".ace_line").length<100')
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=600,height=900,deviceScaleFactor=1,mobile=False)
+    await cdp.wait_for('getComputedStyle('+panel+').overflowY==="visible"&&'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    await cdp.wait_for(editor+'.getFirstVisibleRow()<=319&&'+editor+'.getLastVisibleRow()>=319')
+    mobile_top=await cdp.evaluate(editor+'.session.getScrollTop()')
+    await cdp.call('Emulation.setDeviceMetricsOverride',width=1920,height=1200,deviceScaleFactor=1,mobile=False)
+    await cdp.wait_for('getComputedStyle('+panel+').overflowY==="auto"&&Math.abs('+editor+'.session.getScrollTop()-'+str(mobile_top)+')<2')
+    await cdp.evaluate(panel+'.scrollTop=0')
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-strategy_tabs [role=tab]")).find(e=>e.textContent.trim()==="StopProfit")')
+    await cdp.wait_for(frame+'.contentDocument.getElementById("label").textContent==="StopProfit"&&'+frame+'.contentDocument.body.classList.contains("unified-scroll")')
+    await cdp.wait_for('document.querySelectorAll("[data-inline-editor-expand]:not([hidden])").length===1')
+    print('Unified scroll: one parent scrollbar, virtualized code, wheel/drag, search/goto/folds, visible lower-right expansion, floating isolation, lower controls/timings and refresh restoration passed:',state,geometry)
+
+
 async def check_summary_alignment(cdp):
     await cdp.wait_for('document.querySelectorAll("[data-history-card]").length===2&&document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
     await cdp.evaluate('document.querySelectorAll("[data-history-card]")[0].click()')
@@ -1310,6 +1410,10 @@ async def check():
         strategy = temporary/'strategy.py'
         strategy.write_text(''.join(f'class {name}:\n    value = 1\n\n' for name in
             ['ExamineOpen', 'RaisePosition', 'StopLoss', 'StopProfit', 'StrategyConfig']), encoding='utf-8')
+        if '--unified-scroll-only' in sys.argv:
+            strategy.write_text(''.join('class '+name+':\n    def rule(self):\n'+
+                ''.join(f'        value_{index} = {index}\n' for index in range(510))+'        return value_509\n\n'
+                for name in ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']),encoding='utf-8')
         alternate_strategy = temporary/'alternate.py'
         alternate_source = ''.join(f'class {name}:\n    value = 88\n\n' for name in
             ['ExamineOpen', 'RaisePosition', 'StopLoss', 'StopProfit', 'StrategyConfig'])+'raise RuntimeError("path apply must not execute source")\n'
@@ -1527,8 +1631,14 @@ async def check():
             if '--design-options-only' in sys.argv:
                 await check_design_options(cdp, output)
                 return
+            if '--ui-memory-only' in sys.argv:
+                await check_ui_presentation_memory(cdp)
+                return
             if '--editor-progress-only' in sys.argv:
                 await check_floating_progress(cdp)
+                return
+            if '--unified-scroll-only' in sys.argv:
+                await check_unified_scroll(cdp)
                 return
             if '--stop-backtest-only' in sys.argv:
                 await check_stop_backtest(cdp)

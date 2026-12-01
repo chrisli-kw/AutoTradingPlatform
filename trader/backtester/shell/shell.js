@@ -4,6 +4,7 @@
   let clearHistoryHelp=null;
   const datePickers=new Map();
   const win=parent,doc=win.document;
+  const presentation=window.createBacktestViewState();
   let history=[],savedSources={},popup=null,pinned=false,showTimer=0,hideTimer=0,activeCard=null;
   let comparison=null;const summaries=new Map();
   let pending=null,locked=false,sawRunning=false,lockTimer=0;
@@ -368,6 +369,7 @@
     settingsResize={modal,handles,cleanup(){finish();sizeObserver.disconnect();handles.forEach(handle=>handle.remove());if(title){title.removeEventListener('pointerdown',move);delete title.dataset.settingsMove;if(titleStyle===null)title.removeAttribute('style');else title.setAttribute('style',titleStyle);}doc.removeEventListener('scroll',position,true);doc.removeEventListener('keydown',escape,true);win.removeEventListener('resize',position);win.removeEventListener('blur',finish);}};
   }
   function bind(){
+    presentation.bind(snapshotContext);
     bindDatePickers();
     bindClearHistoryHelp();
     bindSettingsResize();

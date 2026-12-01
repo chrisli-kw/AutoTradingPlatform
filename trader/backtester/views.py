@@ -87,6 +87,7 @@ def render_transactions(data, path):
             persist_selection([identifiers[row] for row in rows])
 
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
+                             state_key='trades:'+selection_identity,
                              on_selection_change=selection_changed, selection_session=session,
                              selected_rows=[index for index, identifier in enumerate(filtered['交易編號']) if identifier in saved_ids],
                              hide_index=True, use_container_width=True,
@@ -253,8 +254,8 @@ def render_kbars(data, selected):
             columns = [c for c in ['交易編號', 'Time', 'tTime', 'open', 'close', *indicators] if c in comparison]
             dataframe(comparison[columns], use_container_width=True, key='indicator_compare')
     with st.expander('KBar 原始欄位'):
-        if st.checkbox('顯示原始 KBar 預覽'):
-            columns = st.multiselect('表格欄位（包含非數值欄位）', schema.columns.tolist(),
+        if remembered_widget(st.checkbox, '顯示原始 KBar 預覽', key='kbar_raw_visible'):
+            columns = remembered_widget(st.multiselect, '表格欄位（包含非數值欄位）', schema.columns.tolist(),
                                      default=['Time', *indicators], key=f'fields-{source}-{scale}')
             raw = trade_window(frame, trade, int(context)) if trade is not None else trade_window(frame, start=dates[0], end=dates[1])
             preview = normalize_bars(raw.head(1000))[columns]

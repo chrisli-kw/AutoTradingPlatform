@@ -165,26 +165,53 @@ def apply_filters(frame, conditions, match='AND'):
 
 
 def remembered_widget(widget, label, *args, key, **kwargs):
-    """Keep a session draft independent of Streamlit's widget cleanup on navigation."""
+    """Persist committed UI values independently of conditional widget lifetimes."""
     import streamlit as st
-    persistent = key in ('kbar_source', 'kbar_view', 'trade_profit_filter', 'trade_display_fields') or key.startswith(('kbar_scale-', 'kbar_product-', 'kbar_trade_product-', 'indicators-'))
+    persistent = True
     scope = 'view:'+hashlib.sha256(str(st.session_state.get('workspace_path', '')).encode()).hexdigest()
     if persistent:
         from preferences import load_filter_preferences, save_filter_preferences
-        context = st.session_state.setdefault('_saved_filter_context:'+scope, load_filter_preferences(scope))
+        context_key = '_saved_filter_context:'+scope
+        if context_key not in st.session_state:
+            st.session_state[context_key] = load_filter_preferences(scope)
+        context = st.session_state[context_key]
     drafts = st.session_state.setdefault('_filter_widget_drafts', {})
     if persistent and key not in drafts and key in context:
         drafts[key] = context[key]
-    if key not in st.session_state and key in drafts:
+    kind = getattr(widget, '__name__', '')
+    if kind == 'multiselect' and kwargs.get('accept_new_options'):
+        # Streamlit drops custom tags when their widget is remounted unless
+        # those tags are also included in the newly supplied options.
+        options = list(kwargs.get('options', args[0] if args else []))
+        for item in st.session_state.get(key, drafts.get(key, [])):
+            if item not in options:
+                options.append(item)
+        if args:
+            args = (options, *args[1:])
+        else:
+            kwargs['options'] = options
+    if key in drafts:
         value = drafts[key]
-        kind = getattr(widget, '__name__', '')
         options = kwargs.get('options', args[0] if args else [])
         if kind == 'multiselect':
-            value = [item for item in value if item in options]
+            value = [item for item in value if item in options or kwargs.get('accept_new_options')]
         valid = kind not in ('selectbox', 'radio') or value in options
+        if kind in ('number_input', 'slider'):
+            valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            if valid:
+                lower = kwargs.get('min_value', args[0] if args else None)
+                upper = kwargs.get('max_value', args[1] if len(args) > 1 else None)
+                value = max(lower, value) if lower is not None else value
+                value = min(upper, value) if upper is not None else value
         if valid:
             st.session_state[key] = value
-            kwargs.pop('value', None)
+            if kind in ('number_input', 'slider'):
+                if len(args) >= 3:
+                    args = (*args[:2], value, *args[3:])
+                else:
+                    kwargs['value'] = value
+            else:
+                kwargs.pop('value', None)
             kwargs.pop('default', None)
     def remember():
         st.session_state.setdefault('_filter_widget_drafts', {})[key] = st.session_state[key]
@@ -194,7 +221,12 @@ def remembered_widget(widget, label, *args, key, **kwargs):
                 save_filter_preferences(scope, context)
             except OSError as error:
                 st.error(f'選項保留於本次工作階段，但本機保存失敗：{error}')
-    value = widget(label, *args, key=key, on_change=remember, **kwargs)
+    callback = kwargs.pop('on_change', None)
+    def changed():
+        remember()
+        if callback:
+            callback()
+    value = widget(label, *args, key=key, on_change=changed, **kwargs)
     drafts[key] = value
     if persistent and context.get(key) != value:
         context[key] = value

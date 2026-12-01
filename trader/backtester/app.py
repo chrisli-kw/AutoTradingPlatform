@@ -222,7 +222,7 @@ def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
                                                          saved_source=bundle['classes'][name])
                     st.session_state['strategy_'+name] = replacements[name]
         with st.container(key='editor_toolbar'):
-            st.markdown('<div class="studio-action-status"><span class="studio-editor-status" role="status">已儲存</span><span class="studio-cache">沿用資料與特徵快取</span></div>', unsafe_allow_html=True)
+            st.markdown('<div class="studio-action-status"><span class="studio-editor-status" role="status">已儲存</span></div>', unsafe_allow_html=True)
             mode_column, save, execute, operations = st.columns([1, 1.3, 1.5, 1.1], vertical_alignment='center', gap='small')
             with mode_column:
                 with st.container(key='execution_mode'):
@@ -266,6 +266,8 @@ def render_history(data):
         st.session_state['history_selection'] = st.session_state.get('history_selections', {}).get(mode)
         st.session_state['execution_mode'] = mode
         st.session_state['execution_mode_long'] = mode == 'long'
+        from preferences import save_filter_preferences
+        save_filter_preferences('shared-mode', {'mode': mode})
     with st.container(key='history_heading'):
         title, switch = st.columns([5, 1], gap='small', vertical_alignment='center')
         with title:
@@ -505,6 +507,7 @@ for key, value in load_risk_thresholds().items():
 
 @st.dialog('資料來源與快取', width='large')
 def settings_dialog():
+    from filters import remembered_widget
     with st.container(key='settings_dialog_content'):
         reload_column, release_column = st.columns(2, gap='small', vertical_alignment='center')
         with reload_column:
@@ -520,23 +523,23 @@ def settings_dialog():
             settings = engine_runtime.load_settings()
         except (OSError, ValueError, TypeError):
             settings = dict(account_name='', start_date=None, end_date='today', data_path=None)
-        with st.form('application_settings', border=False, enter_to_submit=False):
-            st.selectbox('UI 配色', list(COLOR_SCHEMES), index=list(COLOR_SCHEMES).index(st.session_state['studio_color_scheme']), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
-            st.selectbox('按鈕與邊界風格', list(UI_STYLES), index=list(UI_STYLES).index(st.session_state['studio_ui_style']), format_func=UI_STYLES.get, key='ui_style_draft')
-            st.text_input('策略工作區', value=st.session_state['workspace_path'], key='workspace_path_draft')
-            st.text_input('本地快照', value=st.session_state['snapshot_path'], key='snapshot_path_draft')
-            st.number_input('保存回測次數', min_value=1, max_value=100, value=st.session_state['history_limit'], step=1, key='history_limit_draft',
+        with st.container(key='application_settings'):
+            remembered_widget(st.selectbox, 'UI 配色', list(COLOR_SCHEMES), index=list(COLOR_SCHEMES).index(st.session_state['studio_color_scheme']), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
+            remembered_widget(st.selectbox, '按鈕與邊界風格', list(UI_STYLES), index=list(UI_STYLES).index(st.session_state['studio_ui_style']), format_func=UI_STYLES.get, key='ui_style_draft')
+            remembered_widget(st.text_input, '策略工作區', value=st.session_state['workspace_path'], key='workspace_path_draft')
+            remembered_widget(st.text_input, '本地快照', value=st.session_state['snapshot_path'], key='snapshot_path_draft')
+            remembered_widget(st.number_input, '保存回測次數', min_value=1, max_value=100, value=st.session_state['history_limit'], step=1, key='history_limit_draft',
                             help='short／long 各自保留最多 N 次；按下方「儲存」記住設定，成功回測時按上限淘汰舊紀錄。')
             with st.expander('風險統計門檻'):
-                st.number_input('虧損門檻（%，輸入正值）', min_value=.01, max_value=100., value=float(st.session_state['loss_threshold_pct']), step=.1,
+                remembered_widget(st.number_input, '虧損門檻（%，輸入正值）', min_value=.01, max_value=100., value=float(st.session_state['loss_threshold_pct']), step=.1,
                                 format='%.2f', key='loss_threshold_draft', help='依 exit_price / entry_price < 1 − 門檻 / 100 計算筆數，與工作區原公式一致。')
-                st.number_input('MDD 門檻（%，輸入負值）', max_value=-.01, value=float(st.session_state['drawdown_threshold_pct']), step=1., format='%.2f',
+                remembered_widget(st.number_input, 'MDD 門檻（%，輸入負值）', max_value=-.01, value=float(st.session_state['drawdown_threshold_pct']), step=1., format='%.2f',
                                 key='drawdown_threshold_draft', help='依 Records.drawdown 計算跌破門檻的回撤區段數；回到零才結束一個區段，未回復的末段也計入。')
             with st.expander('回測初始化設定'):
-                st.text_input('回測帳號', value=settings['account_name'], key='engine_account')
-                st.text_input('起始日期', value=settings['start_date'] or '', key='engine_start', help='YYYY-MM-DD；空白代表不限制。')
-                st.text_input('結束日期', value=settings['end_date'] or '', key='engine_end', help='YYYY-MM-DD，或 today 代表執行當日。')
-                st.text_input('回測資料目錄', value=settings['data_path'] or '', key='engine_data', help='空白沿用專案 DATA_PATH/train；相對路徑以專案根目錄為基準。')
+                remembered_widget(st.text_input, '回測帳號', value=settings['account_name'], key='engine_account')
+                remembered_widget(st.text_input, '起始日期', value=settings['start_date'] or '', key='engine_start', help='YYYY-MM-DD；空白代表不限制。')
+                remembered_widget(st.text_input, '結束日期', value=settings['end_date'] or '', key='engine_end', help='YYYY-MM-DD，或 today 代表執行當日。')
+                remembered_widget(st.text_input, '回測資料目錄', value=settings['data_path'] or '', key='engine_data', help='空白沿用專案 DATA_PATH/train；相對路徑以專案根目錄為基準。')
             st.caption('儲存會保存以上全部設定；資料集與特徵變更仍需手動初始化。')
             if '_settings_error' in st.session_state:
                 st.error(st.session_state['_settings_error'])
@@ -545,7 +548,7 @@ def settings_dialog():
             with st.container(key='settings_footer'):
                 _, save_column = st.columns([2, 1], gap='small')
                 with save_column:
-                    submitted = st.form_submit_button('儲存', on_click=apply_application_settings, type='primary', use_container_width=True)
+                    submitted = st.button('儲存', on_click=apply_application_settings, type='primary', use_container_width=True)
         if submitted and '_settings_error' not in st.session_state:
             st.toast(st.session_state['_settings_notice'])
             st.rerun()
@@ -604,7 +607,9 @@ if path.is_file():
     except Exception as error:
         st.error(f'快照讀取失敗：{error}')
 if 'history_mode' not in st.session_state:
-    st.session_state['history_mode'] = 'short'
+    from preferences import load_filter_preferences
+    saved_mode = load_filter_preferences('shared-mode').get('mode', 'short')
+    st.session_state['history_mode'] = saved_mode if saved_mode in ('short', 'long') else 'short'
 if header:
     history_context = (str(Path(workspace).resolve()), str(path.resolve()))
     if st.session_state.get('_restored_history_context') != history_context:

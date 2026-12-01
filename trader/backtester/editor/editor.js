@@ -51,7 +51,7 @@
       pendingView={...view,hash:sourceHash(),folds:editor.session.getAllFolds().map(encodeFold),level:lastFoldLevel};
     }finally{restoringView=false;syncFoldControl();}
   }
-  function applyPendingView(){
+  function applyPendingView(anchor=true){
     if(!pendingView||!visible())return;
     restoringView=true;
     const view=pendingView;pendingView=null;
@@ -62,6 +62,7 @@
       editor.session.setScrollLeft(Number.isFinite(view.scrollLeft)?Math.max(0,view.scrollLeft):0);
       lastVisibleView=captureView();
     }finally{restoringView=false;}
+    if(anchor)unifiedScroll.restore(view.scrollTop);else unifiedScroll.reveal();
     queueHistory();
   }
   function saveHistory() {
@@ -72,12 +73,13 @@
       rev:manager.$rev,maxRev:manager.$maxRev,redoBase:manager.$redoStackBaseRev,
       mark:manager.mark,selections:manager.selections,selection:view.selection,
       scrollTop:view.scrollTop,scrollLeft:view.scrollLeft};
-    // Tab-scoped storage survives component remounts and is cleared when the tab closes.
+    // Keep the draft and undo history across refreshes and a closed browser tab.
     try {
       const serialized=JSON.stringify(state);
       parent.__backtestEditorHistory=parent.__backtestEditorHistory || new Map();
       parent.__backtestEditorHistory.set(storageKey,serialized);
       try { parent.sessionStorage.setItem(storageKey,serialized); } catch (_) {}
+      try { parent.localStorage.setItem(storageKey,serialized); } catch (_) {}
       try { parent.localStorage.setItem(viewKey,JSON.stringify(view)); } catch (_) {}
     } catch (_) { /* Keep native undo usable if browser storage is unavailable. */ }
   }
@@ -103,6 +105,9 @@
   let progressObserver=null,progressRoot=null,progressFrame=0;
   let externalFloating=false,floatingTabs=null;
   let preferredHeight=null;
+  const unifiedScroll=window.createBacktestUnifiedScroll({editor,
+    floating:()=>!!(document.fullscreenElement||overlayFrame||externalFloating),expand,scaleStyle,
+    canReveal:()=>!syncing&&!restoringView});
   const message = (type, rest={}) => window.parent.postMessage({...(type.startsWith('streamlit:')?{isStreamlitMessage:true}:{}), type, ...rest}, '*');
   const publish = () => {
     if (!syncing && revision !== null) message('streamlit:setComponentValue', {
@@ -110,8 +115,10 @@
     message('backtester:dirty', {editor_id:storageKey, dirty:editor.getValue() !== window.__backtestEditorSavedCode});
   };
   const resize = () => {
-    if (!document.fullscreenElement && !overlayFrame && !externalFloating) message('streamlit:setFrameHeight', {height});
-    editor.resize(true);
+    if (!document.fullscreenElement && !overlayFrame && !externalFloating) {
+      const reported=unifiedScroll.layout(height);
+      message('streamlit:setFrameHeight', {height:reported});
+    }else{unifiedScroll.suspend();editor.resize(true);}
   };
   function openSearch(replace){
     ace.require('ace/ext/searchbox').Search(editor,replace);
@@ -370,7 +377,7 @@
     const scale=args.ui_scale || 1;
     baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');
     editor.setFontSize(14*scale);
-    if(preferredHeight===null){try{preferredHeight=Number(parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}
+    if(preferredHeight===null){try{preferredHeight=Number(parent.localStorage.getItem('backtester-height:'+args.editor_id)||parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}
     height = preferredHeight || args.height || 500;
     window.__backtestEditorSavedCode=args.saved_source ?? args.code ?? '';
     window.__backtestEditorId=args.editor_id;
@@ -391,7 +398,7 @@
       viewKey='backtester-editor-view-v1:'+(args.editor_id || args.label);
       lastVisibleView=null;pendingView=null;lastFoldLevel=null;cachedHash=null;
       let saved=null;
-      try { saved=JSON.parse(parent.__backtestEditorHistory?.get(storageKey) || parent.sessionStorage.getItem(storageKey)); } catch (_) {}
+      try { saved=JSON.parse(parent.__backtestEditorHistory?.get(storageKey) || parent.sessionStorage.getItem(storageKey) || parent.localStorage.getItem(storageKey)); } catch (_) {}
       let view=saved?.view;
       if(!view){try{view=JSON.parse(parent.localStorage.getItem(viewKey));}catch(_){}}
       if (saved && typeof saved.code==='string' && saved.history) {
@@ -438,13 +445,13 @@
   document.getElementById('expand-top').onclick=expand;
   const grip=document.getElementById('height-grip');
   grip.onpointerdown=event=>{
-    const start=event.clientY+(window.frameElement?.getBoundingClientRect().top||0),initial=height;event.preventDefault();
+    const start=event.clientY+(window.frameElement?.getBoundingClientRect().top||0),initial=document.getElementById('shell').getBoundingClientRect().height||height;event.preventDefault();
     // Cover the parent viewport while dragging: pointer capture in an iframe
     // cannot reliably follow the cursor beyond that frame's current bounds.
     const shield=parent.document.createElement('div');shield.dataset.editorResize='true';
     shield.style.cssText=scaleStyle('position:fixed;inset:0;z-index:2147483647;cursor:ns-resize;touch-action:none;');parent.document.body.append(shield);
     shield.onpointermove=e=>{height=preferredHeight=Math.max(280,Math.min(1800,initial+e.clientY-start));document.getElementById('shell').style.height=height+'px';resize();};
-    shield.onpointerup=shield.onpointercancel=()=>{shield.remove();try{parent.sessionStorage.setItem('backtester-height:'+window.__backtestEditorId,String(height));}catch(_){}};
+    shield.onpointerup=shield.onpointercancel=()=>{shield.remove();try{parent.localStorage.setItem('backtester-height:'+window.__backtestEditorId,String(height));}catch(_){}};
   };
   document.addEventListener('keydown', event => {
     const modifier=event.ctrlKey || event.metaKey, key=event.key.toLowerCase();
@@ -483,11 +490,11 @@
   });
   window.addEventListener('resize', resize);
   let wasVisible=visible();
-  const visibilityObserver=new ResizeObserver(()=>{const nowVisible=visible();if(!nowVisible&&wasVisible&&lastVisibleView)pendingView=lastVisibleView;wasVisible=nowVisible;applyPendingView();});visibilityObserver.observe(document.getElementById('editor'));
+  const visibilityObserver=new ResizeObserver(()=>{const nowVisible=visible(),before=wasVisible;if(!nowVisible&&wasVisible&&lastVisibleView)pendingView=lastVisibleView;wasVisible=nowVisible;if(!nowVisible)unifiedScroll.suspend();else if(!before)resize();applyPendingView();});visibilityObserver.observe(document.getElementById('editor'));
   parent.addEventListener('pagehide',saveHistory);
-  window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();});
-  window.__backtestEditorUI={save:saveHistory,focus:()=>{if(editor.searchBox?.active)(editor.searchBox.activeInput||editor.searchBox.searchInput).focus();else editor.focus();},resize:()=>{editor.resize(true);applyPendingView();},
-    closeSearch,setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();}};
+  window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();unifiedScroll.cleanup();});
+  window.__backtestEditorUI={save:saveHistory,focus:()=>{if(editor.searchBox?.active)(editor.searchBox.activeInput||editor.searchBox.searchInput).focus({preventScroll:true});else editor.textInput.getElement().focus({preventScroll:true});},resize:()=>{resize();applyPendingView();},
+    closeSearch,setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();applyPendingView(false);}};
   // Standalone preview for local browser checks.
   if (window.parent === window) {
     editor.setValue('class StrategyConfig:\n    def examineOpen(self, trade):\n        if trade["Close"] > 16799:\n            return True\n        return False\n', -1);

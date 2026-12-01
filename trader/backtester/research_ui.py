@@ -269,10 +269,13 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         st.info('此資料集沒有數值欄位。')
         return
     key = hashlib.sha256(f'{source}:{scale}:{name}'.encode()).hexdigest()[:12]
+    from filters import remembered_widget
+    def control(widget, label, *args, name, **kwargs):
+        return remembered_widget(widget, label, *args, key='study-'+name+'-'+key, **kwargs)
     a, b = st.columns([1, 2], vertical_alignment='bottom')
-    field = a.selectbox('研究欄位', numeric, index=numeric.index('ATR') if 'ATR' in numeric else 0, key='study-field-'+key,
+    field = control(a.selectbox, '研究欄位', numeric, index=numeric.index('ATR') if 'ATR' in numeric else 0, name='field',
                         help='要觀察分布或分位表現的主數值欄位。組合條件工具的篩選可另外使用其他數值、文字與時間欄位。')
-    tool = b.selectbox('分析工具', TOOLS, key='study-tool-'+key, help='\n\n'.join(name+'：'+text for name, text in TOOL_HELP.items()))
+    tool = control(b.selectbox, '分析工具', TOOLS, name='tool', help='\n\n'.join(name+'：'+text for name, text in TOOL_HELP.items()))
     st.markdown('**使用與判讀**', help=TOOL_HELP[tool])
     conditions, match = [], 'AND'
     if tool == TOOLS[7]:
@@ -298,13 +301,13 @@ def render_research(frame, numeric, data, selected, source, scale, name):
             old_dates = st.session_state.get('study-dates-'+key, (bounds.iloc[0].date(), bounds.iloc[-1].date()))
             date_value = old_dates[0 if suffix == 'start' else -1]
             st.session_state[state_key] = datetime.combine(date_value, value).strftime('%Y/%m/%d %H:%M:%S')
-    with st.form('research-settings-'+key):
+    with st.container(key='research-settings-'+key):
         c1, c2, c3 = st.columns([1.2, 1, 1], vertical_alignment='bottom')
-        scope = c1.selectbox('統計母體', list(SCOPES), key='study-scope-'+key,
+        scope = control(c1.selectbox, '統計母體', list(SCOPES), name='scope',
                             help='多筆交易時段取聯集；進場訊號依當次回測全部交易對齊並去重。')
         for column, suffix, boundary, label in [(c2, 'start', bounds.iloc[0], '起始時間'), (c3, 'end', bounds.iloc[-1], '結束時間')]:
             with column, st.container(key='datetime_study_'+key+'_'+suffix):
-                value = st.text_input(label, value=boundary.strftime('%Y/%m/%d %H:%M:%S'), key='study-'+suffix+'-'+key,
+                value = control(st.text_input, label, value=boundary.strftime('%Y/%m/%d %H:%M:%S'), name=suffix,
                     placeholder='YYYY/MM/DD HH:mm:ss', help='台北時間，包含該秒。可直接輸入完整日期時間，或點右側日曆一次選擇日期與時間。')
             if suffix == 'start':
                 start_text = value
@@ -315,37 +318,37 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         others, lags, period, selected_only = [], [0, 1, 5, 20], 'month', False
         if tool in (TOOLS[0], TOOLS[2]):
             p, q = st.columns(2, vertical_alignment='bottom')
-            bins = p.slider('直方圖分箱數', 5, 100, 30, help='分箱越多越細，樣本較少時容易顯得鋸齒；此設定只影響直方圖顯示，不改變 describe。')
-            bandwidth = q.slider('KDE 頻寬倍率（Scott）', .25, 3., 1., .05, help='以 Scott 頻寬乘上此倍率；小於 1 顯示更多局部起伏，大於 1 更平滑，不代表統計顯著性。')
+            bins = control(p.slider, '直方圖分箱數', 5, 100, 30, name='bins', help='分箱越多越細，樣本較少時容易顯得鋸齒；此設定只影響直方圖顯示，不改變 describe。')
+            bandwidth = control(q.slider, 'KDE 頻寬倍率（Scott）', .25, 3., 1., .05, name='bandwidth', help='以 Scott 頻寬乘上此倍率；小於 1 顯示更多局部起伏，大於 1 更平滑，不代表統計顯著性。')
             if tool == TOOLS[0]:
-                threshold = st.number_input('ECDF 查詢門檻', value=35., format='%.5f', help='計算所選母體中，欄位值小於等於此門檻的比例。')
+                threshold = control(st.number_input, 'ECDF 查詢門檻', value=35., format='%.5f', name='threshold', help='計算所選母體中，欄位值小於等於此門檻的比例。')
         if tool in (TOOLS[1], TOOLS[3], TOOLS[6], TOOLS[7]):
             p, q = st.columns(2, vertical_alignment='bottom')
-            side = 1 if p.selectbox('報酬方向', ['多方', '空方'], help='與 short／long 資料集模式獨立。') == '多方' else -1
-            cost = q.number_input('來回總成本（bps）', min_value=0., max_value=10000., value=0., step=1., help='1 bps = 0.01%；手續費、稅與滑價的合計估計。')
+            side = 1 if control(p.selectbox, '報酬方向', ['多方', '空方'], name='side', help='與 short／long 資料集模式獨立。') == '多方' else -1
+            cost = control(q.number_input, '來回總成本（bps）', min_value=0., max_value=10000., value=0., step=1., name='cost', help='1 bps = 0.01%；手續費、稅與滑價的合計估計。')
             if tool in (TOOLS[1], TOOLS[7]):
-                horizons = st.multiselect('後續 K 棒數', [1, 3, 5, 10, 20, 30, 60, 120, 240], default=[5, 60, 120],
+                horizons = control(st.multiselect, '後續 K 棒數', [1, 3, 5, 10, 20, 30, 60, 120, 240], default=[5, 60, 120],
                     accept_new_options=True, placeholder='選擇或輸入正整數，按 Enter 加入',
-                    help='可直接輸入自訂棒數（如 360、720），按 Enter 加入，並同時比較多個期間。以原始 K 棒列數計算；1T 的 60 根是 60 根交易分鐘棒，休市跳空不補棒。')
+                    name='horizons', help='可直接輸入自訂棒數（如 360、720），按 Enter 加入，並同時比較多個期間。以原始 K 棒列數計算；1T 的 60 根是 60 根交易分鐘棒，休市跳空不補棒。')
             else:
-                horizon = int(st.number_input('後續 K 棒數', 1, 10000, 20, help='以原始 K 棒順序計算，目標棒完成時間不可超過結束時間。'))
+                horizon = int(control(st.number_input, '後續 K 棒數', 1, 10000, 20, name='horizon', help='以原始 K 棒順序計算，目標棒完成時間不可超過結束時間。'))
             if tool in (TOOLS[1], TOOLS[6]):
-                quantiles = st.slider('分位組數', 2, 10, 5, help='依欄位數值把樣本近似等量分組；重複值多時實際組數可能減少。')
+                quantiles = control(st.slider, '分位組數', 2, 10, 5, name='quantiles', help='依欄位數值把樣本近似等量分組；重複值多時實際組數可能減少。')
             if tool == TOOLS[6]:
-                folds = st.slider('樣本外驗證輪數', 2, 8, 4, help='逐步擴大訓練窗，每輪驗證下一段資料；輪數多時每輪測試樣本較少。')
+                folds = control(st.slider, '樣本外驗證輪數', 2, 8, 4, name='folds', help='逐步擴大訓練窗，每輪驗證下一段資料；輪數多時每輪測試樣本較少。')
         if tool == TOOLS[3]:
-            period = {'每月': 'month', '每年': 'year', '盤中時段': 'session'}[st.selectbox('時間分組', ['每月', '每年', '盤中時段'], help='比較不同期間的分位數；盤中分為 08:45–13:45 與其餘時段。')]
+            period = {'每月': 'month', '每年': 'year', '盤中時段': 'session'}[control(st.selectbox, '時間分組', ['每月', '每年', '盤中時段'], name='period', help='比較不同期間的分位數；盤中分為 08:45–13:45 與其餘時段。')]
         if tool == TOOLS[4]:
             choices = [c for c in numeric if c != field]
-            others = st.multiselect('比較欄位（最多 7 個）', choices, default=choices[:1], max_selections=7, help='與主欄位一起計算 Spearman 矩陣；散佈圖與落後分析使用第一個比較欄位。')
-            lags = st.multiselect('主欄位落後棒數', [0, 1, 2, 3, 5, 10, 20, 60, 120], default=[0, 1, 5, 20], help='0 是同期，正數是較早的主欄位值與現在的比較欄位。棒數依未篩選的原始序列計算。')
+            others = control(st.multiselect, '比較欄位（最多 7 個）', choices, default=choices[:1], max_selections=7, name='others', help='與主欄位一起計算 Spearman 矩陣；散佈圖與落後分析使用第一個比較欄位。')
+            lags = control(st.multiselect, '主欄位落後棒數', [0, 1, 2, 3, 5, 10, 20, 60, 120], default=[0, 1, 5, 20], name='lags', help='0 是同期，正數是較早的主欄位值與現在的比較欄位。棒數依未篩選的原始序列計算。')
         if tool == TOOLS[5]:
-            selected_only = st.checkbox('只分析左側已選取交易', value=selected is not None, disabled=selected is None, help='未勾選時分析當次回測中進場時間位於所選範圍的全部交易；勾選時再限制為左側已選取交易。')
+            selected_only = control(st.checkbox, '只分析左側已選取交易', value=selected is not None, disabled=selected is None, name='selected-only', help='未勾選時分析當次回測中進場時間位於所選範圍的全部交易；勾選時再限制為左側已選取交易。')
             st.caption('MAE／MFE 依交易進場時間與上方區間篩選，涵蓋完整持倉；不使用「統計母體」限制交易內 K 棒。')
         with st.container(key='research_apply'):
             _, footer = st.columns([3, 1], gap='small')
             with footer:
-                apply = st.form_submit_button('套用區間並分析', type='primary', use_container_width=True,
+                apply = st.button('套用區間並分析', type='primary', use_container_width=True,
                                                help='套用目前時間、統計母體與工具設定。完整原始資料參與統計；圖表抽點不影響計算。')
     if tool in (TOOLS[1], TOOLS[7]):
         try:
@@ -427,7 +430,7 @@ def render_research(frame, numeric, data, selected, source, scale, name):
             st.rerun()
     view = '全部'
     if tool == TOOLS[0]:
-        view = st.radio('統計檢視', ['總覽', 'describe', '箱型圖', '直方圖＋KDE', 'ECDF'], horizontal=True)
+        view = control(st.radio, '統計檢視', ['總覽', 'describe', '箱型圖', '直方圖＋KDE', 'ECDF'], horizontal=True, name='result-view')
         st.caption(f"{field} ≤ {threshold:,.5f}：{result.get('ecdf', 0):,.5f}%")
     plot_column, table_column = st.columns([3, 2]) if view == '總覽' else (st.container(), st.container())
     for i, (title, figure) in enumerate(result['figures']):
