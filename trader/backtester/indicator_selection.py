@@ -27,7 +27,8 @@ def render_indicators(numeric, legacy_key):
         st.session_state[widget_key] = []
         persist([])
 
-    title, action = st.columns([3, 1], gap='small', vertical_alignment='center')
+    with st.container(key='line_indicator_heading'):
+        title, action = st.columns([3, 1], gap='small', vertical_alignment='center')
     title.markdown('折線指標（各自使用獨立縱軸）')
     action.button('清除全部選取', key='clear_line_indicators', on_click=clear)
     # Assign before constructing the widget on every run: changing its options,

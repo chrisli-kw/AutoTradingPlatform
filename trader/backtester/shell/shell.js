@@ -3,6 +3,7 @@
   let settingsResize=null;
   let formulaResize=null;
   let clearHistoryHelp=null;
+  let pressedOpenSelect=null;
   let roundnessRepeatCleanup=null;
   const datePickers=new Map();
   const win=parent,doc=win.document;
@@ -233,8 +234,32 @@
     // The anchor closes an open popover. The button inside it toggles instead.
     anchor?.click();
   }
+  function exposureSelect(target){
+    return target.closest?.('[data-baseweb="select"]')?.closest('.st-key-exposure_product,.st-key-position_filter_field');
+  }
+  function rememberOpenSelectPress(event){
+    pressedOpenSelect=null;
+    if(event.button!==0)return;
+    const select=exposureSelect(event.target);
+    const input=select?.querySelector('[role="combobox"][aria-expanded="true"]');
+    if(input){
+      pressedOpenSelect=select.classList.contains('st-key-exposure_product')?'st-key-exposure_product':'st-key-position_filter_field';
+    }
+  }
   function closeActionPopovers(event){
     const target=event.target;
+    if(event.detail>0&&pressedOpenSelect){
+      const key=pressedOpenSelect;pressedOpenSelect=null;
+      const select=exposureSelect(target);
+      if(select?.classList.contains(key)){
+        // Suppress the click that would otherwise reopen the menu after blur.
+        event.preventDefault();event.stopPropagation();
+        if(select.querySelector('[role="combobox"][aria-expanded="true"]')){
+          doc.body.dispatchEvent(new win.MouseEvent('click',{bubbles:true,cancelable:true}));
+        }
+        return;
+      }
+    }
     if(target.closest?.('.st-key-top_navigation label,.st-key-clear_backtest_history button,.st-key-workspace_left,[data-editor-window]')){
       win.setTimeout(closeHistoryMenu,0);
     }
@@ -451,18 +476,18 @@
   }
   function bindFormulaResize(){
     const scope=doc.querySelector('[class*="st-key-research_filter_formula_"]');
-    const input=scope?.querySelector('textarea'),box=input?.closest('[data-baseweb="textarea"]');
+    const input=scope?.querySelector('iframe'),box=input?.closest('[data-testid="stElementContainer"]');
     if(formulaResize&&formulaResize.input===input&&formulaResize.handles.every(handle=>box.contains(handle)))return;
     formulaResize?.cleanup();formulaResize=null;
     if(!box)return;
     const token=Array.from(scope.classList).find(name=>name.startsWith('st-key-research_filter_formula_'));
     const storageKey='backtester-formula-size:'+token;
-    const minHeight=85,maxHeight=1000;
+    const minHeight=150,maxHeight=1000;
     const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
     const setSize=({left,width,height})=>{
       box.style.setProperty('--studio-formula-left',left+'%');
       box.style.setProperty('--studio-formula-width',width+'%');
-      input.style.setProperty('height',height+'px','important');
+      box.style.setProperty('--studio-formula-height',height+'px');
     };
     box.dataset.studioFormulaBox='true';
     try{
@@ -574,9 +599,9 @@
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
     parent.__backtestLatestSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...parent.__backtestLatestSummary},'*'));
-    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('click',closeActionPopovers,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
+    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('mousedown',rememberOpenSelectPress,true);parent.document.addEventListener('click',closeActionPopovers,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
-  window.addEventListener('pagehide',()=>{roundnessRepeatCleanup?.();datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();formulaResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('click',closeActionPopovers,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
+  window.addEventListener('pagehide',()=>{roundnessRepeatCleanup?.();datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();formulaResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('mousedown',rememberOpenSelectPress,true);parent.document.removeEventListener('click',closeActionPopovers,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
   parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
 })();

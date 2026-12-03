@@ -1,13 +1,27 @@
 """Year-to-month drilldown and reason-to-trade navigation."""
 import pandas as pd
 import streamlit as st
+from pathlib import Path
 
 from result_statistics import period_statistics, reason_statistics
 from ui import dataframe
-from filters import remembered_widget
+from filters import remembered_value, remembered_widget
 from preferences import load_filter_preferences, save_filter_preferences
 from viewer_cache import run_analysis
 import hashlib
+
+
+def drill_origin_scope(data):
+    workspace = str(st.session_state.get('workspace_path', ''))
+    snapshot = str(Path(data.get('_snapshot_path', st.session_state.get('snapshot_path', ''))).expanduser().resolve())
+    return 'statistics-origin:'+hashlib.sha256((workspace+'\0'+snapshot).encode()).hexdigest()
+
+
+def statistics_heading(key, title, help, status=None):
+    with st.container(key=key):
+        st.markdown('### '+title, help=help)
+        if status:
+            st.caption(f'({status})')
 
 
 def render_period(frame, data):
@@ -25,6 +39,11 @@ def render_period(frame, data):
                                 _period_epoch=st.session_state.get('_period_epoch', 0)+1)
     year = st.session_state.get('_period_year')
     epoch = st.session_state.get('_period_epoch', 0)
+    statistics_heading('statistics_period_heading', '年度／月份統計', '按平倉日期分組。',
+                       f'{year} 年每月統計' if year is not None else None)
+    if frame.empty:
+        st.info('本次沒有交易，尚無年度／月份統計。')
+        return None
     if year is None:
         yearly = run_analysis(data, ('period', 'year'), lambda: period_statistics(frame, 'year'))
         event = dataframe(yearly, hide_index=True, use_container_width=True, key=f'annual_statistics-{epoch}',
@@ -40,7 +59,6 @@ def render_period(frame, data):
             st.session_state.update(_period_year=None, _condition_period=None, _period_epoch=epoch+1)
             save_period()
             st.rerun()
-        st.caption(f'{year} 年每月統計；點選月份可篩選右側，取消選取則恢復全年。')
         monthly = run_analysis(data, ('period', 'month'), lambda: period_statistics(frame, 'month'))
         monthly = monthly.loc[monthly.year == year].sort_values(['month', 'trade_type'])
         event = dataframe(monthly, hide_index=True, use_container_width=True, key=f'monthly_statistics-{year}-{epoch}',
@@ -55,20 +73,32 @@ def render_period(frame, data):
 
 
 def render_reasons(frame, data):
-    direction = remembered_widget(st.radio, '進出場', ['進場', '出場'], horizontal=True, key='reason_direction')
-    subsets = ['全部進場', '建倉', '加碼'] if direction == '進場' else ['全部出場', '停損', '停利']
-    subset = remembered_widget(st.radio, '條件類型', subsets, horizontal=True, key='reason_subset-'+direction)
-    column = 'open_reason' if direction == '進場' else 'close_reason'
     period = st.session_state.get('_condition_period')
+    status = '全部年度'
+    if period:
+        year, month = period
+        status = f'目前統計月份：{year}/{month:02d}' if month is not None else f'目前統計年度：{year}'
+    statistics_heading('statistics_reasons_heading', '進出場條件統計',
+                       '依進場、加碼及出場原因統計次數、損益與勝率。', status)
+    with st.container(key='reason_controls'):
+        switch, choices, guidance = st.columns([1, 4, 4], gap='small', vertical_alignment='center')
+        show_exit = remembered_widget(switch.toggle, '切換出場條件', key='reason_show_exit',
+                                      value=remembered_value('reason_direction', '進場') == '出場')
+        direction = '出場' if show_exit else '進場'
+        subsets = ['全部出場', '停損', '停利'] if show_exit else ['全部進場', '建倉', '加碼']
+        subset = remembered_widget(choices.radio, '條件類型', subsets, horizontal=True,
+                                   label_visibility='collapsed', key='reason_subset-'+direction)
+        with guidance, st.container(key='reason_guidance'):
+            st.caption('點選一筆條件可前往交易明細，並套用該條件與目前的年度／月份範圍。')
+    column = 'open_reason' if direction == '進場' else 'close_reason'
     table = run_analysis(data, ('reason', column, period), lambda: reason_statistics(frame, column))
     if not subset.startswith('全部') and not table.empty:
         table = table.loc[table[column].str.strip().str.startswith(subset)]
     if table.empty:
         st.info('沒有對應條件紀錄。')
         return
-    table = table.sort_values(column, kind='stable')
+    table = table.sort_values('condition', kind='stable', na_position='last')
     key = f"reason_statistics-{direction}-{subset}-{period}-{st.session_state.get('_period_epoch', 0)}"
-    st.caption('點選一筆條件可前往交易明細，並套用該條件與目前的年度／月份範圍。')
     def choose_reason(event):
         rows = event.get('selection', {}).get('rows', [])
         if not rows or type(rows[0]) is not int or not 0 <= rows[0] < len(table):
@@ -77,15 +107,25 @@ def render_reasons(frame, data):
         seen = st.session_state.setdefault('_reason_drill_events', [])
         if not event_id or event_id in seen:
             return False
-        conditions = [dict(field=column, op='等於', value=str(table.iloc[rows[0]][column]))]
+        reason = str(table.iloc[rows[0]][column])
+        conditions = [dict(field=column, op='等於', value=reason)]
+        period_label = '全部年度'
         if period:
             year, month = period
+            period_label = f'{year}/{month:02d}' if month else str(year)
             start = pd.Timestamp(year=year, month=month or 1, day=1)
             end = start+(pd.DateOffset(months=1) if month else pd.DateOffset(years=1))-pd.Timedelta(days=1)
             conditions.append(dict(field='close_Time', op='介於', value=str(start.date()), upper=str(end.date())))
         seen.append(event_id)
         del seen[:-64]
         st.session_state['_statistics_drill'] = conditions
+        origin = {'run': data.get('created_at'), 'mode': data.get('mode'), 'period': period_label, 'reason': reason}
+        origin_key = drill_origin_scope(data)
+        st.session_state[origin_key] = origin
+        try:
+            save_filter_preferences(origin_key, origin)
+        except OSError as error:
+            st.warning(f'來源仍保留於本次工作階段，但本機保存失敗：{error}')
         st.session_state['_requested_topic'] = '交易與 KBar 分析'
         # Change the component key when returning, without another statistics render.
         st.session_state['_period_epoch'] = st.session_state.get('_period_epoch', 0)+1

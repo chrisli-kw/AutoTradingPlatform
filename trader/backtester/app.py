@@ -9,8 +9,7 @@ from code_editor import strategy_editor
 from worker import BacktestWorker
 from workspace import STRATEGY_CLASSES, save_workspace
 from views import render_transactions, render_kbars
-from analytics import render_analytics, cached_daily_catalog
-from performance_panels import daily_enabled
+from analytics import render_analytics
 from preferences import load_topic, save_topic
 from preferences import load_result_selections, save_result_selection
 from data import clear_history_except_best
@@ -392,8 +391,8 @@ def render_diagnostics():
                 st.caption(f"進度傳送：{metrics['events']:,} 次，工作程序耗時 {metrics['report_seconds']:.4f} 秒（已包含在模擬時間內）。")
 
 
-TOPICS = ['回測工作區與績效', '年度／月份與條件統計', '交易與 KBar 分析']
-TOPIC_IDS = ['workspace', 'statistics', 'trades']
+TOPICS = ['回測工作區與績效', '交易與 KBar 分析']
+TOPIC_IDS = ['workspace', 'trades']
 for setting, value in load_design_preferences().items():
     st.session_state.setdefault('studio_'+setting, value)
 if 'studio_profile' not in st.session_state:
@@ -404,6 +403,10 @@ APPEARANCES = {'light': '淺色', 'oled': 'OLED 深色'}
 if 'topic' not in st.session_state:
     saved_topic = load_topic()
     view = st.query_params.get('view', saved_topic)
+    if view == 'statistics':
+        view = 'workspace'
+        st.query_params['view'] = view
+        st.session_state['_scroll_to_conditions'] = True
     st.session_state['topic'] = TOPICS[TOPIC_IDS.index(view)] if view in TOPIC_IDS else TOPICS[0]
     if view in TOPIC_IDS and view != saved_topic:
         try:
@@ -453,10 +456,8 @@ for name in STRATEGY_CLASSES:
 # Streamlit 1.45 tabs eagerly execute every hidden panel. This navigation renders one topic.
 if st.session_state.get('topic') in ['回測工作區', '績效圖表']:
     st.session_state['topic'] = TOPICS[0]
-elif st.session_state.get('topic') in ['年度／月份統計', '進出場條件統計']:
-    st.session_state['topic'] = TOPICS[1]
 elif st.session_state.get('topic') in ['回測交易明細', 'KBar 與技術指標']:
-    st.session_state['topic'] = TOPICS[2]
+    st.session_state['topic'] = TOPICS[1]
 elif st.session_state.get('topic') not in TOPICS:
     st.session_state['topic'] = TOPICS[0]
 
@@ -564,10 +565,10 @@ def settings_dialog():
         appearance_tab, source_tab = st.tabs(['外觀', '資料來源與快取'])
         with appearance_tab:
             with st.container(key='design_settings_row'):
-                colors, shapes, corners = st.columns([1, 1, 1.15], gap='small', vertical_alignment='bottom')
+                colors, shapes, corners = st.columns([1, 1, 1.15], gap='small')
                 scheme = remembered_widget(colors.selectbox, 'UI 配色', list(COLOR_SCHEMES), index=list(COLOR_SCHEMES).index(st.session_state['studio_color_scheme']), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
                 style = remembered_widget(shapes.selectbox, '按鈕與邊界風格', list(UI_STYLES), index=list(UI_STYLES).index(st.session_state['studio_ui_style']), format_func=UI_STYLES.get, key='ui_style_draft')
-                with corners:
+                with corners, st.container(key='roundness_control'):
                     st.markdown('按鈕與邊界圓角程度', help='0：方形；50：所選風格的預設圓角；100：最大圓角。拖曳或按 −／＋ 即套用並自動儲存，不會套用其他尚未儲存的設定。')
                     with st.container(key='roundness_adjust'):
                         less, track, more = st.columns([1, 8, 1], gap='small', vertical_alignment='center')
@@ -641,8 +642,7 @@ def settings_dialog():
 
 
 layout_names = {TOPICS[0]: ('workspace', 'workspace_left', 'workspace_right'),
-                TOPICS[1]: ('statistics', 'statistics_left', 'statistics_right'),
-                TOPICS[2]: ('trades', 'trade_panel', 'kbar_panel')}
+                TOPICS[1]: ('trades', 'trade_panel', 'kbar_panel')}
 # Apply theme and history dimensions before streaming any visible widgets.
 appearance = 'oled' if st.session_state['appearance'] == APPEARANCES['oled'] else 'light'
 st.session_state['studio_appearance'] = appearance
@@ -687,8 +687,6 @@ if topic == TOPICS[0]:
         render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
         from strategy_review import show_validation
         show_validation(workspace, snapshot_path, st.session_state.get('execution_mode', st.session_state.get('history_mode', 'short')))
-    with workspace_right:
-        st.subheader('績效圖表', help='累積損益、每日回撤與月年損益按進場日期歸屬；日 K 依曆日彙整。回撤為累加標準化報酬距高點下降的百分點，非帳戶資金回撤。\n\n滑鼠移到圖表左側會顯示六點把手，可上下拖曳並自動保存順序；把手也可聚焦後使用上下鍵。左下角滑入顯示 ⤢ 放大，Esc 返回。日期圖之間保留同步游標與縮放。日 K 預設關閉，開啟時才載入資料並繪製。')
 
 path = Path(snapshot_path).expanduser()
 data = None
@@ -770,15 +768,6 @@ else:
     if not data.get('history_available', True):
         st.warning('此舊紀錄只保存 Summary，沒有交易與 KBar，無法還原該次圖表。之後的新回測會保存完整分析資料。')
     records = data['Records']
-    if topic == TOPICS[2] or topic == TOPICS[0] and daily_enabled():
-        if data.get('bars_file'):
-            bars_identity = file_identity(path.parent / data['bars_file'])
-            if topic == TOPICS[0]:
-                data = {
-                    **data, 'daily_catalog': cached_daily_catalog(*bars_identity[:3], data['mode'],
-                                                                  lambda *_: read_bars(*bars_identity), revision=bars_identity[3])}
-            else:
-                data = {**data, **read_bars(*bars_identity), '_bars_identity': bars_identity}
     if topic == TOPICS[0]:
         from strategy_review import show_strategy_version
         baseline = record_baseline(history_for_mode(header, data['mode']))
@@ -795,32 +784,37 @@ else:
         with workspace_left:
             render_diagnostics()
         with workspace_right:
-            show_strategy_version(data, baseline, load_historical_draft)
-            render_analytics(records, data, 'performance')
-    elif topic == TOPICS[1]:
-        left, right = st.columns([1, 2], gap='large')
-        with left, st.container(key='statistics_left'):
-            st.subheader('年度／月份統計', help='以平倉日期、交易方向分組；零損益歸入非獲利交易。\n\n點選年度會進入該年度的每月統計；點選月份再縮小右側範圍。取消月份恢復全年，返回年度統計恢復全部年度。')
-            selected_period = render_analytics(records, data, 'period')
-        with right, st.container(key='statistics_right'):
-            st.subheader('進出場條件統計', help='依進場、加碼及出場原因統計次數、損益與勝率。左側選取年度或月份後，此處會同步篩選；目前範圍顯示於標題下方。')
-            if selected_period is None:
-                st.caption('全部年度')
+            st.markdown('<nav class="studio-analysis-jumps" aria-label="工作區分析區塊">'
+                        '<button type="button" data-analysis-section="statistics_left">年度／月份</button>'
+                        '<button type="button" data-analysis-section="statistics_right">進出場條件</button>'
+                        '<button type="button" data-analysis-section="performance_section">績效圖表</button></nav>',
+                        unsafe_allow_html=True)
+            if st.session_state.pop('_scroll_to_conditions', False):
+                st.markdown('<span data-analysis-jump="statistics_right" hidden></span>', unsafe_allow_html=True)
+            if st.session_state.pop('_return_to_condition_origin', False):
+                st.markdown('<span data-analysis-return="true" hidden></span>', unsafe_allow_html=True)
+            with st.container(key='statistics_left'):
+                selected_period = render_analytics(records, data, 'period')
+            with st.container(key='statistics_right'):
                 condition_records = records
-            else:
-                selected_year, selected_month = selected_period
-                closed = pd.to_datetime(records.close_Time, errors='coerce')
-                mask = closed.dt.year == selected_year
-                if selected_month is None:
-                    st.caption(f'目前統計年度：{selected_year}')
-                else:
-                    st.caption(f'目前統計月份：{selected_year}/{selected_month:02d}')
-                    mask &= closed.dt.month == selected_month
-                condition_records = records.loc[mask]
-            render_analytics(condition_records, data, 'reason')
-    elif topic == TOPICS[2]:
+                if selected_period is not None:
+                    year, month = selected_period
+                    closed = pd.to_datetime(records.close_Time, errors='coerce')
+                    mask = closed.dt.year == year
+                    if month is not None:
+                        mask &= closed.dt.month == month
+                    condition_records = records.loc[mask]
+                render_analytics(condition_records, data, 'reason')
+            with st.container(key='performance_section'):
+                st.subheader('績效圖表', help='展開圖表才會繪製。累積損益、每日回撤與月年損益按進場日期歸屬。')
+                show_strategy_version(data, baseline, load_historical_draft)
+                render_analytics(records, data, 'performance')
+    elif topic == TOPICS[1]:
         transactions, charts = st.columns([1, 2], gap='large')
         with transactions, st.container(key='trade_panel'):
             selected = render_transactions(data, path)
         with charts, st.container(key='kbar_panel'):
+            if data.get('bars_file'):
+                bars_identity = file_identity(path.parent / data['bars_file'])
+                data = {**data, **read_bars(*bars_identity), '_bars_identity': bars_identity}
             render_kbars(data, selected)

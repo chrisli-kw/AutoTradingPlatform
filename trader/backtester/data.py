@@ -418,7 +418,29 @@ def format_candle_hover(figure):
     return figure
 
 
-def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_gaps=None):
+def chart_rangebreaks(times):
+    ordered = times.drop_duplicates().sort_values().reset_index(drop=True)
+    intervals = ordered.diff().dropna()
+    step = intervals.median()
+    if pd.notna(step) and step > pd.Timedelta(0):
+        return [dict(bounds=[(ordered.iloc[index-1]+step).isoformat(), ordered.iloc[index].isoformat()])
+                for index in intervals[intervals > step*1.5].index]
+    return []
+
+
+def chart_trade_lines(trade):
+    trades = trade_records(trade)
+    colors = ['#2563eb', '#a855f7', '#059669', '#ea580c', '#db2777', '#0891b2']
+    for index, item in enumerate(trades):
+        trade_id = item.get('交易編號', index)
+        color_index = int(trade_id) if str(trade_id).isdigit() else index
+        for time_key, color in [('open_Time', '#06b6d4'), ('close_Time', '#f59e0b')]:
+            when = pd.Timestamp(item[time_key]).isoformat()
+            yield dict(type='line', x0=when, x1=when, y0=0, y1=1, yref='y domain',
+                       line=dict(color=colors[color_index % len(colors)] if len(trades) > 1 else color, dash='dot'))
+
+
+def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_gaps=None, price_overlays=()):
     trades = trade_records(trade)
     indicators = [c for c in indicators if c in frame.columns]
     volume = 'volume' in frame
@@ -441,6 +463,10 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
         maximum_volume = float(maximum_volume) if pd.notna(maximum_volume) and maximum_volume > 0 else 1.
         figure.update_yaxes(range=[0, maximum_volume*4], showgrid=False, showticklabels=False,
                             zeroline=False, fixedrange=True, row=1, col=1, secondary_y=True)
+    for column, label, color in price_overlays:
+        figure.add_trace(go.Scatter(x=frame.Time, y=frame[column], name=label, mode='lines',
+                                   connectgaps=False, showlegend=True, line=dict(color=color, width=1.6)),
+                         row=1, col=1)
     for row, column in enumerate(indicators, start=2):
         figure.add_trace(go.Scatter(x=frame.Time, y=frame[column], name=column,
                                    mode='lines', connectgaps=False), row=row, col=1)
@@ -461,12 +487,11 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
                                        customdata=[[str(trade_id), str(item.get('name', ''))]],
                                        hovertemplate='交易 %{customdata[0]} · %{customdata[1]}<br>%{x}<br>價格 %{y:,.0f}<extra>%{fullData.name}</extra>',
                                        marker=dict(symbol=symbol, color=color, size=14)), row=1, col=1)
-            # add_shape accepts datetime strings without Plotly's datetime vline annotation arithmetic.
-            for row in range(1, count+1):
-                figure.add_shape(type='line', x0=when.isoformat(), x1=when.isoformat(),
-                                 y0=0, y1=1, yref='y domain', line=dict(color=color, dash='dot'),
-                                 row=row, col=1)
+    for shape in chart_trade_lines(trade):
+        for row in range(1, count+1):
+            figure.add_shape(shape, row=row, col=1)
     price_columns = [c for c in ['open', 'high', 'low', 'close'] if c in frame]
+    price_columns.extend(column for column, _, _ in price_overlays)
     if price_columns:
         minimum = frame[price_columns].min().min()
         maximum = frame[price_columns].max().max()
@@ -480,16 +505,12 @@ def build_chart(frame, indicators=(), trade=None, price_padding=None, compress_g
     if compress_gaps is None:
         compress_gaps = bool(trades)
     if compress_gaps and len(frame) > 1:
-        # Hide irregular market closures without fabricating or aggregating candles.
-        times = frame.Time.drop_duplicates().sort_values().reset_index(drop=True)
-        intervals = times.diff().dropna()
-        step = intervals.median()
-        if step > pd.Timedelta(0):
-            gaps = intervals[intervals > step*1.5]
-            breaks = [dict(bounds=[(times.loc[index-1]+step).isoformat(), times.loc[index].isoformat()])
-                      for index in gaps.index if index-1 in times.index]
-            figure.update_xaxes(rangebreaks=breaks)
+        figure.update_xaxes(rangebreaks=chart_rangebreaks(frame.Time))
     figure.update_layout(height=600+170*(count-1), margin=dict(l=25, r=25, t=40, b=30),
                          hovermode='x unified', template='plotly_dark', showlegend=False)
+    if price_overlays:
+        for trace in figure.data:
+            trace.showlegend = trace.showlegend is True
+        figure.update_layout(showlegend=True, legend=dict(orientation='h', x=0, y=1, yanchor='bottom'))
     figure.update_xaxes(rangeslider_visible=False, showspikes=False, showticklabels=True, ticks='outside', automargin=True)
     return format_candle_hover(figure)

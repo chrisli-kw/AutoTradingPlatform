@@ -1,4 +1,5 @@
 """Synthetic-only research tests: python -m unittest discover -s trader/backtester -p check_research.py."""
+import json
 import sys
 from pathlib import Path
 import unittest
@@ -13,6 +14,15 @@ from research import (research_frame, entry_samples, selection_mask, describe, d
                       forward_samples, quantile_report, time_stability, lag_relationship,
                       excursions, walk_forward, conditional_returns)
 from research_ui import compute, TOOLS
+
+
+def apply_formula(page, value):
+    component = next(element for element in page.get('component_instance')
+                     if json.loads(element.proto.json_args).get('formula') is True)
+    revision = json.loads(component.proto.json_args)['revision']
+    states = page._tree.get_widget_states()
+    states.widgets.add(id=component.proto.id, json_value=json.dumps(dict(revision=revision, value=value)))
+    page._run(states)
 
 
 class ResearchTests(unittest.TestCase):
@@ -185,7 +195,7 @@ filtered, _ = render_filters(pd.DataFrame({'ATR': [3, 8, 12]}), 'formula-toggle'
 st.session_state['matched'] = filtered.ATR.tolist()
 '''
         page = AppTest.from_string(code).run()
-        page.text_area[0].set_value('ATR > 6').run()
+        apply_formula(page, 'ATR > 6')
         self.assertEqual(page.session_state['matched'], [])
         page.toggle[0].set_value(False).run()
         self.assertFalse(page.selectbox)
@@ -249,7 +259,7 @@ render_research(bars,['close','high','low','ATR','other'],{'created_at':'fixture
             next(w for w in page.selectbox if w.label == '分析工具').set_value(tool).run()
             self.assertFalse(page.exception, tool)
             if tool == TOOLS[-1]:
-                next(w for w in page.text_area if w.label == '手動條件算式').set_value('atr < other and Close > 100').run()
+                apply_formula(page, 'atr < other and Close > 100')
             next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
             self.assertFalse(page.exception, tool)
             self.assertFalse(page.error, tool)

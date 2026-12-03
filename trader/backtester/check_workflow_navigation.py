@@ -37,6 +37,21 @@ def widget(page, kind, label):
 
 
 class NavigationChecks(unittest.TestCase):
+    def test_reason_table_defaults_to_numeric_condition_order(self):
+        page = self.app("""
+import pandas as pd
+from statistics_ui import render_reasons
+frame = pd.DataFrame({'open_reason': ['Open - c10', 'Open - c2', 'Open - c1', 'Other'],
+                      'close_reason': ['Exit - c10', 'Exit - c2', 'Exit - c1', 'Other'], 'profit': [1., 2., 3., 4.]})
+render_reasons(frame, {'created_at': 'fixture', 'mode': 'short', 'Records': frame})
+""").run()
+        for show_exit in (False, True):
+            page.toggle(key='reason_show_exit').set_value(show_exit).run()
+            table = next(e for e in page.get('component_instance') if 'reason_statistics-' in e.proto.id)
+            payload = json.loads(json.loads(table.proto.json_args)['payload'])
+            index = payload['columns'].index('condition')
+            self.assertEqual([row[index] for row in payload['data']], [1, 2, 10, None])
+
     def app(self, source):
         import uuid
         path = self.folder/(uuid.uuid4().hex+'.py')
@@ -257,6 +272,7 @@ render_kbars(dict(mode='short',created_at='fixture',KBars_short={'1T':st.session
         next(w for w in page.selectbox if w.label.startswith('運算子')).set_value('小於').run()
         widget(page, 'text_input', '條件值').set_value('2').run()
         self.assertFalse(page.exception)
+        page.button(key='kbar_toggle_kbar_figure').click().run()
         before = json.loads(page.get('plotly_chart')[0].proto.spec)
         widget(page, 'text_input', '條件值').set_value('1').run()
         after = json.loads(page.get('plotly_chart')[0].proto.spec)
@@ -342,6 +358,7 @@ if st.radio('page',['chart','other'])=='chart':
         widget(page, 'selectbox', '條件 2 欄位').set_value('Time').run()
         [w for w in page.selectbox if w.label=='運算子'][1].set_value('大於等於').run()
         widget(page, 'text_input', '條件值').set_value('2026-01-01').run()
+        page.button(key='kbar_toggle_kbar_figure').click().run()
         before = json.loads(page.get('plotly_chart')[0].proto.spec)['data'][0]['x']
         widget(page, 'radio', 'page').set_value('other').run()
         widget(page, 'radio', 'page').set_value('chart').run()
@@ -369,13 +386,14 @@ if st.radio('page',['chart','other'])=='chart':
         with patch('analytics.cached_daily_catalog', side_effect=AssertionError('daily prices must stay lazy')):
             page.run()
         self.assertFalse(page.exception)
-        self.assertFalse(widget(page, 'toggle', '顯示日 K 與均線').value)
-        self.assertEqual(len(page.get('plotly_chart')), 6)
-        widget(page, 'toggle', '顯示日 K 與均線').set_value(True).run()
+        self.assertEqual(len(page.get('plotly_chart')), 0)
+        page.button(key='performance_toggle_price').click().run()
         self.assertFalse(page.exception)
-        self.assertEqual(len(page.get('plotly_chart')), 7)
+        self.assertEqual(len(page.get('plotly_chart')), 1)
         price = json.loads(page.get('plotly_chart')[0].proto.spec)
         self.assertEqual([trace['type'] for trace in price['data']], ['candlestick', 'scatter', 'scatter', 'scatter'])
+        page.button(key='performance_toggle_balance').click().run()
+        page.button(key='performance_toggle_drawdown').click().run()
         page.session_state['controls_performance_drawdown'] = dict(action='reorder', id='drag1', source='performance_drawdown', target='performance_balance', before=True)
         page.run()
         self.assertFalse(page.exception)
@@ -390,13 +408,12 @@ if st.radio('page',['chart','other'])=='chart':
         reopened = open_page()
         reopened.run()
         self.assertFalse(reopened.exception)
-        self.assertTrue(widget(reopened, 'toggle', '顯示日 K 與均線').value)
+        self.assertEqual(len(reopened.get('plotly_chart')), 3)
         self.assertEqual(reopened.session_state['performance_order'], load_performance_order())
         first = json.loads(reopened.get('plotly_chart')[1].proto.spec)
         self.assertTrue(first['data'][0]['name'].endswith('balance'))
-        widget(page, 'toggle', '顯示日 K 與均線').set_value(False)
         with patch('analytics.cached_daily_catalog', side_effect=AssertionError('disabled daily cannot load bars')):
-            page.run()
+            page.button(key='performance_toggle_price').click().run()
         self.assertFalse(page.exception)
 
     def test_bulk_history_clear_keeps_best_and_other_mode_with_atomic_failure_safety(self):
@@ -517,19 +534,22 @@ if st.radio('page',['chart','other'])=='chart':
         app = str(Path(__file__).with_name('app.py'))
         page = self.app(f"import streamlit as st\nimport runpy\nst.session_state['_script_starts']=st.session_state.get('_script_starts',0)+1\nrunpy.run_path({app!r},run_name='__main__')\n")
         page.session_state['snapshot_path'] = str(path)
-        page.session_state['topic'] = '年度／月份與條件統計'
+        page.session_state['topic'] = '回測工作區與績效'
         page.run()
         self.assertFalse(page.exception)
         select_row(page, 'annual_statistics-', lambda row: row['year'] == 2026)
         self.assertFalse(page.exception)
         self.assertEqual(page.session_state['_condition_period'], (2026, None))
+        self.assertIn('(2026 年每月統計)', [caption.value for caption in page.caption])
+        self.assertIn('(目前統計年度：2026)', [caption.value for caption in page.caption])
         self.assertTrue(any('monthly_statistics-' in e.proto.id for e in page.get('component_instance')))
         select_row(page, 'monthly_statistics-', lambda row: row['month'] == 2)
         self.assertEqual(page.session_state['_condition_period'], (2026, 2))
+        self.assertIn('(目前統計月份：2026/02)', [caption.value for caption in page.caption])
         widget(page, 'radio', '條件類型').set_value('加碼').run()
         reopened = AppTest.from_file(app)
         reopened.session_state['snapshot_path'] = str(path)
-        reopened.session_state['topic'] = '年度／月份與條件統計'
+        reopened.session_state['topic'] = '回測工作區與績效'
         reopened.run()
         self.assertFalse(reopened.exception)
         self.assertEqual(reopened.session_state['_condition_period'], (2026, 2))
@@ -543,11 +563,12 @@ if st.radio('page',['chart','other'])=='chart':
         payload = json.loads(json.loads(table.proto.json_args)['payload'])
         self.assertEqual(len(payload['data']), 1, (payload, page.session_state.filtered_state))
         self.assertEqual(payload['data'][0][payload['columns'].index('profit')], 3.)
-        widget(page, 'radio', '檢視主題').set_value('年度／月份與條件統計').run()
+        page.button(key='return_to_trade_condition').click().run()
         self.assertFalse(page.exception)
+        self.assertEqual(page.session_state['_condition_period'], (2026, 2))
         widget(page, 'button', '← 返回年度統計').click().run()
         self.assertIsNone(page.session_state['_condition_period'])
-        widget(page, 'radio', '進出場').set_value('出場').run()
+        page.toggle(key='reason_show_exit').set_value(True).run()
         widget(page, 'radio', '條件類型').set_value('停利').run()
         self.assertFalse(page.exception)
         select_row(page, 'reason_statistics-', lambda row: row['close_reason'] == '停利 - c2')

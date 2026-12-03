@@ -45,11 +45,26 @@ def render_transactions(data, path):
         st.session_state.setdefault('_filter_widget_drafts', {})['trade_profit_filter'] = '全部'
         st.session_state['trade_selection_epoch'] = st.session_state.get('trade_selection_epoch', 0)+1
     st.subheader('回測交易明細', help='可點選多列或勾選交易，右圖會疊加各筆進出場；再次點選可取消。「顯示全部 K 線／清除選取」會恢復完整走勢。')
+    from statistics_ui import drill_origin_scope
+    origin_scope = drill_origin_scope(data)
+    if origin_scope not in st.session_state:
+        st.session_state[origin_scope] = load_filter_preferences(origin_scope)
+    origin = st.session_state[origin_scope]
+    if origin.get('run') == data.get('created_at') and origin.get('mode') == data.get('mode'):
+        label, back = st.columns([2, 1], vertical_alignment='center')
+        reason = origin.get('reason', '').replace('\n', ' ')
+        label.text(f"{origin.get('period', '')} · {reason}")
+        def return_to_statistics():
+            st.session_state['_requested_topic'] = '回測工作區與績效'
+            st.session_state['_return_to_condition_origin'] = True
+        back.button('← 回到來源條件', key='return_to_trade_condition', on_click=return_to_statistics)
     if records.empty:
         st.info('本次沒有交易，仍可瀏覽 KBar 與技術指標。')
     else:
         def clear_trade():
             persist_selection([], force=True)
+            from chart_disclosure import ChartDisclosure
+            ChartDisclosure('kbar').set_open(['price'], True)
             st.session_state['trade_selection_epoch'] = st.session_state.get('trade_selection_epoch', 0)+1
             for key in list(st.session_state):
                 if key.startswith('dates-'):
@@ -83,6 +98,11 @@ def render_transactions(data, path):
                 return
             events.append(event_id)
             del events[:-64]
+            if rows and not st.session_state[selection_state]:
+                from chart_disclosure import ChartDisclosure
+                ChartDisclosure('kbar').set_open(['price'], True)
+                st.session_state['_filter_widget_drafts'] = {
+                    **st.session_state.get('_filter_widget_drafts', {}), 'kbar_view': '走勢與進出場'}
             persist_selection([identifiers[row] for row in rows])
 
         event = dataframe(filtered[columns], on_select='rerun', selection_mode='multi-row', height=720,
@@ -103,10 +123,15 @@ def render_transactions(data, path):
     return selected
 
 
-def overview_bars(frame, indicators=(), limit=5000):
+def overview_bars(frame, indicators=(), limit=5000, sma_periods=(), sma_source=None):
     """Cover the entire time range; aggregate OHLCV only when it is too large to draw."""
     columns = [c for c in frame if str(c).lower() in ['time', 'open', 'high', 'low', 'close', 'volume'] or c in indicators]
-    frame = normalize_bars(frame[columns])
+    if sma_periods:
+        from kbar_panels import add_price_smas
+        frame = add_price_smas(sma_source, frame[columns], sma_periods)
+    else:
+        frame = frame[columns]
+    frame = normalize_bars(frame)
     if len(frame) <= limit:
         return frame, None
     minutes = max(1, int((frame.Time.iloc[-1]-frame.Time.iloc[0]).total_seconds()/60/limit)+1)
@@ -120,8 +145,8 @@ def overview_bars(frame, indicators=(), limit=5000):
 
 
 @st.cache_resource(max_entries=4, show_spinner=False)
-def cached_overview(token, source, scale, name, indicators, limit, _frame):
-    return overview_bars(_frame, indicators, limit)
+def cached_overview(token, source, scale, name, indicators, limit, _frame, sma_periods=(), _sma_source=None):
+    return overview_bars(_frame, indicators, limit, sma_periods, _sma_source)
 
 
 def render_kbars(data, selected):
@@ -179,6 +204,11 @@ def render_kbars(data, selected):
         render_research(frame, research_fields, data, selected, source, scale, name)
         return
 
+    # Keep row identity through filtering so an SMA can use every source bar,
+    # including earlier bars hidden by the date range or the field conditions.
+    if not isinstance(frame.index, pd.RangeIndex):
+        frame = frame.copy(deep=False)
+        frame.index = pd.RangeIndex(len(frame))
     indicator_frame = frame
     frame, filter_token = render_filters(frame, f'kbar_filters-{source}-{scale}-{name}')
     if frame.empty:
@@ -219,28 +249,39 @@ def render_kbars(data, selected):
         limit_column, padding_column = st.columns(2, vertical_alignment='bottom')
     limit = int(chart_settings.widget(limit_column.number_input, '最多顯示 K 棒數', 'limit', 5000,
                                       min_value=100, max_value=100000, step=100))
-    if trade is None:
-        source_count = len(visible)
-        visible, frequency = cached_overview(
-            (data.get('_bars_identity', data['created_at']), str(dates), filter_token), source, scale, name,
-            tuple(indicators), limit, _frame=visible)
+    start, end = visible.Time.iloc[0], visible.Time.iloc[-1]
+
+    def load_chart_window(active_indicators, sma_periods):
+        if trade is not None and len(visible) > limit:
+            st.warning(f'範圍有 {len(visible):,} 根 K 棒，請縮小日期／前後棒數或提高上限，避免省略成交與指標資料。')
+            return None
+        sampled, frequency = cached_overview(
+            (data.get('_bars_identity', data['created_at']), selection_key, filter_token, start, end, len(visible)),
+            source, scale, name, tuple(active_indicators), limit, _frame=visible,
+            sma_periods=sma_periods, _sma_source=indicator_frame)
         if frequency:
-            st.caption(f'所選區間共 {source_count:,} 根 K 棒；目前以 {frequency} 區間起點作為 X 軸，OHLCV 已彙整，指標取區間末值。要看原始時間，請縮小日期範圍或提高顯示上限。')
-    else:
-        visible = normalize_bars(visible)
-    if len(visible) > limit and trade is not None:
-        st.warning(f'範圍有 {len(visible):,} 根 K 棒，請縮小日期／前後棒數或提高上限，避免省略成交與指標資料。')
-    else:
-        default_padding = max(5., float(visible.high.max()-visible.low.min())*.08) if trade is not None and {'high', 'low'}.issubset(visible) else 1000.
-        padding = chart_settings.widget(padding_column.number_input, '價格 Y 軸下方留白（點）', 'padding',
-                                         float(default_padding), min_value=0.)
-        compress_gaps = chart_settings.widget(settings.checkbox, '壓縮休市時間', 'compress_gaps', True)
-        from kbar_panels import render_kbar_panels
-        render_kbar_panels(visible, indicators, selected, padding, compress_gaps,
-                          context=f'{source}:{scale}:{name}',
-                          revision=f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{compress_gaps}",
-                          result=data, window_key=(source, scale, name, selection_key, filter_token,
-                                                   visible.Time.min(), visible.Time.max(), len(visible), limit))
+            st.caption(f'所選區間共 {len(visible):,} 根 K 棒；概覽以 {frequency} 彙整，指標取區間末值。')
+        return sampled
+
+    default_padding = 1000.
+    price_columns = {str(c).lower(): c for c in visible}
+    if trade is not None and {'high', 'low'}.issubset(price_columns):
+        default_padding = max(5., float(visible[price_columns['high']].max()-visible[price_columns['low']].min())*.08)
+    padding = chart_settings.widget(padding_column.number_input, '價格 Y 軸下方留白（點）', 'padding',
+                                     default_padding, min_value=0.)
+    compress_gaps = chart_settings.widget(settings.checkbox, '壓縮休市時間', 'compress_gaps', True)
+    from kbar_panels import SMA_DEFAULTS, render_kbar_panels
+    with settings, st.container(key='kbar_sma_controls'):
+        st.markdown('**價格圖 SMA**', help='以所選週期的原始 K 棒收盤價計算。篩選和縮放只改變顯示範圍；歷史資料不足時，均線等累積到指定棒數才開始繪製。')
+        columns = st.columns(3, gap='small', vertical_alignment='bottom')
+        sma_periods = tuple(chart_settings.widget(column.number_input, f'SMA {slot}（棒）', f'sma_{slot}',
+                                                 default, min_value=1, step=1)
+                            for slot, (column, default) in enumerate(zip(columns, SMA_DEFAULTS), start=1))
+    render_kbar_panels(load_chart_window, indicators, selected, padding, compress_gaps,
+                       context=f'{source}:{scale}:{name}',
+                       revision=f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{start}:{end}:{compress_gaps}",
+                       result=data, window_key=(source, scale, name, selection_key, filter_token, start, end, len(visible), limit),
+                       has_volume='volume' in schema, sma_periods=sma_periods)
     if selected is not None:
         with st.expander('進出場指標對照', expanded=True):
             st.caption('策略以 tOpen／tTime 成交。訊號列與成交所在列分開呈現；跨週期資料需依原回測可用時間解讀。')
@@ -257,7 +298,7 @@ def render_kbars(data, selected):
     with st.expander('KBar 原始欄位'):
         columns = remembered_widget(st.multiselect, '表格欄位（包含非數值欄位）', schema.columns.tolist(),
                                  default=['Time', *indicators], key=f'fields-{source}-{scale}')
-        raw = trade_window(frame, trade, int(context)) if trade is not None else trade_window(frame, start=dates[0], end=dates[1])
+        raw = visible
         preview = normalize_bars(raw.head(1000))[columns]
         st.caption('原始資料前 1,000 列；圖表的概覽彙整不會修改原始資料。')
         dataframe(preview, use_container_width=True, key=f'raw_preview_{source}_{scale}')

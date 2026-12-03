@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from exposure import daily_exposure, equity_at_marks, label_sessions, local_times, session_prices
-from filters import remembered_widget
+from filters import remembered_value, remembered_widget
 from ui import dataframe, palette, style_figure
 from viewer_cache import file_identity, read_bars, run_analysis
 
@@ -80,7 +80,7 @@ def position_distribution(rows, scope, colors, total_days, show_percent=False, *
     return chart
 
 
-def add_exposure_panels(data, baseline, appearance):
+def add_exposure_panels(data, baseline, appearance, opened, controls, settings):
     try:
         market = load_sessions(data)
     except (OSError, ValueError, TypeError, pickle.UnpicklingError) as error:
@@ -90,7 +90,8 @@ def add_exposure_panels(data, baseline, appearance):
         st.info('此紀錄缺少可辨識日夜盤的 KBar，無法計算完整的逐日持倉與權益。')
         return {}
     names = [str(name) for name in market.name.unique()]
-    name = remembered_widget(st.selectbox, '持倉商品', names, key='exposure_product')
+    product_control, scope_control = controls.columns([1, 2])
+    name = remembered_widget(product_control.selectbox, '持倉商品', names, key='exposure_product')
     position = data.get('metadata', {}).get('positions') or {}
     cap = position.get('max_qty', {}).get(name)
     notes = [EXPOSURE_HELP]
@@ -98,12 +99,8 @@ def add_exposure_panels(data, baseline, appearance):
         notes.append('此紀錄未保存商品口數上限。')
     if market.attrs.get('unassigned_night_bars'):
         notes.append('資料尾端缺少下一個日盤，無法確定歸屬的夜盤未列入統計。')
-    scope_control, view_control = st.columns(2)
     scope = remembered_widget(scope_control.radio, '交易時段', ['整日', '日盤', '夜盤'], key='exposure_session',
                               horizontal=True, help='\n\n'.join(notes))
-    granularity = remembered_widget(view_control.radio, '持倉圖尺度', ['月概覽', '逐日明細'], key='exposure_granularity',
-                                    horizontal=True,
-                                    help='柱形是最高持倉，點是時段末持倉。逐日圖省略 0 口柱形與散點；月概覽統計及 CSV 仍計入 0 口。')
     selected = product_records(data, name, market)
     fields = {'open_Time', 'close_Time', 'qty'}
     if not selected.empty and not fields.issubset(selected):
@@ -119,15 +116,21 @@ def add_exposure_panels(data, baseline, appearance):
         st.caption('此商品在所選時段沒有 KBar。')
     if position.get('open_at_end'):
         st.warning('回測結束仍有未平倉部位。持倉依實際事件顯示，此紀錄缺少完整配對資料，無法可靠估算權益。')
-    with st.expander('日夜盤統計與成本情境'):
-        first, second, third = st.columns(3)
-        capital = remembered_widget(first.number_input, '初始資金', min_value=1., value=1_000_000., key='exposure_capital',
-                                    help='權益以所選時段最後一根 K 棒的收價估值，沿用引擎損益方向。費、稅與滑價只套用於此情境。')
-        point = remembered_widget(second.number_input, '每點金額', min_value=.01, value=1., key='exposure_point_value')
-        fee = remembered_widget(third.number_input, '單邊每口手續費', min_value=0., value=0., key='exposure_fee')
-        first, second = st.columns(2)
-        tax = remembered_widget(first.number_input, '單邊交易稅率（%）', min_value=0., max_value=100., value=0., format='%.5f', step=.001, key='exposure_tax')
-        slip = remembered_widget(second.number_input, '單邊滑價（點）', min_value=0., value=0., key='exposure_slippage')
+    if settings is not None:
+        with settings:
+            first, second, third = st.columns(3)
+            capital = remembered_widget(first.number_input, '初始資金', min_value=1., value=1_000_000., key='exposure_capital',
+                                        help='權益以所選時段最後一根 K 棒的收價估值，沿用引擎損益方向。費、稅與滑價只套用於此情境。')
+            point = remembered_widget(second.number_input, '每點金額', min_value=.01, value=1., key='exposure_point_value')
+            fee = remembered_widget(third.number_input, '單邊每口手續費', min_value=0., value=0., key='exposure_fee')
+            first, second = st.columns(2)
+            tax = remembered_widget(first.number_input, '單邊交易稅率（%）', min_value=0., max_value=100., value=0., format='%.5f', step=.001, key='exposure_tax')
+            slip = remembered_widget(second.number_input, '單邊滑價（點）', min_value=0., value=0., key='exposure_slippage')
+    else:
+        capital, point, fee, tax, slip = [remembered_value('exposure_'+key, default) for key, default in
+                                         [('capital', 1_000_000.), ('point_value', 1.), ('fee', 0.), ('tax', 0.), ('slippage', 0.)]]
+    costs = dict(point_value=point, fee=fee, tax_rate=tax/100, slippage=slip, capital=capital)
+    if settings is not None:
         totals = sessions.groupby('session').agg(
             場次=('date', 'size'), 進場口數=('entries_qty', 'sum'), 出場口數=('exits_qty', 'sum'),
             最高持倉=('peak_qty', 'max'), 平均收盤持倉=('end_qty', 'mean'))
@@ -136,7 +139,6 @@ def add_exposure_panels(data, baseline, appearance):
             exits = exits.dropna(subset=['date']).groupby('session').profit
             totals['平倉損益（原始單位）'] = exits.sum()
             totals['獲利明細比例（%）'] = exits.apply(lambda values: 100*values.gt(0).mean())
-        costs = dict(point_value=point, fee=fee, tax_rate=tax/100, slippage=slip, capital=capital)
         equity_fields = fields | {'entry_price', 'exit_price', 'profit'}
         if not position.get('open_at_end') and (selected.empty or equity_fields.issubset(selected)):
             session_equity = run_analysis(data, ('session-equity', market_key, name, tuple(costs.values())),
@@ -144,8 +146,9 @@ def add_exposure_panels(data, baseline, appearance):
             changes = session_equity.equity.diff()
             changes.iloc[0] = session_equity.equity.iloc[0] - capital
             totals['權益變動（扣成本）'] = changes.groupby(sessions.session.to_numpy()).sum(min_count=1)
-        dataframe(totals.reset_index(names='時段'), hide_index=True, key='exposure_sessions_summary')
-    equity_chart = go.Figure()
+        with settings:
+            dataframe(totals.reset_index(names='時段'), hide_index=True, key='exposure_sessions_summary')
+    equity_chart = go.Figure() if 'equity' in opened else None
     position_series = []
     rows = active[['date', 'end_qty', 'peak_qty', 'entries_qty', 'exits_qty']].copy()
     colors = palette(appearance)
@@ -190,22 +193,27 @@ def add_exposure_panels(data, baseline, appearance):
     def add_curves(result_data, generation, rows, trades, limit, label='', dash='solid', incomplete=False):
         if rows.empty:
             return None
-        position_series.append((rows, limit, label, dash))
+        if 'positions' in opened:
+            position_series.append((rows, limit, label, dash))
+        if equity_chart is None and (settings is None or label):
+            return None
         if incomplete or (not trades.empty and not {'qty', 'entry_price', 'exit_price', 'profit', 'open_Time', 'close_Time'}.issubset(trades)):
             return None
         result = run_analysis(result_data, ('exposure-equity', generation, name, scope, tuple(costs.values())),
                               lambda: equity_at_marks(rows, trades, **costs))
-        for values, title in [
+        curves = [
             (result.equity, '扣成本權益'),
             (result.equity + result.cost, '零成本權益'),
             (capital + result.net_realized, '扣成本累計已實現損益＋初始資金'),
-        ]:
-            equity_chart.add_scatter(x=rows.date, y=values, name=label+title, mode='lines',
-                                     line=dict(dash=dash), visible='legendonly' if label and title != '扣成本權益' else True)
+        ]
+        if equity_chart is not None:
+            for values, title in curves:
+                equity_chart.add_scatter(x=rows.date, y=values, name=label+title, mode='lines',
+                                         line=dict(dash=dash), visible='legendonly' if label and title != '扣成本權益' else True)
         return result
 
     equity = add_curves(data, market_key, active, selected, cap, incomplete=position.get('open_at_end', False))
-    if baseline is not None:
+    if baseline is not None and opened.intersection(('positions', 'equity')):
         try:
             reference_market = load_sessions(baseline)
             if not reference_market.empty and name in reference_market.name.unique():
@@ -224,13 +232,16 @@ def add_exposure_panels(data, baseline, appearance):
     if equity is not None:
         rows = rows.assign(收價=equity.mark.to_numpy(), 累計成本=equity.cost.to_numpy(), 未實現損益=equity.unrealized.to_numpy(),
                            淨權益=equity.equity.to_numpy(), 權益回撤_pct=equity.drawdown_pct.to_numpy())
-    st.download_button('下載持倉與權益 CSV', rows.to_csv(index=False).encode('utf-8-sig'), 'exposure.csv', 'text/csv',
-                       key='performance_exposure_csv',
-                       help=(f'逐日資料。所選時段最後一次估值的累計成本為 {equity.cost.iloc[-1]:,.2f}，'
-                             f'權益最大回撤為 {equity.drawdown_pct.min():,.2f}%。' if equity is not None else '匯出逐日持倉資料。'))
+    if settings is not None:
+        settings.download_button('下載持倉與權益 CSV', rows.to_csv(index=False).encode('utf-8-sig'), 'exposure.csv', 'text/csv',
+                                 key='performance_exposure_csv',
+                                 help=(f'逐日資料。所選時段最後一次估值的累計成本為 {equity.cost.iloc[-1]:,.2f}，'
+                                       f'權益最大回撤為 {equity.drawdown_pct.min():,.2f}%。' if equity is not None else '匯出逐日持倉資料。'))
     extra = {}
     if position_series:
         def render_positions():
+            granularity = remembered_widget(st.radio, '持倉圖尺度', ['月概覽', '逐日明細'], key='exposure_granularity',
+                                            horizontal=True, help='逐日圖略過 0 口圖示；統計和 CSV 仍計入 0 口。')
             end_title = '日終持倉' if scope == '整日' else '時段末持倉'
             fields = {'end': ('end_qty',), 'peak': ('peak_qty',), 'either': ('end_qty', 'peak_qty')}
             labels = {'end': end_title, 'peak': '最高持倉', 'either': '任一符合'}
@@ -282,7 +293,7 @@ def add_exposure_panels(data, baseline, appearance):
                                   hide_index=True, key='position_filter_dates')
 
         extra['positions'] = render_positions
-    if not active.empty:
+    if 'position_distribution' in opened and not active.empty:
         def render_position_distribution():
             show_percent = remembered_widget(st.toggle, '顯示交易日百分比', key='position_distribution_percent',
                                              value=False)
@@ -301,7 +312,7 @@ def add_exposure_panels(data, baseline, appearance):
                                     theme=None, use_container_width=True, key='performance-chart-'+key)
 
         extra['position_distribution'] = render_position_distribution
-    if equity_chart.data:
+    if equity_chart is not None and equity_chart.data:
         equity_chart.update_layout(height=326, margin=dict(t=64, b=35), hovermode='x unified', yaxis_title='金額')
         extra['equity'] = style_figure(equity_chart, appearance).to_dict()
     return extra

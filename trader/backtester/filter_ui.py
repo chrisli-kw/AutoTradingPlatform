@@ -26,13 +26,14 @@ def _model(key):
         formula = saved.get('formula', '')
         st.session_state[state_key] = dict(rows=rows, match=saved.get('match', 'AND'), revision=uuid.uuid4().hex,
                                            formula=formula if isinstance(formula, str) else '',
+                                           formula_revision=saved.get('formula_revision', ''),
                                            show_rows=saved.get('show_rows', True) is not False)
     return scope, st.session_state[state_key]
 
 
 def _save(scope, model):
     try:
-        save_filter_preferences(scope, {key: model[key] for key in ('rows', 'match', 'formula', 'show_rows')})
+        save_filter_preferences(scope, {key: model[key] for key in ('rows', 'match', 'formula', 'formula_revision', 'show_rows')})
     except OSError as error:
         st.error(f'篩選條件仍保留於本次工作階段，但本機保存失敗：{error}')
 
@@ -41,7 +42,7 @@ def seed_filters(key, conditions):
     """Replace a builder from a statistics drill-through without executing code."""
     scope, model = _model(key)
     model.update(rows=[dict(condition, id=uuid.uuid4().hex) for condition in conditions],
-                 match='AND', formula='', revision=uuid.uuid4().hex)
+                 match='AND', formula='', revision=uuid.uuid4().hex, formula_revision=uuid.uuid4().hex)
     _save(scope, model)
 
 
@@ -90,7 +91,7 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
         _save(scope, model)
 
     def clear():
-        model.update(rows=[], match='AND', formula='', revision=uuid.uuid4().hex)
+        model.update(rows=[], match='AND', formula='', revision=uuid.uuid4().hex, formula_revision=uuid.uuid4().hex)
         _save(scope, model)
 
     formula = model['formula'].strip() if allow_formula else ''
@@ -133,6 +134,7 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
                                   on_change=update, args=(row, 'op', row_key+':op'))
             row['op'] = op
             condition = dict(field=field, op=op)
+            custom_value = False
             with columns[2]:
                 if op == '介於':
                     if kind == 'datetime':
@@ -161,8 +163,8 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
                             value = choice
                             row['value'] = choice
                         else:
-                            value = st.text_input('自訂條件值', value=current, key=row_key+':value',
-                                                  on_change=update, args=(row, 'value', row_key+':value'))
+                            custom_value = True
+                            value = current
                     elif kind == 'datetime':
                         value = _datetime_value('條件值', row, 'value', row_key, scope, model)
                     else:
@@ -179,24 +181,27 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
                 with st.container(key='filter_remove_'+row['id']):
                     st.button('−', key=row_key+':remove', help='刪除此條件', on_click=edit_rows,
                               args=(row['id'], False), use_container_width=True)
+            if custom_value:
+                condition['value'] = st.text_input(f'條件 {index+1} 自訂值', value=current, key=row_key+':value',
+                                                   on_change=update, args=(row, 'value', row_key+':value'))
             if op not in (*NULL_OPS, '為空字串', '非空字串') and (not (str(condition.get('value', '')) if kind == 'str' else str(condition.get('value', '')).strip()) or
                     op == '介於' and not str(condition.get('upper', '')).strip()):
                 continue
             conditions.append(condition)
         if allow_formula:
-            formula_key = prefix+':formula'
-
-            def save_formula():
-                model['formula'] = st.session_state[formula_key]
-                _save(scope, model)
-
+            from code_editor import strategy_editor
             with st.container(key='research_filter_formula_'+scope):
-                formula = st.text_area('手動條件算式', value=model['formula'], key=formula_key, height=85,
-                                       max_chars=2000, on_change=save_formula,
-                                       placeholder='ATR < std15 and (ATR * 3 < cum_high - price)',
-                                       help='可用欄位名、差值、四則運算、比較（例如 ==、<、>=）、括號和 and／or／not。'
-                                            '算式視為一條條件，可與上方下拉條件一起使用。欄位優先採用完全相同的名稱，'
-                                            '找不到 price 時會使用當根 K 棒的 close。').strip()
+                st.markdown('手動條件算式', help='可用欄位名、差值、四則運算、比較、括號和 and／or／not。'
+                            '算式視為一條條件，可與上方下拉條件一起使用。欄位優先採用完全相同的名稱，'
+                            '找不到 price 時會使用當根 K 棒的 close。')
+                identity = 'formula:'+scope
+                draft = strategy_editor('手動條件算式', model['formula'], identity+':'+str(model['formula_revision']),
+                                        key=identity, appearance=st.session_state.get('studio_appearance', 'light'),
+                                        formula=True)
+                if len(draft) <= 2000 and draft != model['formula']:
+                    model['formula'] = draft
+                    _save(scope, model)
+                formula = model['formula'].strip()
             if formula:
                 conditions.append({'expression': formula})
         with st.container(key='filter_clear_'+scope):

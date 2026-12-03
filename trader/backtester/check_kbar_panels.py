@@ -6,10 +6,29 @@ import unittest
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from kbar_panels import build_kbar_panels
+from kbar_panels import SMA_FIELDS, build_kbar_panels
+from views import overview_bars
 
 
 class KBarPanelsChecks(unittest.TestCase):
+    def test_sma_uses_unfiltered_source_and_precedes_overview_aggregation(self):
+        times = pd.date_range('2026-01-01 09:00', periods=18, freq='min')
+        closes = pd.Series(range(100, 118))
+        source = pd.DataFrame({'Time': times, 'Close': closes, 'volume': 1})
+        visible = source.iloc[[4, 7, 11, 13, 15, 17]]
+        periods = (3, 5, 30)
+        bars, frequency = overview_bars(visible, limit=3, sma_periods=periods, sma_source=source)
+        self.assertIsNotNone(frequency)
+        expected = closes.rolling(3).mean().loc[visible.index]
+        expected.index = visible.Time
+        self.assertEqual(bars[SMA_FIELDS[0]].tolist(), expected.resample(frequency).last().dropna().tolist())
+        self.assertTrue(bars[SMA_FIELDS[2]].isna().all())
+        figure = build_kbar_panels(bars, (), None, 0, False, 'light', sma_periods=periods)['price'][1]
+        lines = [trace for trace in figure.data if trace.showlegend]
+        self.assertEqual([trace.name for trace in lines], ['SMA 3', 'SMA 5', 'SMA 30'])
+        self.assertTrue(all(trace.yaxis == 'y' for trace in lines))
+        self.assertLess(figure.layout.yaxis.range[0], bars.close.min())
+
     def test_independent_panels_keep_price_volume_markers_and_shared_dates(self):
         times = pd.to_datetime(['2026-01-01 09:00','2026-01-01 09:01','2026-01-02 09:00'])
         bars = pd.DataFrame(dict(Time=times, open=[100,101,102], high=[102,103,104],

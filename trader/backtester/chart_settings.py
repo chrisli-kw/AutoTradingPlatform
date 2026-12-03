@@ -74,7 +74,7 @@ class ChartSettings:
             store(False)
 
         with st.container(key='chart_range_controls'):
-            range_column, calendar_column = st.columns([1.15, 1], gap='small', vertical_alignment='bottom')
+            range_column, calendar_column = st.columns([1.15, 1], gap='small')
         with range_column:
             st.radio('瀏覽期間', choices, horizontal=True, key=range_key, on_change=choose_range)
         with calendar_column:

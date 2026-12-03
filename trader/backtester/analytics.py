@@ -137,9 +137,6 @@ def render_analytics(records, data, section='performance'):
             st.info('本次沒有成交明細。持倉分析仍可顯示有資料的時段。')
         from performance_panels import render_performance
         return render_performance(records, data)
-    if records.empty:
-        st.info('本次沒有交易，尚無績效統計。')
-        return
     if section in ('period', 'reason'):
         from statistics_ui import render_period, render_reasons
         return render_period(records, data) if section == 'period' else render_reasons(records, data)

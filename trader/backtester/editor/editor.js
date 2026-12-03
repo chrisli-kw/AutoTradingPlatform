@@ -11,6 +11,7 @@
     highlightActiveLine:true, fontSize:14, scrollPastEnd:.15, copyWithEmptySelection:true});
   editor.session.setFoldStyle('markbeginend');
   let revision = null, syncing = false, height = 500, chordUntil = 0;
+  let formulaMode=false, formulaSubmitted=null, formulaFrameHeight=null;
   let storageKey = null, persistQueued = false, resetToken='';
   let viewKey=null,lastVisibleView=null,pendingView=null,restoringView=false,changingFolds=false,lastFoldLevel=null;
   let persistTimer=0,cachedHash=null;
@@ -69,7 +70,8 @@
     if (syncing || restoringView || !storageKey) return;
     const manager=editor.session.getUndoManager();
     const view=captureView();
-    const state={revision,resetToken,baseSource:window.__backtestEditorSavedCode,code:editor.getValue(),history:manager.toJSON(),view,
+    const state={revision,resetToken,baseSource:window.__backtestEditorSavedCode,submittedFormula:formulaSubmitted,
+      code:editor.getValue(),history:manager.toJSON(),view,
       rev:manager.$rev,maxRev:manager.$maxRev,redoBase:manager.$redoStackBaseRev,
       mark:manager.mark,selections:manager.selections,selection:view.selection,
       scrollTop:view.scrollTop,scrollLeft:view.scrollLeft};
@@ -135,7 +137,7 @@
     floating:()=>!!(document.fullscreenElement||overlayFrame||externalFloating),expand,scaleStyle,
     canReveal:()=>!syncing&&!restoringView});
   const message = (type, rest={}) => window.parent.postMessage({...(type.startsWith('streamlit:')?{isStreamlitMessage:true}:{}), type, ...rest}, '*');
-  const reportInteraction = () => message('backtester:editor-interaction');
+  const reportInteraction = () => {if(!formulaMode)message('backtester:editor-interaction');};
   document.addEventListener('pointerdown', reportInteraction, true);
   editor.on('focus', reportInteraction);
   const publish = () => {
@@ -143,7 +145,25 @@
       value:{revision, value:editor.getValue()}, dataType:'json'});
     message('backtester:dirty', {editor_id:storageKey, dirty:editor.getValue() !== window.__backtestEditorSavedCode});
   };
+  function applyFormula(){
+    const value=editor.getValue(), hint=document.getElementById('hint');
+    if(value.length>2000){hint.textContent='算式最多 2,000 字元';return;}
+    if(syncing||revision===null||value===(formulaSubmitted??window.__backtestEditorSavedCode))return;
+    formulaSubmitted=value;
+    hint.textContent='Ctrl+Enter 套用算式';
+    editor.session.markUndoGroup();
+    saveHistory();
+    message('streamlit:setComponentValue',{value:{revision,value},dataType:'json'});
+  }
   const resize = () => {
+    if(formulaMode){
+      if(!overlayFrame&&formulaFrameHeight!==height){
+        formulaFrameHeight=height;
+        message('streamlit:setFrameHeight',{height});
+      }
+      editor.resize(true);
+      return;
+    }
     if (!document.fullscreenElement && !overlayFrame && !externalFloating) {
       const reported=unifiedScroll.layout(height);
       message('streamlit:setFrameHeight', {height:reported});
@@ -192,17 +212,19 @@
     overlayFrame=window.frameElement;previousFrameStyle=overlayFrame.getAttribute('style');
     const doc=parent.document;
     backdrop=doc.createElement('div');backdrop.style.cssText=scaleStyle('position:fixed;inset:0;background:#0006;z-index:2147483645');doc.body.append(backdrop);
-    floating=doc.createElement('section');floating.dataset.editorWindow='true';floating.setAttribute('role','dialog');floating.setAttribute('aria-label','策略編輯器');
+    floating=doc.createElement('section');floating.dataset.editorWindow='true';floating.setAttribute('role','dialog');floating.setAttribute('aria-label',formulaMode?'手動條件算式':'策略編輯器');
     floating.style.cssText=scaleStyle('position:fixed;left:12px;top:12px;width:calc(100vw - 24px);height:calc(100dvh - 24px);min-width:300px;min-height:280px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);resize:none;overflow:hidden;z-index:2147483646;background:var(--studio-surface,#fff);border:1px solid var(--studio-border,#8495ab);border-radius:9px;box-shadow:0 10px 40px #0005');
     const bar=doc.createElement('header');bar.style.cssText=scaleStyle('height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--studio-foreground,#182337);cursor:move;user-select:none;touch-action:none');
-    const title=doc.createElement('span');title.dataset.editorWindowTitle='true';title.style.cssText=scaleStyle('flex:1');bar.append(title);
+    const title=doc.createElement('span');title.dataset.editorWindowTitle='true';title.style.cssText=scaleStyle('flex:1');
+    if(formulaMode)title.textContent='手動條件算式';
+    bar.append(title);
     const modes=doc.createElement('div');modes.dataset.editorModes='true';modes.setAttribute('role','group');modes.setAttribute('aria-label','回測 mode');modes.style.cssText=scaleStyle('display:flex;align-items:center;gap:14px;flex-shrink:0');
     const modeSwitch=doc.createElement('button');modeSwitch.type='button';modeSwitch.dataset.editorModeSwitch='true';modeSwitch.setAttribute('role','switch');
     modeSwitch.style.cssText=scaleStyle('position:relative;display:block;width:38px;min-width:38px;height:22px;min-height:22px;padding:0;border:0;border-radius:11px;cursor:pointer;flex-shrink:0');
     const thumb=doc.createElement('span');thumb.dataset.editorModeThumb='true';thumb.setAttribute('aria-hidden','true');thumb.style.cssText=scaleStyle('position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;pointer-events:none');modeSwitch.append(thumb);
     const modeLabel=doc.createElement('span');modeLabel.dataset.editorModeLabel='true';modeLabel.style.cssText=scaleStyle('font:12px system-ui;color:var(--studio-foreground);min-width:31px');
     modeSwitch.onclick=()=>message('backtester:set-execution-mode',{mode:modeSwitch.getAttribute('aria-checked')==='true'?'short':'long'});modes.append(modeSwitch,modeLabel);
-    bar.append(modes);
+    if(!formulaMode)bar.append(modes);
     let restored=null;
     for(const [text,action] of [['最大化／還原',()=>{
       if(restored){floating.style.cssText=restored;restored=null;}else{restored=floating.style.cssText;Object.assign(floating.style,{left:'6px',top:'6px',width:'calc(100vw - 12px)',height:'calc(100dvh - 12px)'});}syncFloating();
@@ -225,7 +247,10 @@
     for(const name of ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']){
       const tab=doc.createElement('button');tab.type='button';tab.dataset.floatingEditorTab=name;tab.setAttribute('role','tab');tab.textContent=name;tab.style.cssText=scaleStyle('font:12px system-ui;white-space:nowrap;flex-shrink:0;padding:5px 9px;border:1px solid var(--studio-border);border-radius:5px;cursor:pointer');tab.onclick=()=>selectFloatingTab(name);floatingTabs.append(tab);
     }
-    floating.append(floatingSummary,bar,floatingTabs,grip);
+    if(formulaMode){
+      floatingSummary=null;floatingTabs=null;
+      floating.append(bar,grip);
+    }else floating.append(floatingSummary,bar,floatingTabs,grip);
     for(const edge of ['n','e','s','w']){
       const handle=doc.createElement('span');handle.dataset.editorResizeEdge=edge;handle.setAttribute('role','separator');handle.setAttribute('aria-label','調整編輯視窗'+({n:'上',e:'右',s:'下',w:'左'}[edge])+'邊界');
       handle.style.cssText=scaleStyle('position:absolute;z-index:12;touch-action:none;')+({n:'top:0;left:8px;right:8px;height:8px;cursor:ns-resize',s:'bottom:0;left:8px;right:18px;height:8px;cursor:ns-resize',e:'right:0;top:8px;bottom:18px;width:8px;cursor:ew-resize',w:'left:0;top:8px;bottom:8px;width:8px;cursor:ew-resize'}[edge]);
@@ -233,7 +258,7 @@
     }
     parent.__backtestFloatingEditor={frame:overlayFrame,close:collapseOverlay,select:selectFloatingTab,refresh:updateFloatingTabs,progress:queueFloatingProgress};
     doc.body.append(floating);updateFloatingSummary(parent.__backtestLatestSummary);updateModeControls(parent.__backtestExecutionMode||'short');updateFloatingTabs();
-    floatingObserver=new parent.ResizeObserver(syncFloating);floatingObserver.observe(floating);floatingObserver.observe(floatingSummary);
+    floatingObserver=new parent.ResizeObserver(syncFloating);floatingObserver.observe(floating);if(floatingSummary)floatingObserver.observe(floatingSummary);
     parent.document.addEventListener('keydown',overlayEscape,true);parent.addEventListener('resize',syncFloating);
     document.getElementById('shell').style.height='100vh';syncFloating();
     editor.focus(); resize();
@@ -347,6 +372,7 @@
     while(copy.childNodes.length>source.childNodes.length)copy.lastChild.remove();
   }
   function updateModeControls(mode){
+    if(formulaMode)return;
     const inline=document.getElementById('inline-mode-switch'),isLong=mode==='long';
     inline.setAttribute('aria-checked',String(isLong));
     inline.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(isLong?'short':'long'));
@@ -365,6 +391,7 @@
     if(!floating||!overlayFrame)return;
     const r=floating.getBoundingClientRect();
     const heading=(floatingSummary?.getBoundingClientRect().height||0)+(floating.querySelector('header')?.getBoundingClientRect().height||38)+(floatingTabs?.getBoundingClientRect().height||0);
+    if(formulaMode)overlayFrame.dataset.formulaFloating='true';
     overlayFrame.style.cssText=`position:fixed!important;left:${r.left+9}px!important;top:${r.top+heading+1}px!important;width:${r.width-18}px!important;height:${Math.max(80,r.height-heading-17)}px!important;z-index:2147483647!important;border:0!important;`;
     overlayFrame.contentWindow.__backtestEditorUI?.resize();
   }
@@ -381,6 +408,7 @@
     if(backdrop)backdrop.remove();backdrop=null;
     parent.document.removeEventListener('keydown',overlayEscape,true);parent.removeEventListener('resize',syncFloating);
     if (overlayFrame) {
+      if(formulaMode)delete overlayFrame.dataset.formulaFloating;
       if (previousFrameStyle === null) overlayFrame.removeAttribute('style');
       else overlayFrame.setAttribute('style', previousFrameStyle);
       overlayFrame = null;
@@ -396,20 +424,28 @@
     if(event.data.type==='backtester:latest-summary'&&(event.source===parent||Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source&&frame.src.includes('backtest_layout_shell')))){
       updateFloatingSummary(event.data);return;
     }
-    if(event.data.type==='backtester:flush' && (event.source===parent || Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source && frame.src.includes('backtest_layout_shell')))){
+    if(!formulaMode&&event.data.type==='backtester:flush' && (event.source===parent || Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source && frame.src.includes('backtest_layout_shell')))){
       // Submitting a form must not dismiss the user's floating editor.
       publish();saveHistory();
       message('backtester:flushed',{request:event.data.request});return;
     }
     if (event.source !== window.parent || event.data.type !== 'streamlit:render') return;
     const {args, theme} = event.data;
+    formulaMode=!!args.formula;
+    if(formulaMode){
+      document.body.classList.add('formula-editor');
+      document.getElementById('shell').setAttribute('aria-label','手動條件算式編輯器');
+      editor.textInput.getElement().setAttribute('aria-label','手動條件算式');
+      editor.setOption('placeholder','ATR < std15 and (ATR * 3 < cum_high - price)');
+      document.getElementById('hint').textContent='Ctrl+Enter 套用算式';
+    }
     const scale=args.ui_scale || 1;
     baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');
     editor.setFontSize(args.font_size || 14*scale);
     if(preferredHeight===null){try{preferredHeight=Number(parent.localStorage.getItem('backtester-height:'+args.editor_id)||parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}
     height = preferredHeight || args.height || 500;
     window.__backtestEditorSavedCode=args.saved_source ?? args.code ?? '';
-    window.__backtestEditorId=args.editor_id;
+    if(!formulaMode)window.__backtestEditorId=args.editor_id;
     document.getElementById('label').textContent = args.label || 'Python';
     inlineTabs.querySelectorAll('button').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.inlineEditorTab===args.label)));
     const dark = args.appearance ? args.appearance === 'oled'
@@ -423,6 +459,7 @@
     if (revision !== args.revision) {
       syncing = true;
       revision = args.revision;
+      formulaSubmitted=null;
       resetToken=args.reset_token||'';
       storageKey='backtester-editor-v1:'+(args.editor_id || args.label);
       viewKey='backtester-editor-view-v1:'+(args.editor_id || args.label);
@@ -433,7 +470,11 @@
       if(!view){try{view=JSON.parse(parent.localStorage.getItem(viewKey));}catch(_){}}
       if (saved && typeof saved.code==='string' && saved.history) {
         restoreHistory(saved);
-        if (saved.revision!==revision && ((resetToken&&saved.resetToken!==resetToken)||saved.baseSource!==window.__backtestEditorSavedCode) && editor.getValue()!==(args.code || '')) {
+        const replace=formulaMode
+          ? saved.revision!==revision||
+            (saved.baseSource!==window.__backtestEditorSavedCode&&saved.submittedFormula!==window.__backtestEditorSavedCode)
+          : saved.revision!==revision && ((resetToken&&saved.resetToken!==resetToken)||saved.baseSource!==window.__backtestEditorSavedCode);
+        if (replace && editor.getValue()!==(args.code || '')) {
           // Explicit source reload is an undoable replacement, not a history reset.
           editor.session.markUndoGroup();
           editor.session.doc.setValue(args.code || '');
@@ -449,14 +490,14 @@
       restoreView(view);
       syncing = false;
       saveHistory();
-      publish();
+      if(!formulaMode)publish();
     }
     if (!overlayFrame && !externalFloating && !document.fullscreenElement) document.getElementById('shell').style.height = height+'px';
     resize();
     applyPendingView();
     updateModeControls(parent.__backtestExecutionMode||'short');
   });
-  editor.session.on('change', () => {cachedHash=null;if(!syncing)pendingView=null;publish();queueHistory()});
+  editor.session.on('change', () => {cachedHash=null;if(!syncing)pendingView=null;if(!formulaMode)publish();queueHistory()});
   editor.session.on('changeFold',()=>{if(!syncing&&!restoringView&&!changingFolds)lastFoldLevel=null;queueHistory();});
   for(const event of ['changeScrollTop','changeScrollLeft'])editor.session.on(event,()=>{
     if(syncing||restoringView)return;clearTimeout(persistTimer);persistTimer=setTimeout(saveHistory,120);
@@ -473,6 +514,8 @@
   document.getElementById('inline-mode-switch').onclick=event=>message('backtester:set-execution-mode',{mode:event.currentTarget.getAttribute('aria-checked')==='true'?'short':'long'});
   document.getElementById('expand').onclick=expand;
   document.getElementById('expand-top').onclick=expand;
+  document.getElementById('apply-formula').onclick=applyFormula;
+  window.addEventListener('blur',()=>{if(formulaMode)applyFormula();});
   const grip=document.getElementById('height-grip');
   grip.onpointerdown=event=>{
     const start=event.clientY+(window.frameElement?.getBoundingClientRect().top||0),initial=document.getElementById('shell').getBoundingClientRect().height||height;event.preventDefault();
@@ -495,7 +538,9 @@
       editor.session.markUndoGroup();editor.focus();return;
     }
     if(modifier&&(key==='enter'||key==='s')){
-      event.preventDefault();event.stopImmediatePropagation();publish();saveHistory();
+      event.preventDefault();event.stopImmediatePropagation();
+      if(formulaMode){applyFormula();return;}
+      publish();saveHistory();
       message('backtester:action',{action:key==='enter'?'run':'save'});return;
     }
     if (key==='escape') {
@@ -522,7 +567,7 @@
   let wasVisible=visible();
   const visibilityObserver=new ResizeObserver(()=>{const nowVisible=visible(),before=wasVisible;if(!nowVisible&&wasVisible&&lastVisibleView)pendingView=lastVisibleView;wasVisible=nowVisible;if(!nowVisible)unifiedScroll.suspend();else if(!before)resize();applyPendingView();});visibilityObserver.observe(document.getElementById('editor'));
   parent.addEventListener('pagehide',saveHistory);
-  window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();unifiedScroll.cleanup();});
+  window.addEventListener('pagehide', () => {clearTimeout(persistTimer);saveHistory();if(!formulaMode)publish();visibilityObserver.disconnect();parent.removeEventListener('pagehide',saveHistory);if(overlayFrame)collapseOverlay();else if(parent.__backtestFloatingEditor?.frame===window.frameElement)parent.__backtestFloatingEditor.close();unifiedScroll.cleanup();});
   window.__backtestEditorUI={save:saveHistory,focus:()=>{if(editor.searchBox?.active)(editor.searchBox.activeInput||editor.searchBox.searchInput).focus({preventScroll:true});else editor.textInput.getElement().focus({preventScroll:true});},resize:()=>{resize();applyPendingView();},
     closeSearch,setFloating:active=>{const view=captureView();externalFloating=active;document.body.classList.toggle('expanded',active);document.getElementById('shell').style.height=active?'100vh':height+'px';pendingView=view;resize();applyPendingView(false);}};
   // Standalone preview for local browser checks.

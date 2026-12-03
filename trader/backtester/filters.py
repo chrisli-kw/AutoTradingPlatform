@@ -169,6 +169,17 @@ def apply_filters(frame, conditions, match='AND'):
     return frame.loc[mask]
 
 
+def remembered_value(key, default):
+    """Read a committed preference without mounting its widget."""
+    import streamlit as st
+    from preferences import load_filter_preferences
+    scope = 'view:'+hashlib.sha256(str(st.session_state.get('workspace_path', '')).encode()).hexdigest()
+    context_key = '_saved_filter_context:'+scope
+    if context_key not in st.session_state:
+        st.session_state[context_key] = load_filter_preferences(scope)
+    return st.session_state.get('_filter_widget_drafts', {}).get(key, st.session_state[context_key].get(key, default))
+
+
 def remembered_widget(widget, label, *args, key, **kwargs):
     """Persist committed UI values independently of conditional widget lifetimes."""
     import streamlit as st
