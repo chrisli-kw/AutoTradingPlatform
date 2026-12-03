@@ -153,6 +153,11 @@ def apply_filters(frame, conditions, match='AND'):
         return frame
     mask = pd.Series(match == 'AND', index=frame.index, dtype=bool)
     for index, condition in enumerate(conditions, 1):
+        if 'expression' in condition:
+            from filter_expression import expression_mask, parse_expression
+            current = expression_mask(frame, parse_expression(condition['expression'], frame.columns))
+            mask = mask & current if match == 'AND' else mask | current
+            continue
         field = condition.get('field')
         if field not in frame:
             raise ValueError(f'條件 {index}：找不到欄位 {field}。')
@@ -195,7 +200,7 @@ def remembered_widget(widget, label, *args, key, **kwargs):
         options = kwargs.get('options', args[0] if args else [])
         if kind == 'multiselect':
             value = [item for item in value if item in options or kwargs.get('accept_new_options')]
-        valid = kind not in ('selectbox', 'radio') or value in options
+        valid = kind not in ('selectbox', 'select_slider', 'radio') or value in options
         if kind in ('number_input', 'slider'):
             valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
             if valid:
@@ -210,6 +215,8 @@ def remembered_widget(widget, label, *args, key, **kwargs):
                     args = (*args[:2], value, *args[3:])
                 else:
                     kwargs['value'] = value
+            elif kind == 'select_slider':
+                kwargs['value'] = value
             else:
                 kwargs.pop('value', None)
             kwargs.pop('default', None)

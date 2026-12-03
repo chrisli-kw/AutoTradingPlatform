@@ -7,19 +7,20 @@ from preferences import load_design_preferences, load_ui_profile, save_roundness
 from appearance_ui import render_palette_controls
 from code_editor import strategy_editor
 from worker import BacktestWorker
-from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
+from workspace import STRATEGY_CLASSES, save_workspace
 from views import render_transactions, render_kbars
 from analytics import render_analytics, cached_daily_catalog
 from performance_panels import daily_enabled
 from preferences import load_topic, save_topic
 from preferences import load_result_selections, save_result_selection
 from data import clear_history_except_best
-from data import (DEFAULT_SNAPSHOT, ROOT, load_snapshot, select_result, history_for_mode,
+from data import (DEFAULT_SNAPSHOT, ROOT, select_result, history_for_mode,
                   delete_history, set_history_mark, set_history_record, previous_latest_result, history_cards_for_mode)
 from preferences import load_source_paths, load_appearance, save_appearance, load_history_limit, save_application_settings, load_risk_thresholds
 from result_statistics import risk_counts, summary_changes, summary_deltas, comparison_baseline, record_baseline, is_highest_profit
-from runner import workspace_plan
 from strategy_loader import DEFAULT_STRATEGY
+from viewer_cache import (file_identity, snapshot_header, strategy_source, read_bars,
+                          recent_analysis, release_viewer_data, worker_slot, cancel_worker)
 import engine_runtime
 from pathlib import Path
 import sys
@@ -27,7 +28,6 @@ import tempfile
 import time
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
-import pickle
 import uuid
 from html import escape
 import math
@@ -100,10 +100,19 @@ def remember_result_choice(mode, created_at):
 
 
 def stop_backtest():
-    worker = st.session_state.get('backtest_worker')
-    if worker is not None:
-        worker.cancel() if hasattr(worker, 'cancel') else worker.close()
+    active = st.session_state.get('_active_backtest_worker')
+    if active is not None:
+        worker, slot, lease = active
+        if slot is None:
+            cancel_worker(worker)
+        else:
+            slot.cancel(lease)
     st.session_state['_backtest_stopped'] = True
+
+
+def shared_worker():
+    identity = (BacktestWorker.__module__, BacktestWorker.__qualname__, BacktestWorker.protocol_version)
+    return worker_slot(identity, BacktestWorker)
 
 
 def execute_backtest(workspace, snapshot_path, mode, fresh_data):
@@ -111,7 +120,24 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
     if worker is None or getattr(worker, 'protocol_version', None) != BacktestWorker.protocol_version:
         if worker is not None:
             worker.close()
-        st.session_state['backtest_worker'] = BacktestWorker()
+        worker = None
+    slot = shared_worker() if worker is None else None
+    lease = object()
+    if slot is not None:
+        if not slot.acquire(lease):
+            st.warning('另一個網頁正在執行回測，請等這次回測結束。')
+            return
+        worker = slot.worker
+    try:
+        st.session_state['_active_backtest_worker'] = worker, slot, lease
+        execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data)
+    finally:
+        if slot is not None:
+            slot.release()
+        st.session_state.pop('_active_backtest_worker', None)
+
+
+def execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data):
     started = time.perf_counter()
     with st.container(key='backtest_progress_row'):
         track, stop = st.columns([1, .03], gap='small', vertical_alignment='bottom')
@@ -139,14 +165,13 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
             bar.progress(1. if stage == 'saving' else 0.,
                          text=f'{label}… ｜ 已用 {time.perf_counter()-started:,.1f} 秒 ｜ 總筆數尚未確定')
     try:
-        # The child can still be unwinding after a stop; keep its log directory
-        # alive across script reruns until the browser session is released.
+        # Keep the request log alive until a cancelled worker finishes unwinding.
         if '_backtest_log_directory' not in st.session_state:
             st.session_state['_backtest_log_directory'] = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         with nullcontext(st.session_state['_backtest_log_directory'].name) as directory:
             log = Path(directory)/'run.log'
             try:
-                result = st.session_state['backtest_worker'].execute(
+                result = worker.execute(
                     Path(workspace).resolve(), Path(
                         snapshot_path).expanduser().resolve(),
                     mode, log, fresh_data=fresh_data, progress=progress,
@@ -192,12 +217,10 @@ def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
     bundle = st.session_state.get('editor_bundle')
     if reload_source or not bundle or bundle['path'] != identity:
         try:
-            _, _, digest, classes = read_workspace(identity)
-            _, _, strategy_module, setup_path = workspace_plan(identity)
+            digest, classes = strategy_source(identity, refresh=reload_source)
             bundle = {'path': identity, 'hash': digest,
-                      'classes': classes, 'editor_revision': uuid.uuid4().hex,
-                      'reset_token': uuid.uuid4().hex if reload_source else '',
-                      'setup_workspace': str(setup_path), 'strategy_module': strategy_module is not None}
+                      'classes': dict(classes), 'editor_revision': uuid.uuid4().hex,
+                      'reset_token': uuid.uuid4().hex if reload_source else ''}
             st.session_state['editor_bundle'] = bundle
             for name, code in classes.items():
                 st.session_state['strategy_'+name] = code
@@ -439,14 +462,11 @@ elif st.session_state.get('topic') not in TOPICS:
 
 
 def cached_header(path):
-    if not path.is_file():
+    cached = snapshot_header(path, refresh=st.session_state.pop('_force_snapshot_reload', False))
+    if cached is None:
+        st.session_state.pop('snapshot_cache', None)
         return None
-    identity = (str(path.resolve()),
-                path.stat().st_mtime_ns, path.stat().st_size)
-    cached = st.session_state.get('snapshot_cache')
-    if cached is None or cached[0] != identity:
-        cached = (identity, load_snapshot(path, include_bars=False))
-        st.session_state['snapshot_cache'] = cached
+    st.session_state['snapshot_cache'] = cached
     return cached[1]
 
 
@@ -459,11 +479,11 @@ def apply_application_settings():
             raise ValueError('策略工作區與本地快照路徑都不可空白')
         workspace = Path(workspace_value).expanduser().resolve()
         snapshot = Path(snapshot_value).expanduser().resolve()
-        read_workspace(workspace)
-        workspace_plan(workspace)
+        strategy_source(workspace)
         if snapshot.exists() and not snapshot.is_file():
             raise ValueError('本地快照必須是檔案路徑')
-        snapshot_header = load_snapshot(snapshot, include_bars=False) if snapshot.is_file() else None
+        selected_snapshot = snapshot_header(snapshot)
+        snapshot_data = selected_snapshot[1] if selected_snapshot else None
         limit = st.session_state['history_limit_draft']
         engine_changed = save_application_settings(workspace, snapshot, limit,
             dict(account_name=st.session_state['engine_account'], start_date=st.session_state['engine_start'],
@@ -494,11 +514,11 @@ def apply_application_settings():
     if not snapshot_changed:
         selections = st.session_state.get('history_selections', {})
         for selected_mode in list(selections):
-            ids = {item['created_at'] for item in history_for_mode(snapshot_header, selected_mode, limit)}
+            ids = {item['created_at'] for item in history_for_mode(snapshot_data, selected_mode, limit)}
             if selections[selected_mode] not in ids:
                 selections.pop(selected_mode)
         active_mode = st.session_state.get('history_mode', 'short')
-        active_ids = {item['created_at'] for item in history_for_mode(snapshot_header, active_mode, limit)}
+        active_ids = {item['created_at'] for item in history_for_mode(snapshot_data, active_mode, limit)}
         if st.session_state.get('history_selection') not in active_ids:
             st.session_state.pop('history_selection', None)
     st.session_state['_settings_notice'] = ('所有設定已儲存。初始化設定已變更，請手動「重新初始化並回測」以更新資料快取。'
@@ -566,13 +586,27 @@ def settings_dialog():
             reload_column, release_column = st.columns(2, gap='small', vertical_alignment='center')
             with reload_column:
                 if st.button('重新讀取快照', use_container_width=True):
-                    st.session_state.pop('snapshot_cache', None)
+                    st.session_state['_force_snapshot_reload'] = True
+                    recent_analysis(str(Path(st.session_state['snapshot_path']).resolve())).clear()
                     st.rerun()
             with release_column:
                 if st.button('釋放回測快取', use_container_width=True):
                     if 'backtest_worker' in st.session_state:
                         st.session_state.pop('backtest_worker').close()
-                    st.success('已釋放記憶體快取；下次從本機特徵快取載入。更新資料請手動初始化。')
+                        released = True
+                    else:
+                        slot = shared_worker()
+                        released = slot.lock.acquire(blocking=False)
+                        if released:
+                            try:
+                                slot.worker.close()
+                            finally:
+                                slot.lock.release()
+                    if released:
+                        release_viewer_data(st.session_state['snapshot_path'])
+                        st.success('已釋放記憶體快取；下次按需載入。更新資料請手動初始化。')
+                    else:
+                        st.warning('回測執行中，結束後即可釋放快取。')
             try:
                 settings = engine_runtime.load_settings()
             except (OSError, ValueError, TypeError):
@@ -721,6 +755,9 @@ if data is None:
     st.info(f"{st.session_state['history_mode']} 尚無回測紀錄，請切換模式或執行回測。" if header else '尚無回測快照。請在回測工作區執行回測，或重新讀取已匯出的快照。')
 else:
     result_identity = (str(path.resolve()), data['created_at'])
+    analysis_cache = recent_analysis(result_identity[0])
+    analysis_cache.configure(header)
+    data = {**data, '_analysis_cache': analysis_cache}
     if st.session_state.get('_displayed_result') != result_identity:
         st.session_state['_displayed_result'] = result_identity
         for key in ('_period_selections', '_condition_period', 'annual_statistics', 'monthly_statistics'):
@@ -732,21 +769,16 @@ else:
                 del st.session_state[key]
     if not data.get('history_available', True):
         st.warning('此舊紀錄只保存 Summary，沒有交易與 KBar，無法還原該次圖表。之後的新回測會保存完整分析資料。')
-    records = data['Records'].reset_index(drop=True)
+    records = data['Records']
     if topic == TOPICS[2] or topic == TOPICS[0] and daily_enabled():
-        @st.cache_resource(max_entries=1, show_spinner=False)
-        def read_bars(filename, modified, size):
-            with open(filename, 'rb') as handle:
-                return pickle.load(handle)
         if data.get('bars_file'):
-            bars_path = path.parent / data['bars_file']
-            bars_identity = (str(bars_path.resolve()), bars_path.stat(
-            ).st_mtime_ns, bars_path.stat().st_size)
+            bars_identity = file_identity(path.parent / data['bars_file'])
             if topic == TOPICS[0]:
                 data = {
-                    **data, 'daily_catalog': cached_daily_catalog(*bars_identity, data['mode'], read_bars)}
+                    **data, 'daily_catalog': cached_daily_catalog(*bars_identity[:3], data['mode'],
+                                                                  lambda *_: read_bars(*bars_identity), revision=bars_identity[3])}
             else:
-                data = {**data, **read_bars(*bars_identity)}
+                data = {**data, **read_bars(*bars_identity), '_bars_identity': bars_identity}
     if topic == TOPICS[0]:
         from strategy_review import show_strategy_version
         baseline = record_baseline(history_for_mode(header, data['mode']))
@@ -755,7 +787,8 @@ else:
             baseline = next((item for item in history_for_mode(header, data['mode'])
                              if previous and item['created_at'] == previous['created_at']), None)
         if baseline:
-            baseline = {**select_result(header, baseline['created_at'], data['mode']), '_snapshot_path': str(path)}
+            baseline = {**select_result(header, baseline['created_at'], data['mode']),
+                        '_snapshot_path': str(path), '_analysis_cache': analysis_cache}
             if not baseline.get('history_available'):
                 baseline = None
         data = {**data, '_snapshot_path': str(path), '_benchmark': baseline}

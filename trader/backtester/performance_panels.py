@@ -6,14 +6,15 @@ import streamlit as st
 from chart_controls import chart_controls
 from data import format_candle_hover
 from filters import remembered_widget
-from preferences import load_performance_order, save_performance_order
+from preferences import load_performance_order, save_performance_order, upgrade_performance_order
 from result_statistics import prepare_records, daily_performance
 from ui import pad_xaxes, palette, style_figure
 from theme_options import ui_scale, UI_SCALE
+from viewer_cache import run_analysis
 
 LABELS = dict(price='日 K 與均線', balance='累積損益', drawdown='每日回撤（百分點）',
               returns='每日標準化損益（%）', distribution='交易損益分布', monthly='每月損益', yearly='每年損益',
-              positions='每日持倉量', equity='成本情境與逐日權益')
+              positions='每日持倉量', position_distribution='全期間持倉口數分布', equity='成本情境與逐日權益')
 TIMELINES = {'price', 'balance', 'drawdown', 'returns', 'positions', 'equity'}
 PERFORMANCE_LAYOUT_VERSION = 3
 
@@ -34,9 +35,8 @@ def _style(figure, appearance, color_scheme, height, colors=None, scale=UI_SCALE
     return style_figure(figure, appearance, color_scheme=color_scheme, colors=colors, scale=scale).to_dict()
 
 
-@st.cache_data(max_entries=40, show_spinner=False)
-def record_panels(token, appearance, color_scheme, _records, layout_version=PERFORMANCE_LAYOUT_VERSION, colors=None, scale=UI_SCALE):
-    frame = prepare_records(_records)
+def record_panels(appearance, color_scheme, records, colors, scale):
+    frame = prepare_records(records)
     daily = daily_performance(frame)
     figures = {key: go.Figure() for key in ('balance', 'drawdown', 'returns', 'distribution', 'monthly', 'yearly')}
     for kind, group in daily.groupby('trade_type') if not daily.empty else []:
@@ -53,6 +53,19 @@ def record_panels(token, appearance, color_scheme, _records, layout_version=PERF
         grouped = frame.groupby(frame.open_Time.dt.to_period(period)).profit.sum()
         figures[key].add_trace(go.Bar(x=grouped.index.astype(str), y=grouped, name=label))
     return {key: _style(figure, appearance, color_scheme, 280, colors, scale) for key, figure in figures.items()}
+
+
+def benchmark_panels(panels, reference, colors):
+    overlays = {}
+    for key, column in [('balance', 'balance'), ('drawdown', 'drawdown')]:
+        if key not in panels or reference.empty:
+            continue
+        chart = go.Figure(panels[key])
+        for direction, group in reference.groupby('trade_type'):
+            chart.add_scatter(x=group.date, y=group[column], name='Benchmark · '+str(direction),
+                              mode='lines', line=dict(dash='dash', color=colors['accent']))
+        overlays[key] = pad_xaxes(chart).to_dict()
+    return overlays
 
 
 @st.cache_data(max_entries=20, show_spinner=False)
@@ -89,18 +102,14 @@ def render_performance(records, data):
     color_scheme = st.session_state.get('studio_color_scheme', 'warm')
     colors, scale = palette(appearance), ui_scale()
     token = (data.get('created_at'), data.get('bars_file'), data.get('mode'))
-    panels = (record_panels(token, appearance, color_scheme, records, layout_version=PERFORMANCE_LAYOUT_VERSION,
-                            colors=colors, scale=scale) if not records.empty else {})
+    panel_key = ('record-panels', appearance, color_scheme, tuple(sorted(colors.items())), scale)
+    panels = (dict(run_analysis(data, panel_key,
+                                lambda: record_panels(appearance, color_scheme, records, colors, scale)))
+              if not records.empty else {})
     if baseline is not None and required.issubset(baseline['Records']) and not baseline['Records'].empty:
-        reference = daily_performance(prepare_records(baseline['Records']))
-        for key, column in [('balance', 'balance'), ('drawdown', 'drawdown')]:
-            if key not in panels or reference.empty:
-                continue
-            chart = go.Figure(panels[key])
-            for direction, group in reference.groupby('trade_type'):
-                chart.add_scatter(x=group.date, y=group[column], name='Benchmark · '+str(direction),
-                                  mode='lines', line=dict(dash='dash', color=colors['accent']))
-            panels[key] = pad_xaxes(chart).to_dict()
+        reference = run_analysis(baseline, 'daily-performance', lambda: daily_performance(baseline['Records']))
+        panels.update(run_analysis(data, (panel_key, 'benchmark', baseline['created_at']),
+                                   lambda: benchmark_panels(panels, reference, colors)))
     if show_exposure:
         panels.update(add_exposure_panels(data, baseline, appearance))
     if show_price:
@@ -123,15 +132,22 @@ def render_performance(records, data):
             st.info('目前資料沒有可繪製的日 K。')
         else:
             panels['price'] = price_panel(price_token, appearance, color_scheme, prices, layout_version=PERFORMANCE_LAYOUT_VERSION, colors=colors, scale=scale)
-    st.session_state.setdefault('performance_order', load_performance_order())
+    st.session_state['performance_order'] = upgrade_performance_order(st.session_state.get('performance_order')) or load_performance_order()
     order = [key for key in st.session_state['performance_order'] if key in panels]
 
     for key in order:
         container_key = 'performance_'+key
         with st.container(key=container_key, border=True):
-            st.markdown('##### '+LABELS[key])
-            st.plotly_chart(panels[key], theme=None, use_container_width=True, key='performance-chart-'+key)
+            st.markdown('##### '+LABELS[key], help=(
+                '左圖顯示各口數出現的交易日數，右圖累計持倉不超過各口數的交易日數。0 口也納入統計。'
+                '百分比以該商品全期間的總交易日數為分母。選擇日盤或夜盤時，若部分交易日沒有該時段資料，各口數的百分比合計可能低於 100%。'
+                if key == 'position_distribution' else None))
+            if callable(panels[key]):
+                panels[key]()
+            else:
+                st.plotly_chart(panels[key], theme=None, use_container_width=True, key='performance-chart-'+key)
             event = chart_controls(container_key, str(token), sync_group='performance' if key in TIMELINES else None,
+                                   paired_hover=key == 'position_distribution',
                                    allow_expand=False,
                                    reorder_keys=['performance_'+item for item in order])
             handled = st.session_state.setdefault('_chart_reorder_events', {})

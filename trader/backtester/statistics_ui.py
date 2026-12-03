@@ -6,6 +6,7 @@ from result_statistics import period_statistics, reason_statistics
 from ui import dataframe
 from filters import remembered_widget
 from preferences import load_filter_preferences, save_filter_preferences
+from viewer_cache import run_analysis
 import hashlib
 
 
@@ -25,7 +26,7 @@ def render_period(frame, data):
     year = st.session_state.get('_period_year')
     epoch = st.session_state.get('_period_epoch', 0)
     if year is None:
-        yearly = period_statistics(frame, 'year')
+        yearly = run_analysis(data, ('period', 'year'), lambda: period_statistics(frame, 'year'))
         event = dataframe(yearly, hide_index=True, use_container_width=True, key=f'annual_statistics-{epoch}',
                           on_select='rerun', selection_mode='single-row')
         rows = event['selection']['rows']
@@ -40,7 +41,7 @@ def render_period(frame, data):
             save_period()
             st.rerun()
         st.caption(f'{year} 年每月統計；點選月份可篩選右側，取消選取則恢復全年。')
-        monthly = period_statistics(frame, 'month')
+        monthly = run_analysis(data, ('period', 'month'), lambda: period_statistics(frame, 'month'))
         monthly = monthly.loc[monthly.year == year].sort_values(['month', 'trade_type'])
         event = dataframe(monthly, hide_index=True, use_container_width=True, key=f'monthly_statistics-{year}-{epoch}',
                           selected_rows=[i for i, month in enumerate(monthly.month) if st.session_state.get('_condition_period') == (year, int(month))],
@@ -53,19 +54,19 @@ def render_period(frame, data):
     return st.session_state.get('_condition_period')
 
 
-def render_reasons(frame):
+def render_reasons(frame, data):
     direction = remembered_widget(st.radio, '進出場', ['進場', '出場'], horizontal=True, key='reason_direction')
     subsets = ['全部進場', '建倉', '加碼'] if direction == '進場' else ['全部出場', '停損', '停利']
     subset = remembered_widget(st.radio, '條件類型', subsets, horizontal=True, key='reason_subset-'+direction)
     column = 'open_reason' if direction == '進場' else 'close_reason'
-    table = reason_statistics(frame, column)
+    period = st.session_state.get('_condition_period')
+    table = run_analysis(data, ('reason', column, period), lambda: reason_statistics(frame, column))
     if not subset.startswith('全部') and not table.empty:
         table = table.loc[table[column].str.strip().str.startswith(subset)]
     if table.empty:
         st.info('沒有對應條件紀錄。')
         return
     table = table.sort_values(column, kind='stable')
-    period = st.session_state.get('_condition_period')
     key = f"reason_statistics-{direction}-{subset}-{period}-{st.session_state.get('_period_epoch', 0)}"
     st.caption('點選一筆條件可前往交易明細，並套用該條件與目前的年度／月份範圍。')
     def choose_reason(event):

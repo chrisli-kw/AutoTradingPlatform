@@ -24,17 +24,29 @@ Backtesting.py 有內建繪圖，但採用自己的 Strategy／Backtest 與交�
 python -m streamlit run trader/backtester/app.py --server.address 127.0.0.1
 ```
 
+Windows 也可雙擊 `runtime/backtester/launcher/BacktestLauncher.exe`。執行檔使用建置時的專案與 Python 絕對路徑，可單獨移到其他資料夾。8501 專供回測平台使用，啟動器會先停止占用 8501 的本機 TCP 服務，再啟動並開啟 `http://127.0.0.1:8501`。Windows 工作列會保留「策略回測工作區」控制視窗。關閉瀏覽器後，可由此視窗重新開啟網站或查看啟動紀錄。點「停止服務」或關閉控制視窗會結束網站及背景回測程序。通知區圖示也提供這些操作。
+
+若專案或 Python 路徑變更，從專案根目錄重新建置：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File trader/backtester/launcher/Build-Launcher.ps1
+```
+
+可加上 `-PythonPath` 指定已有依賴的 Python。若需要與開發伺服器並行，啟動器支援 `--port 8502`。指令列的 `--stop` 可停止同一個連接埠上的啟動器服務。
+
 瀏覽 `http://127.0.0.1:8501`。在「回測工作區與績效」編輯 ExamineOpen、RaisePosition、StopLoss、StopProfit、StrategyConfig 五個區塊。新安裝預設策略是本目錄的 `default_strategy.py`；已套用的自訂路徑仍會保留。
 網頁編輯區含完整 class 定義；按「儲存策略腳本」或任一回測按鈕時，先檢查語法，再將五個區塊寫回指定工作區。其餘腳本內容保留，原檔備份至 `runtime/backtester/workspace-backups`。
 外部編輯腳本後請按「重新載入策略腳本」，否則儲存時會阻止覆蓋外部的新修改。編輯僅支援專案內檔案。
 網站的回測初始化及 `fms.run` 統一由 `engine_runtime.py` 管理，不再隱性讀取 `test2.py`。帳號、資料目錄與期間存於 `engine_settings.json`，可在右上角「回測初始化設定」修改；預設值移植自目前工作區，`today` 表示執行當日，資料目錄空白代表專案 DATA_PATH/train。short／long 僅決定這次回測使用哪個資料集，不改 StrategyConfig.mode 的交易方向。
 `strategy_loader.py` 只載入所選檔案的五個策略類別及相依的 helper、全域常數和匯入；可選純策略檔，也可選原本完整的 test2.py。檔案內的 `fms` 建立、`results = fms.run(...)`、臨時分析及繪圖指令不執行。儲存仍只修改所選檔案中的五個類別。策略檔不必提供回測入口。
-執行採每個瀏覽器工作階段專屬的常駐 Python 子程序。一般回測重用 FuturesBackTester 的資料／特徵，但重新定義策略類別，不沿用前次 StrategyConfig 實例。
-五個類別（含 StrategyConfig）修改、切換策略腳本路徑後，都沿用此瀏覽器工作階段既有的資料／特徵，直到手動「重新初始化並回測」。即使改變 add_features、Features、週期或初始化設定，一般回測仍凍結既有特徵。
-資料／特徵變更要手動初始化才生效；交易判斷、數量等策略程式則每次重新載入。首次使用、重啟 app／程序或釋放快取後，仍需建立一次資料。更新背景程序介面時會替換舊程序一次，以載入新版執行方式。
+同一個伺服器程序的瀏覽器分頁共用一個常駐回測子程序，一次執行一個請求。F5 或關閉網頁後重開會沿用 FuturesBackTester 的資料／特徵；每次回測都重新載入策略類別與 StrategyConfig。
+修改五個類別、切換腳本，或調整 add_features、Features、週期與初始化設定後，一般回測仍沿用既有特徵。要讓資料與特徵變更生效，請手動「重新初始化並回測」。
+服務重啟或釋放回測快取後，下一次回測會按需恢復相容的磁碟特徵快取。首次使用或缺少相容快取時需要準備特徵。
 最長執行時間為 30 分鐘；錯誤顯示於工作區「執行紀錄」，失敗時保留上次成功快照。策略腳本會保留執行前已儲存的版本。
 
 ## 分頁、歷史與資料集更新
+
+策略來源與完整快照在同一個伺服器程序內共用。KBar 只常駐一個完整資料版本，績效、持倉與 KBar 檢視由同一個入口載入；切到另一資料版本時按需讀取。Short 和 long 各自最近 20 筆加 Benchmark 的績效與統計按需計算並暫存，較舊的紀錄可從同一份快照即時查詢。
 
 正式頁面名稱為「策略回測工作區」。右上使用可直接點擊的「淺色／OLED 深色」按鈕；固定頁首的透明區域不會攔截下方按鈕的滑鼠點擊。
 三個主題位於頂列，均採左右版面：「回測工作區與績效」（左側編輯器／右側績效圖）、「年度／月份與條件統計」（左側年度月份／右側進出場條件）、「交易與 KBar 分析」（左側交易／右側 KBar）。

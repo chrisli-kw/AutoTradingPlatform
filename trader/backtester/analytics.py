@@ -46,7 +46,7 @@ def cached_performance_specs(token, appearance, _records, _prices, color_scheme=
 
 
 @st.cache_data(max_entries=20, show_spinner=False)
-def cached_daily_catalog(filename, modified, size, mode, _loader):
+def cached_daily_catalog(filename, modified, size, mode, _loader, revision=None):
     """Load a large feature batch once, retain only its small daily-price view."""
     scales = _loader(filename, modified, size).get('KBars_'+mode, {})
     scale = next(iter(scales), None)
@@ -140,7 +140,6 @@ def render_analytics(records, data, section='performance'):
     if records.empty:
         st.info('本次沒有交易，尚無績效統計。')
         return
-    frame = prepare_records(records)
     if section in ('period', 'reason'):
         from statistics_ui import render_period, render_reasons
-        return render_period(frame, data) if section == 'period' else render_reasons(frame)
+        return render_period(records, data) if section == 'period' else render_reasons(records, data)

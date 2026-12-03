@@ -13,8 +13,25 @@ from theme_options import COLOR_SCHEMES, UI_STYLES, normalize_profile
 PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
 FILTERS_PATH = ROOT/'runtime'/'backtester'/'filter_preferences.json'
 _LOCK = RLock()
-PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'positions', 'equity', 'returns', 'distribution', 'monthly', 'yearly')
-_LEGACY_PANELS = tuple(key for key in PERFORMANCE_PANELS if key not in ('positions', 'equity'))
+PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'positions', 'position_distribution', 'equity',
+                      'returns', 'distribution', 'monthly', 'yearly')
+
+
+def upgrade_performance_order(order):
+    if not isinstance(order, list) or not all(isinstance(item, str) for item in order):
+        return None
+    old = set(PERFORMANCE_PANELS) - {'position_distribution'}
+    keys = set(order)
+    if len(keys) != len(order):
+        return None
+    order = list(order)
+    if keys == old - {'positions', 'equity'}:
+        after = order.index('drawdown') + 1
+        order[after:after] = ['positions', 'equity']
+        keys = set(order)
+    if keys == old:
+        order.insert(order.index('positions') + 1, 'position_distribution')
+    return order if set(order) == set(PERFORMANCE_PANELS) else None
 
 
 def _load_preferences():
@@ -28,11 +45,8 @@ def _load_preferences():
         roundness = values.get('roundness')
         if type(roundness) is int and 0 <= roundness <= 100:
             result['roundness'] = roundness
-        order = values.get('performance_order')
-        if isinstance(order, list) and len(order) == len(_LEGACY_PANELS) and all(isinstance(item, str) for item in order) and set(order) == set(_LEGACY_PANELS):
-            after = order.index('drawdown') + 1
-            order[after:after] = ['positions', 'equity']
-        if isinstance(order, list) and len(order) == len(PERFORMANCE_PANELS) and set(order) == set(PERFORMANCE_PANELS):
+        order = upgrade_performance_order(values.get('performance_order'))
+        if order is not None:
             result['performance_order'] = order
         if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
             result['history_limit'] = limit

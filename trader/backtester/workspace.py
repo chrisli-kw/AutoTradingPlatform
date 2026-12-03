@@ -1,6 +1,7 @@
 """Read and replace the five strategy classes without executing a workspace."""
 import ast
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
 import tempfile
@@ -15,8 +16,7 @@ STRATEGY_CLASSES = ('ExamineOpen', 'RaisePosition', 'StopLoss', 'StopProfit', 'S
 def read_workspace(path):
     path = Path(path).resolve()
     raw = path.read_bytes()
-    with path.open('rb') as handle:
-        encoding, _ = tokenize.detect_encoding(handle.readline)
+    encoding, _ = tokenize.detect_encoding(BytesIO(raw).readline)
     source = raw.decode(encoding)
     tree = ast.parse(source, filename=str(path))
     lines = source.splitlines(keepends=True)

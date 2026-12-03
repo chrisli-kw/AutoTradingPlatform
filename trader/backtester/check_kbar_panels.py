@@ -20,6 +20,8 @@ class KBarPanelsChecks(unittest.TestCase):
         self.assertEqual(list(panels), ['price','field:ATR','field:sma360'])
         price = panels['price'][1]
         self.assertEqual([trace.type for trace in price.data[:2]], ['candlestick','bar'])
+        for trace in price.data[:2]:
+            self.assertEqual(list(trace.x), list(times))
         self.assertEqual(price.layout.yaxis.range[0], 69.)
         self.assertEqual(price.layout.yaxis2.overlaying, 'y')
         for key, (_, figure) in panels.items():

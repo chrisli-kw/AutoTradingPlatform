@@ -1,4 +1,4 @@
-"""A per-browser-session worker with JSON requests and a reusable feature cache."""
+"""A persistent worker with JSON requests and a reusable feature cache."""
 from contextlib import redirect_stdout, redirect_stderr
 import json
 import os

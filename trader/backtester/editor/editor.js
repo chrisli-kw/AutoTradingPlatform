@@ -135,6 +135,9 @@
     floating:()=>!!(document.fullscreenElement||overlayFrame||externalFloating),expand,scaleStyle,
     canReveal:()=>!syncing&&!restoringView});
   const message = (type, rest={}) => window.parent.postMessage({...(type.startsWith('streamlit:')?{isStreamlitMessage:true}:{}), type, ...rest}, '*');
+  const reportInteraction = () => message('backtester:editor-interaction');
+  document.addEventListener('pointerdown', reportInteraction, true);
+  editor.on('focus', reportInteraction);
   const publish = () => {
     if (!syncing && revision !== null) message('streamlit:setComponentValue', {
       value:{revision, value:editor.getValue()}, dataType:'json'});

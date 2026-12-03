@@ -26,7 +26,7 @@ TOOL_HELP = dict(zip(TOOLS, [
     'Spearman 衡量單調關係，範圍為 -1 到 1。配對筆數表顯示可靠度；正落後棒數代表用較早的主欄位對照現在的另一欄位。相關不等於因果。',
     'MAE 為持倉期間最大不利變動，MFE 為最大有利變動。僅使用完整落在持倉中的 K 棒，不假定同一根內高低價的先後。',
     '每輪只用訓練區間選分位規則，再驗證下一段未見資料；跨入測試區的訓練標籤會剔除。對照測試基準與成本敏感度，判斷是否過度擬合。',
-    '先用多欄位條件（AND／OR）選出訊號，再比較 5／60／120 等根數的後續報酬與同母體基準。N 根永遠依未篩選的原始時間序列計數，樣本可能重疊，不能直接加總為策略資金曲線。',
+    '用下拉條件或手動算式選出訊號，再比較 5／60／120 等根數的後續報酬與同母體基準。N 根依原始時間序列計數；樣本可能重疊。',
 ]))
 RESULT_HELP = {
     'describe': 'count 為有效筆數；mean／std 為平均／標準差；25%、50%、75% 為四分位數。與缺失／非有限筆數一起判讀，避免只看平均值。',
@@ -285,7 +285,7 @@ def render_research(frame, numeric, data, selected, source, scale, name):
         canonical = {column: str(column).lower() for column in frame if str(column).lower() in ('open', 'high', 'low', 'close', 'volume')}
         frame = frame.rename(columns=canonical, copy=False)
         condition_key = 'study-combination-'+key
-        render_filters(frame, condition_key, preview_only=True)
+        render_filters(frame, condition_key, preview_only=True, allow_formula=True)
         spec = current_filter_spec(condition_key)
         conditions, match = spec['conditions'], spec['match']
     bounds = local_times(frame.Time.iloc[[0, -1]])
@@ -390,7 +390,16 @@ def render_research(frame, numeric, data, selected, source, scale, name):
     identity_config = {k: v for k, v in config.items() if k != 'appearance'}
     identity = hashlib.sha256((json.dumps(identity_config, sort_keys=True)+str(data['created_at'])+str(selection)).encode()).hexdigest()
     required = [field, *others]
-    preserved = tuple(dict.fromkeys(condition['field'] for condition in conditions))
+    filter_fields = [condition['field'] for condition in conditions if 'field' in condition]
+    for condition in conditions:
+        if 'expression' in condition:
+            from filter_expression import parse_expression
+            try:
+                _, referenced = parse_expression(condition['expression'], frame.columns)
+            except ValueError:
+                return  # The filter preview already reports the invalid formula.
+            filter_fields.extend(referenced.values())
+    preserved = tuple(dict.fromkeys(filter_fields))
     required.extend(preserved)
     if tool == TOOLS[5]:
         required += ['high', 'low']

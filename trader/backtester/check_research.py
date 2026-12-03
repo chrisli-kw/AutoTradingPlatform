@@ -154,6 +154,47 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(details.target_Time.le(end).all())
         self.assertEqual(report.loc[report['樣本'].eq('符合組合條件'), '樣本數'].iloc[0], 2)
 
+    def test_formula_uses_original_bars_and_supports_typed_filter_rows(self):
+        bars = self.bars.assign(std15=11., cum_high=self.bars.close + np.where(self.bars.other < 3, 40, 0))
+        conditions = [dict(field='other', op='大於', value='0'),
+                      dict(expression='atr < std15 and (atr * 3 < cum_high - price)')]
+        _, details, mask = conditional_returns(bars, 'ATR', np.ones(len(bars), bool), conditions,
+                                               'AND', [5], bars.tTime.max())
+        self.assertEqual(np.flatnonzero(mask).tolist(), [1, 2])
+        self.assertEqual(details.target_Time.tolist(), bars.tTime.iloc[[6, 7]].tolist())
+
+    def test_formula_reports_unknown_fields_and_rejects_calls(self):
+        from filters import apply_filters
+        for expression in ('missing > 3', 'ATR.shift(-1) > 3', 'ATR + 3', 'ATR ** 4 > 3'):
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                apply_filters(self.bars, [dict(expression=expression)])
+        data = pd.DataFrame({'x': [0., 2., np.nan], 'tag': ['A', 'B', 'B']})
+        matched = apply_filters(data, [dict(expression='not (5 / x > 3) or tag == "A"')])
+        self.assertEqual(matched.index.tolist(), [0, 1])
+
+    def test_formula_only_pauses_and_restores_dropdown_conditions(self):
+        from streamlit.testing.v1 import AppTest
+        code = r'''
+import pandas as pd
+import streamlit as st
+from filter_ui import render_filters, seed_filters
+if not st.session_state.get('fixture'):
+    seed_filters('formula-toggle', [dict(field='ATR', op='\u5c0f\u65bc', value='5')])
+    st.session_state['fixture'] = True
+filtered, _ = render_filters(pd.DataFrame({'ATR': [3, 8, 12]}), 'formula-toggle', allow_formula=True)
+st.session_state['matched'] = filtered.ATR.tolist()
+'''
+        page = AppTest.from_string(code).run()
+        page.text_area[0].set_value('ATR > 6').run()
+        self.assertEqual(page.session_state['matched'], [])
+        page.toggle[0].set_value(False).run()
+        self.assertFalse(page.selectbox)
+        self.assertFalse(page.radio)
+        self.assertEqual(page.session_state['matched'], [8, 12])
+        page.toggle[0].set_value(True).run()
+        self.assertEqual(page.text_input[0].value, '5')
+        self.assertEqual(page.session_state['matched'], [])
+
     def test_monthly_stats_and_positive_lag_are_exact(self):
         bars = pd.DataFrame({'Time': pd.to_datetime(['2025-12-31', '2026-01-01', '2026-01-02']),
                              'x': [1., 2., 9.], 'y': [0., 1., 2.]})
@@ -207,6 +248,8 @@ render_research(bars,['close','high','low','ATR','other'],{'created_at':'fixture
         for tool in TOOLS[1:]:
             next(w for w in page.selectbox if w.label == '分析工具').set_value(tool).run()
             self.assertFalse(page.exception, tool)
+            if tool == TOOLS[-1]:
+                next(w for w in page.text_area if w.label == '手動條件算式').set_value('atr < other and Close > 100').run()
             next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
             self.assertFalse(page.exception, tool)
             self.assertFalse(page.error, tool)

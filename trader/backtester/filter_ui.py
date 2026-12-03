@@ -23,13 +23,16 @@ def _model(key):
         rows = [dict(row) for row in rows[:20] if isinstance(row, dict)] if isinstance(rows, list) else []
         for row in rows:
             row.setdefault('id', uuid.uuid4().hex)
-        st.session_state[state_key] = dict(rows=rows, match=saved.get('match', 'AND'), revision=uuid.uuid4().hex)
+        formula = saved.get('formula', '')
+        st.session_state[state_key] = dict(rows=rows, match=saved.get('match', 'AND'), revision=uuid.uuid4().hex,
+                                           formula=formula if isinstance(formula, str) else '',
+                                           show_rows=saved.get('show_rows', True) is not False)
     return scope, st.session_state[state_key]
 
 
 def _save(scope, model):
     try:
-        save_filter_preferences(scope, {'rows': model['rows'], 'match': model['match']})
+        save_filter_preferences(scope, {key: model[key] for key in ('rows', 'match', 'formula', 'show_rows')})
     except OSError as error:
         st.error(f'篩選條件仍保留於本次工作階段，但本機保存失敗：{error}')
 
@@ -38,7 +41,7 @@ def seed_filters(key, conditions):
     """Replace a builder from a statistics drill-through without executing code."""
     scope, model = _model(key)
     model.update(rows=[dict(condition, id=uuid.uuid4().hex) for condition in conditions],
-                 match='AND', revision=uuid.uuid4().hex)
+                 match='AND', formula='', revision=uuid.uuid4().hex)
     _save(scope, model)
 
 
@@ -61,7 +64,7 @@ def _datetime_value(label, row, attribute, row_key, scope, model):
                              placeholder='YYYY-MM-DD HH:mm:ss', on_change=from_text)
 
 
-def render_filters(frame, key, preview_only=False):
+def render_filters(frame, key, preview_only=False, allow_formula=False):
     scope, model = _model(key)
     if not model['rows']:
         model['rows'] = [dict(id=uuid.uuid4().hex)]
@@ -87,18 +90,26 @@ def render_filters(frame, key, preview_only=False):
         _save(scope, model)
 
     def clear():
-        model.update(rows=[], match='AND', revision=uuid.uuid4().hex)
+        model.update(rows=[], match='AND', formula='', revision=uuid.uuid4().hex)
         _save(scope, model)
 
-    active = any(row.get('value') or row.get('choice') or row.get('op') in (*NULL_OPS, '為空字串', '非空字串') for row in model['rows'])
+    formula = model['formula'].strip() if allow_formula else ''
+    show_rows = not allow_formula or model['show_rows']
+    rows = model['rows'] if show_rows else []
+    active = bool(formula) or any(row.get('value') or row.get('choice') or row.get('op') in (*NULL_OPS, '為空字串', '非空字串') for row in rows)
     with st.expander('欄位條件篩選', expanded=active):
-        if len(model['rows']) > 1:
+        if allow_formula:
+            widget_key = prefix+':show_rows'
+            st.toggle('使用下拉條件', value=show_rows, key=widget_key,
+                      on_change=lambda: (model.update(show_rows=st.session_state[widget_key]), _save(scope, model)),
+                      help='關閉後只套用手動算式。先前設定的下拉條件會保留，重新開啟即可繼續使用。')
+        if show_rows and (len(rows) > 1 or formula):
             match_key = prefix+':match'
             st.radio('條件組合', ['AND', 'OR'], index=0 if model['match'] == 'AND' else 1,
                      format_func=lambda value: '全部符合（AND）' if value == 'AND' else '任一符合（OR）',
                      horizontal=True, key=match_key,
                      on_change=lambda: (model.update(match=st.session_state[match_key]), _save(scope, model)))
-        for index, row in enumerate(model['rows']):
+        for index, row in enumerate(rows):
             with st.container(key='filter_row_'+row['id']):
                 widths = [3, 2.2, 1.9, 1.9, 1.3] if row.get('op') == '介於' else [3, 2.2, 3.8, 1.3]
                 columns = st.columns(widths, gap='small', vertical_alignment='bottom')
@@ -172,6 +183,22 @@ def render_filters(frame, key, preview_only=False):
                     op == '介於' and not str(condition.get('upper', '')).strip()):
                 continue
             conditions.append(condition)
+        if allow_formula:
+            formula_key = prefix+':formula'
+
+            def save_formula():
+                model['formula'] = st.session_state[formula_key]
+                _save(scope, model)
+
+            with st.container(key='research_filter_formula_'+scope):
+                formula = st.text_area('手動條件算式', value=model['formula'], key=formula_key, height=85,
+                                       max_chars=2000, on_change=save_formula,
+                                       placeholder='ATR < std15 and (ATR * 3 < cum_high - price)',
+                                       help='可用欄位名、差值、四則運算、比較（例如 ==、<、>=）、括號和 and／or／not。'
+                                            '算式視為一條條件，可與上方下拉條件一起使用。欄位優先採用完全相同的名稱，'
+                                            '找不到 price 時會使用當根 K 棒的 close。').strip()
+            if formula:
+                conditions.append({'expression': formula})
         with st.container(key='filter_clear_'+scope):
             _, footer = st.columns([3, 1], gap='small')
             with footer:
@@ -181,7 +208,15 @@ def render_filters(frame, key, preview_only=False):
         return frame, 'all'
     token = hashlib.sha256(json.dumps([model['match'], conditions], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     try:
-        inputs = frame.loc[:, list(dict.fromkeys(condition['field'] for condition in conditions))] if preview_only else frame
+        if preview_only:
+            fields = [condition['field'] for condition in conditions if 'field' in condition]
+            if formula:
+                from filter_expression import parse_expression
+                _, referenced = parse_expression(formula, frame.columns)
+                fields.extend(referenced.values())
+            inputs = frame.loc[:, list(dict.fromkeys(fields))]
+        else:
+            inputs = frame
         filtered = apply_filters(inputs, conditions, model['match'])
     except ValueError as error:
         st.error(str(error))

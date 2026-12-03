@@ -189,6 +189,7 @@ def render_kbars(data, selected):
     from indicator_selection import render_indicators
     indicators = render_indicators(numeric, f'indicators-{source}-{scale}')
     settings = st.expander('圖表設定')
+    settings.caption('X 軸使用所選週期的 Time 欄位。放大盤中範圍可看分鐘刻度，滑鼠移到資料點可看完整日期與時間。')
     from chart_settings import ChartSettings
     chart_settings = ChartSettings()
     identifiers = selected['交易編號'].astype(str).tolist() if selected is not None and '交易編號' in selected else []
@@ -219,11 +220,12 @@ def render_kbars(data, selected):
     limit = int(chart_settings.widget(limit_column.number_input, '最多顯示 K 棒數', 'limit', 5000,
                                       min_value=100, max_value=100000, step=100))
     if trade is None:
+        source_count = len(visible)
         visible, frequency = cached_overview(
-            (data.get('bars_file', data['created_at']), str(dates), filter_token), source, scale, name,
+            (data.get('_bars_identity', data['created_at']), str(dates), filter_token), source, scale, name,
             tuple(indicators), limit, _frame=visible)
         if frequency:
-            st.caption(f'完整區間共 {len(frame):,} 根 K 棒；概覽以 {frequency} 彙整 OHLCV，指標取區間末值，未截斷日期。')
+            st.caption(f'所選區間共 {source_count:,} 根 K 棒；目前以 {frequency} 區間起點作為 X 軸，OHLCV 已彙整，指標取區間末值。要看原始時間，請縮小日期範圍或提高顯示上限。')
     else:
         visible = normalize_bars(visible)
     if len(visible) > limit and trade is not None:
@@ -236,7 +238,9 @@ def render_kbars(data, selected):
         from kbar_panels import render_kbar_panels
         render_kbar_panels(visible, indicators, selected, padding, compress_gaps,
                           context=f'{source}:{scale}:{name}',
-                          revision=f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{compress_gaps}")
+                          revision=f"{data['created_at']}:{source}:{scale}:{selection_key}:{filter_token}:{visible.Time.min()}:{visible.Time.max()}:{compress_gaps}",
+                          result=data, window_key=(source, scale, name, selection_key, filter_token,
+                                                   visible.Time.min(), visible.Time.max(), len(visible), limit))
     if selected is not None:
         with st.expander('進出場指標對照', expanded=True):
             st.caption('策略以 tOpen／tTime 成交。訊號列與成交所在列分開呈現；跨週期資料需依原回測可用時間解讀。')

@@ -5,10 +5,10 @@
 
 let cleanup=()=>{},activeKey=null,refreshCurrent=()=>{};
 const send=(type,extra={})=>parent.postMessage({isStreamlitMessage:true,type,...extra},'*');
-function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=true){
+function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=true,pairedHover=false){
   const host=window.frameElement,hostCard=host?.closest('.st-key-'+key);
   if(!host?.isConnected||!hostCard||hostCard.getBoundingClientRect().width===0){cleanup();activeKey=null;return;}
-  const identity=key+':'+revision+':'+syncGroup+':'+reorderKeys.join(',')+':'+allowExpand;
+  const identity=key+':'+revision+':'+syncGroup+':'+reorderKeys.join(',')+':'+allowExpand+':'+pairedHover;
   if(activeKey===identity){refreshCurrent();return;}
   cleanup();
   activeKey=identity;
@@ -35,6 +35,50 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=
   let lastResizeSize='';
   let resizeEdges=[],resizeShield=null;
   const ns='http://www.w3.org/2000/svg';
+  let stopPair=()=>{};
+  function bindPair(container){
+    if(!pairedHover)return;
+    let highlight=null;
+    const clear=()=>{
+      if(!highlight)return;
+      const {rails, target}=highlight;
+      highlight=null;
+      rails.forEach(rail=>rail.remove());
+      if(target._fullLayout&&target.isConnected)win.Plotly.Fx.unhover(target);
+    };
+    const movePair=event=>{
+      const source=event.target.closest('.js-plotly-plot');
+      if(!source?._fullLayout){clear();return;}
+      const bounds=source.getBoundingClientRect(), {xaxis,yaxis}=source._fullLayout;
+      const x=event.clientX-bounds.left-xaxis._offset,y=event.clientY-bounds.top-yaxis._offset;
+      if(x<0||x>xaxis._length||y<0||y>yaxis._length){clear();return;}
+      const lot=source._fullData[0].x[Math.round(xaxis.p2l(x))];
+      if(lot==null){clear();return;}
+      if(highlight?.source===source&&highlight.lot===lot&&highlight.rails.every(rail=>rail.isConnected))return;
+      clear();
+      const target=Array.from(container.querySelectorAll('.js-plotly-plot')).find(item=>item!==source&&item._fullLayout);
+      if(!target)return;
+      const rails=[source,target].flatMap(item=>{
+        const {xaxis,yaxis}=item._fullLayout,offset=xaxis.d2p(lot);
+        if(!Number.isFinite(offset)||offset<0||offset>xaxis._length)return [];
+        const rail=doc.createElement('div');rail.className='studio-linked-lot';rail.setAttribute('aria-hidden','true');
+        rail.style.cssText='position:absolute;width:0;border-left:2px dashed var(--studio-accent);pointer-events:none;z-index:4';
+        rail.style.left=(offset+xaxis._offset)+'px';
+        rail.style.top=yaxis._offset+'px';rail.style.height=yaxis._length+'px';
+        item.append(rail);
+        return [rail];
+      });
+      highlight={source,target,lot,rails};
+      const points=target._fullData.flatMap((trace,curveNumber)=>{
+        const pointNumber=Array.prototype.indexOf.call(trace.x||[],lot);
+        return pointNumber>=0&&trace.visible===true?[{curveNumber,pointNumber}]:[];
+      });
+      if(points.length)win.Plotly.Fx.hover(target,points);
+    };
+    container.addEventListener('pointermove',movePair,true);
+    container.addEventListener('pointerleave',clear);
+    stopPair=()=>{clear();container.removeEventListener('pointermove',movePair,true);container.removeEventListener('pointerleave',clear);};
+  }
   const axes=()=>plot?Array.from(new Map(Object.keys(plot._fullLayout||{}).filter(name=>/^yaxis\d*$/.test(name)).map(name=>plot._fullLayout[name]).filter(axis=>axis._length>0).map(axis=>[axis._offset+':'+axis._length,axis])).values()):[];
   function hide(propagate=true){if(svg)svg.style.display='none';lastPoint=null;if(propagate)broadcast('clear');}
   function relayout(event){
@@ -144,9 +188,10 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=
   }
   function detach(){
     lastResizeSize='';
+    stopPair();stopPair=()=>{};
     finishDrag(false);
     if(peers){if(peers.get(key)===peerEntry)peers.delete(key);if(!peers.size&&groups.get(groupKey)===peers)groups.delete(groupKey);peers=null;peerEntry=null;}
-    collapse();if(plot){plot.removeEventListener('pointermove',move);plot.removeEventListener('pointerleave',hide);plot.removeListener('plotly_relayout',relayout);plot.removeListener('plotly_afterplot',afterplot);}
+    collapse();if(plot){plot.removeEventListener('pointermove',move);plot.removeEventListener('pointerleave',hide);plot.removeListener?.('plotly_relayout',relayout);plot.removeListener?.('plotly_afterplot',afterplot);}
     if(restoreFrame)win.cancelAnimationFrame(restoreFrame);restoreFrame=0;view=null;
     if(toolbar)toolbar.remove();if(expandZone)expandZone.remove();if(gripZone)gripZone.remove();if(svg)svg.remove();if(resizeGrip)resizeGrip.remove();resizeEdges.forEach(handle=>handle.remove());resizeEdges=[];toolbar=button=svg=resizeGrip=expandZone=gripZone=null;
   }
@@ -203,6 +248,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=
       return;
     }
     const savedView=view;detach();view=savedView;card=nextCard;plot=nextPlot;
+    bindPair(card);
     card.querySelectorAll('.studio-chart-toolbar,.studio-chart-expand-zone,.studio-chart-grip-zone,[data-chart-resize-edge],[data-window-resize]').forEach(node=>node.remove());
     plot.querySelectorAll('.studio-chart-crosshair').forEach(node=>node.remove());
     card.style.position='relative';card.dataset.chartExpanded='false';
@@ -272,7 +318,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=
   owners.set(key,owner);
   bind();
 }
-window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys,event.data.args.workspace,event.data.args.allow_expand!==false);send('streamlit:setFrameHeight',{height:0});}});
+window.addEventListener('message',event=>{if(event.source===parent&&event.data.type==='streamlit:render'){install(event.data.args.container_key,event.data.args.revision,event.data.args.sync_group,event.data.args.reorder_keys,event.data.args.workspace,event.data.args.allow_expand!==false,event.data.args.paired_hover);send('streamlit:setFrameHeight',{height:0});}});
 window.addEventListener('pagehide',()=>cleanup());
 send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:0});
 })();
