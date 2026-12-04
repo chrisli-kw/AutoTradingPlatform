@@ -9,9 +9,9 @@
   const win=parent,doc=win.document;
   const presentation=window.createBacktestViewState();
   let history=[],savedSources={},popup=null,pinned=false,showTimer=0,hideTimer=0,activeCard=null;
+  let historyWriting=false;
   let comparison=null;const summaries=new Map();
   let pending=null,locked=false,submitted=false,sawRunning=false,lockTimer=0,queuedRuns=0,queueTimer=0;
-  let consumedHandoff=null;
   let snapshotContext='',modeChanging=false,queuedSave=false,modeTarget=null,queuedMode=null;
   let editorWorkspace='',preferredEditorTab='ExamineOpen',tabRestoreFrame=0,tabKeyPending=false;
   const editorTabNames=['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig'];
@@ -103,21 +103,18 @@
   function scriptBusy(){
     return ['running','rerunRequested'].includes(doc.querySelector('.stApp')?.getAttribute('data-test-script-state'));
   }
-  function runHandoff(){
-    return doc.querySelector('.st-key-backtest_progress [data-backtest-handoff]')?.dataset.backtestHandoff||null;
-  }
   function clearRunQueue(){
     queuedRuns=0;win.clearTimeout(queueTimer);queueTimer=0;updateStatus();
   }
   function unlock(){locked=false;pending=null;submitted=false;sawRunning=false;win.clearTimeout(lockTimer);updateStatus();}
   function commit(){
     if(!pending||pending.waiting.size)return;
-    const {action,handoff}=pending;pending=null;
+    const {action}=pending;pending=null;
     // Component values and acknowledgement messages are ordered. Let React
     // commit the buffered form values before clicking its real submit button.
     win.requestAnimationFrame(()=>win.requestAnimationFrame(()=>{
       const button=actionButton(action);
-      if(button&&!button.disabled&&(!scriptBusy()||(handoff&&runHandoff()===handoff))){
+      if(button&&!button.disabled&&!scriptBusy()){
         submitted=true;
         button.click();
         return;
@@ -126,10 +123,10 @@
       unlock();drainRunQueue();
     }));
   }
-  function startAction(action,handoff=null){
+  function startAction(action){
     locked=true;sawRunning=false;updateStatus();
     const frames=editorFrames(),request=Date.now()+':'+Math.random();
-    pending={action,handoff,request,waiting:new Set(frames.map(f=>f.contentWindow))};
+    pending={action,request,waiting:new Set(frames.map(f=>f.contentWindow))};
     // Fail closed when any editor cannot flush. Never submit stale content.
     lockTimer=win.setTimeout(()=>{
       if(pending){
@@ -141,18 +138,14 @@
     commit();
   }
   function drainRunQueue(){
-    if(!queuedRuns||locked||modeChanging)return;
-    const handoff=runHandoff();
-    const running=scriptBusy();
-    if(running&&(!handoff||handoff===consumedHandoff))return;
+    if(!queuedRuns||locked||modeChanging||scriptBusy())return;
     const button=actionButton('run');if(!button)return;
     if(button.disabled){
       if(!queueTimer)queueTimer=win.setTimeout(()=>{queueTimer=0;drainRunQueue();},80);
       return;
     }
-    consumedHandoff=handoff;
     queuedRuns--;
-    startAction('run',running?handoff:null);
+    startAction('run');
   }
   function requestAction(action){
     if(action==='run'){
@@ -278,8 +271,10 @@
       record.onclick=event=>{event.preventDefault();event.stopPropagation();if(locked)return;closePreview();record.disabled=true;parent.postMessage({isStreamlitMessage:true,type:'streamlit:setComponentValue',dataType:'json',value:{type:'set_history_record',id:card.__summaryItem.id,context:snapshotContext,token:Date.now()+':'+Math.random()}},'*');};
       card.parentElement.style.position='relative';card.parentElement.append(trigger,mark,record);
     });
-    const busy=locked||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running';
-    doc.querySelectorAll('[data-history-delete],[data-history-mark],[data-history-record-action]').forEach(button=>button.disabled=busy);
+    const busy=historyWriting||locked;
+    doc.querySelectorAll('[data-history-delete],[data-history-mark],[data-history-record-action]').forEach(button=>{
+      if(button.disabled!==busy)button.disabled=busy;
+    });
     layoutComparisons();
   }
   function closeHistoryMenu(){
@@ -302,7 +297,6 @@
   }
   function closeActionPopovers(event){
     const target=event.target;
-    if(target.closest?.('.st-key-editor_run button'))consumedHandoff=runHandoff();
     if(target.closest?.('.st-key-stop_backtest button'))clearRunQueue();
     if(event.detail>0&&pressedOpenSelect){
       const key=pressedOpenSelect;pressedOpenSelect=null;
@@ -615,13 +609,10 @@
     if(popup&&activeCard&&!doc.contains(activeCard))closePreview();
     bindPreviews();updateStatus();broadcastMode();restoreEditorTab();highlightActiveOption();parent.__backtestFloatingEditor?.progress?.();
     const running=scriptBusy();
-    const handoff=(locked&&submitted)||!running?runHandoff():null;
     if(locked&&submitted){
-      if(handoff&&handoff!==consumedHandoff)unlock();
-      else if(running)sawRunning=true;
+      if(running)sawRunning=true;
       else if(sawRunning)unlock();
     }
-    if(!running&&!queuedRuns&&handoff)consumedHandoff=handoff;
     drainRunQueue();
     if(!header||header===current)return;
     if(resizeObserver)resizeObserver.disconnect();current=header;
@@ -672,6 +663,10 @@
     if(root)previewObserver.observe(root,{childList:true,subtree:true});
     syncResultPreview();
   }
+  function bindPageChanges(mutations){
+    // The progress and preview observers already handle updates in this row.
+    if(mutations.some(({target})=>!target.closest?.('.st-key-backtest_progress')))bind();
+  }
   window.addEventListener('message',event=>{
     if(event.source!==parent||event.data.type!=='streamlit:render')return;
     const nextContext=event.data.args.snapshot_context||'';
@@ -683,11 +678,12 @@
     const nextWorkspace=event.data.args.editor_workspace||'';
     if(editorWorkspace!==nextWorkspace){if(editorWorkspace&&nextWorkspace)clearRunQueue();editorWorkspace=nextWorkspace;preferredEditorTab='ExamineOpen';try{const saved=win.localStorage.getItem(tabStorageKey());if(editorTabNames.includes(saved))preferredEditorTab=saved;}catch(_){}}
     history=event.data.args.history||[];savedSources=event.data.args.saved_sources||{};
+    historyWriting=!!event.data.args.history_writing;
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
     committedSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
     observeResultPreview();
     publishSummary(previewSummary||committedSummary);
-    if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('mousedown',rememberOpenSelectPress,true);parent.document.addEventListener('click',closeActionPopovers,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
+    if(!installed){installed=true;observer=new MutationObserver(bindPageChanges);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('mousedown',rememberOpenSelectPress,true);parent.document.addEventListener('click',closeActionPopovers,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
   window.addEventListener('pagehide',()=>{previewObserver.disconnect();win.clearTimeout(queueTimer);});

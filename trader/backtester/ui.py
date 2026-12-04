@@ -476,7 +476,8 @@ button[role="tab"] p {color:inherit!important}
 [data-testid="stPlotlyChart"] .js-plotly-plot{width:100%!important;max-width:100%!important}
 .st-key-backtest_progress [role="progressbar"]>div>div>div,[data-editor-progress] [role="progressbar"]>div>div>div{background-color:#35956b!important}
 .st-key-backtest_progress{gap:3px!important}
-.st-key-backtest_progress [data-testid="stElementContainer"]:has([data-backtest-handoff]){display:none!important}
+body:has(.st-key-stop_backtest button) [data-strategy-editor-backdrop]{background:transparent!important;pointer-events:none}
+body:has(.st-key-stop_backtest button) [data-testid="stElementContainer"][data-stale="true"]{opacity:1!important;pointer-events:auto!important}
 :is(.st-key-backtest_progress_row,[data-editor-progress]){min-height:34px}
 :is(.st-key-backtest_progress_row,[data-editor-progress]) [data-testid="stProgress"]{height:34px;display:flex;flex-direction:column;justify-content:flex-end}
 :is(.st-key-backtest_progress_row,[data-editor-progress]) [data-testid="stProgress"]:not(:has(p)){visibility:hidden}

@@ -207,24 +207,40 @@ def delete_history(path, created_at):
 
 
 @serialized_snapshot_write
-def clear_history_except_best(path, mode):
+def clear_history_except_best(path, mode, *, retained=None, bars_backup=None):
     """Prune one mode atomically, retaining its designated Benchmark."""
     if mode not in ('short', 'long'):
         raise ValueError('mode 必須是 short 或 long')
     path = Path(path)
     payload = load_snapshot(path, include_bars=False)
-    history = [dict(item) for item in history_for_mode(payload)]
+    history = snapshot_history_entries(payload)
     candidates = [item for item in history if item.get('mode', 'short') == mode]
-    best = record_baseline(candidates)
+    if retained is None:
+        best = record_baseline(candidates)
+    else:
+        if retained.get('mode', 'short') != mode:
+            raise ValueError('Benchmark 模式與清除範圍不符。')
+        match = next((item for item in candidates if item['created_at'] == retained['created_at']), None)
+        best = {**(match or {}), **retained}
+        reference = best.get('bars_file')
+        if reference:
+            bars_path = path.parent/reference
+            if not bars_path.is_file():
+                if bars_backup is None:
+                    raise ValueError('指定 Benchmark 的原始 KBar 已無法讀取，未清除紀錄。')
+                os.replace(bars_backup, bars_path)
     if best is None:
         raise ValueError('找不到可比較的回測總損益，未清除任何紀錄。')
     best['marked'] = True
     best['new_record'] = True
     best.setdefault('marked_at', datetime.now(timezone.utc).isoformat())
-    remaining = [item for item in history if item.get('mode', 'short') != mode or item is best]
+    remaining = [item for item in history if item.get('mode', 'short') != mode]
+    remaining.append(best)
+    remaining.sort(key=lambda item: item['created_at'], reverse=True)
     payload['history_mark_scope'] = 'per_mode'
     _retain_history(path, payload, history, remaining)
-    return {'removed': len(candidates)-1, 'retained_id': best['created_at']}
+    return {'removed': sum(item['created_at'] != best['created_at'] for item in candidates),
+            'retained_id': best['created_at']}
 
 
 def _retain_history(path, payload, history, remaining):

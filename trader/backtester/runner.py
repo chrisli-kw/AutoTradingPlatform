@@ -117,7 +117,7 @@ class WorkspaceSession:
         self.prepared_cache = prepared_cache
         self.persist_features = prepared_cache is not None or (not self.legacy_workspace and engine_factory is None)
 
-    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None, validation=None, preview_thresholds=None, defer_snapshot=None):
+    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None, validation=None, preview_thresholds=None, defer_snapshot=None, workspace_source=None):
         def report(**event):
             if cancel_requested is not None and cancel_requested():
                 raise CancelledError('回測已停止，已完成的特徵快取保留')
@@ -136,7 +136,8 @@ class WorkspaceSession:
         if self.legacy_workspace:
             setup, run, strategy, setup_path = legacy_workspace_plan(workspace, mode, self.setup_workspace)
         else:
-            source, _, digest, classes = read_workspace(workspace)
+            frozen = base64.b64decode(workspace_source) if workspace_source is not None else None
+            source, _, digest, classes = read_workspace(workspace, raw=frozen)
             strategy = strategy_tree(workspace, source)
             setup_path = engine_runtime.SETTINGS_PATH
             version = {'sha256': digest, 'classes': classes, 'source': ast.unparse(strategy)}
@@ -218,7 +219,9 @@ class WorkspaceSession:
                 timings['feature_cache_save'] = time.perf_counter()-persisting
             simulating = time.perf_counter()
             report(stage='simulation')
-            with frozen_features(engine), simulation_profile(engine) as phases, simulation_progress(engine, report if progress is not None or cancel_requested is not None else None) as progress_stats:
+            report_progress = report if progress is not None or cancel_requested is not None else None
+            with (frozen_features(engine), simulation_profile(engine, report_progress) as phases,
+                  simulation_progress(engine, report_progress) as progress_stats):
                 if self.legacy_workspace:
                     exec(compile(run, str(workspace), 'exec'), namespace)
                 else:
@@ -284,7 +287,7 @@ class WorkspaceSession:
 
 @contextmanager
 def simulation_progress(engine, report):
-    """Use tqdm's own adaptive refresh; never time every bar a second time."""
+    """Throttle progress by time with a small, fixed iteration check interval."""
     metrics = {'events': 0, 'report_seconds': 0., 'iterations': 0}
     module = sys.modules.get(type(engine).__module__)
     original = getattr(module, 'tqdm', None)
@@ -305,11 +308,13 @@ def simulation_progress(engine, report):
             def __init__(self, *args, **kwargs):
                 self.bridge_started = time.perf_counter()
                 kwargs.setdefault('mininterval', .25)
+                # tqdm can otherwise keep an iteration threshold learned from a fast
+                # part of the run while later bars take much longer to process.
+                kwargs.setdefault('miniters', 128)
                 super().__init__(*args, **kwargs)
 
             def display(self, msg=None, pos=None):
-                # Reuse tqdm's optimized loop and dynamic miniters; its normal
-                # terminal renderer is replaced, rather than wrapped per item.
+                # Keep tqdm's optimized loop and replace only its renderer.
                 emit(self.n, self.total, time.perf_counter()-self.bridge_started)
                 return True
         replacement = WebProgress
@@ -345,7 +350,7 @@ def simulation_progress(engine, report):
 
 
 @contextmanager
-def simulation_profile(engine):
+def simulation_profile(engine, report=None):
     """Separate actual strategy iteration from result processing without engine edits."""
     phases = {}
     method = getattr(engine, 'simulate_trades', None)
@@ -357,9 +362,12 @@ def simulation_profile(engine):
     def timed(*args, **kwargs):
         started = time.perf_counter()
         try:
-            return method(*args, **kwargs)
+            result = method(*args, **kwargs)
         finally:
             phases['trade_loop'] = phases.get('trade_loop', 0.)+time.perf_counter()-started
+        if report is not None:
+            report(stage='result_processing')
+        return result
     engine.simulate_trades = timed
     try:
         yield phases

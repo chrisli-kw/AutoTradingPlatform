@@ -211,7 +211,9 @@
     document.body.classList.add('expanded');
     overlayFrame=window.frameElement;previousFrameStyle=overlayFrame.getAttribute('style');
     const doc=parent.document;
-    backdrop=doc.createElement('div');backdrop.style.cssText=scaleStyle('position:fixed;inset:0;background:#0006;z-index:2147483645');doc.body.append(backdrop);
+    backdrop=doc.createElement('div');backdrop.style.cssText=scaleStyle('position:fixed;inset:0;background:#0006;z-index:2147483645');
+    if(!formulaMode)backdrop.dataset.strategyEditorBackdrop='true';
+    doc.body.append(backdrop);
     floating=doc.createElement('section');floating.dataset.editorWindow='true';floating.setAttribute('role','dialog');floating.setAttribute('aria-label',formulaMode?'手動條件算式':'策略編輯器');
     floating.style.cssText=scaleStyle('position:fixed;left:12px;top:12px;width:calc(100vw - 24px);height:calc(100dvh - 24px);min-width:300px;min-height:280px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);resize:none;overflow:hidden;z-index:2147483646;background:var(--studio-surface,#fff);border:1px solid var(--studio-border,#8495ab);border-radius:9px;box-shadow:0 10px 40px #0005');
     const bar=doc.createElement('header');bar.style.cssText=scaleStyle('height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--studio-foreground,#182337);cursor:move;user-select:none;touch-action:none');

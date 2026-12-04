@@ -44,7 +44,7 @@ def render_transactions(data, path):
         st.session_state['trade_profit_filter'] = '全部'
         st.session_state.setdefault('_filter_widget_drafts', {})['trade_profit_filter'] = '全部'
         st.session_state['trade_selection_epoch'] = st.session_state.get('trade_selection_epoch', 0)+1
-    st.subheader('回測交易明細', help='可點選多列或勾選交易，右圖會疊加各筆進出場；再次點選可取消。「顯示全部 K 線／清除選取」會恢復完整走勢。')
+    st.subheader('回測交易明細', help='點交易列會單選該筆。用左側核取方塊可複選，右圖會疊加各筆進出場。「顯示全部 K 線／清除選取」會恢復完整走勢。')
     from statistics_ui import drill_origin_scope
     origin_scope = drill_origin_scope(data)
     if origin_scope not in st.session_state:
@@ -80,7 +80,7 @@ def render_transactions(data, path):
             columns = remembered_widget(st.multiselect, '明細欄位', filtered.columns.tolist(), key='trade_display_fields',
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
         epoch = st.session_state.get('trade_selection_epoch', 0)
-        view_key = f"trades-{selection_identity}-{path.stat().st_mtime_ns}-{profit_filter}-{filter_token}-{epoch}"
+        view_key = f"trades-{selection_identity}-{profit_filter}-{filter_token}-{epoch}"
         session = st.session_state.setdefault('_trade_selection_session', uuid.uuid4().hex)+':'+str(epoch)
         identifiers = filtered['交易編號'].tolist()
 

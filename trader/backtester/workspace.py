@@ -13,9 +13,10 @@ from data import ROOT
 STRATEGY_CLASSES = ('ExamineOpen', 'RaisePosition', 'StopLoss', 'StopProfit', 'StrategyConfig')
 
 
-def read_workspace(path):
+def read_workspace(path, raw=None):
     path = Path(path).resolve()
-    raw = path.read_bytes()
+    if raw is None:
+        raw = path.read_bytes()
     encoding, _ = tokenize.detect_encoding(BytesIO(raw).readline)
     source = raw.decode(encoding)
     tree = ast.parse(source, filename=str(path))

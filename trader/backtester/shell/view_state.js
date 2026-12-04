@@ -52,8 +52,11 @@ window.createBacktestViewState=()=>{
         if(group.dataset.resizableLayout==='workspace'&&index===0)return;
         if(panes.has(node))return;
         let ready=false,interacted=false,timer=0,attempts=0;
-        const store=()=>{if(!ready||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running')return;values[id]=node.scrollTop;save();};
-        const stopRestore=()=>{interacted=true;ready=true;store();};
+        const store=()=>{
+          if(!ready||(!interacted&&doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running'))return;
+          values[id]=node.scrollTop;save();
+        };
+        const stopRestore=()=>{interacted=true;ready=true;win.clearTimeout(timer);store();};
         const restore=()=>{
           if(interacted||!node.isConnected)return;
           const target=Number(values[id])||0;

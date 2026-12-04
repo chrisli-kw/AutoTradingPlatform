@@ -329,8 +329,6 @@ async def check_background_save(cdp, snapshot):
     initial_records = saved()['Records']
     gate = snapshot.with_suffix('.write-gate')
     dispatch = snapshot.with_suffix('.dispatch-gate')
-    rendering = snapshot.with_suffix('.render-started')
-    render_gate = snapshot.with_suffix('.render-gate')
     reasons = 'document.querySelector(".st-key-statistics_right iframe")?.contentDocument?.querySelector("tbody")'
     balance = 'document.querySelector(".st-key-performance_balance .js-plotly-plot")'
     frame = 'Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
@@ -355,23 +353,74 @@ async def check_background_save(cdp, snapshot):
     newest_reasons = reasons+'?.textContent.includes("建倉 - c84")'
     newest_balance = f'{balance}?._fullData?.[0]?.y?.at(-1)==={int(initial_records.profit.sum())+4000}'
     try:
-        await cdp.wait_for('document.querySelector(".st-key-backtest_progress [role=progressbar]") && '
-                           'document.querySelector(".st-key-backtest_progress").textContent.includes("儲存回測結果")')
+        progress = 'document.querySelector(".st-key-backtest_progress")?.textContent'
+        active = progress+'?.includes("策略模擬")'
+        await cdp.wait_for(active)
+        history_menu = '.st-key-history_more [data-testid=stPopoverButton]'
+        await cdp.click(history_menu)
+        await cdp.wait_for('document.querySelector(".st-key-clear_backtest_history button")?.disabled===false && '+active)
+        await cdp.click(history_menu)
+        await cdp.wait_for('!document.querySelector("[data-testid=stPopoverBody] .st-key-history_more_records")')
+        card = 'document.querySelector(".st-key-history_records [data-history-card]")'
+        point = await cdp.evaluate('(()=>{const r='+card+'.getBoundingClientRect();return {x:r.left+24,y:r.top+r.height/2};})()')
+        await cdp.call('Input.dispatchMouseEvent', type='mouseMoved', **point)
+        await cdp.wait_for('!!document.querySelector(".studio-summary-preview") && '+active)
+        pane = 'document.querySelector(".st-key-workspace_right").closest("[data-testid=stColumn]")'
+        await cdp.wait_for(pane+'.scrollHeight>'+pane+'.clientHeight+80')
+        await cdp.evaluate(pane+'.scrollTop=0')
+        before_scroll = await cdp.evaluate(pane+'.scrollTop')
+        point = await cdp.evaluate('(()=>{const r='+pane+'.getBoundingClientRect();return {x:r.left+5,y:r.top+r.height*.55};})()')
+        await cdp.call('Input.dispatchMouseEvent', type='mouseWheel', deltaX=0, deltaY=390, **point)
+        await cdp.wait_for(pane+'.scrollTop>'+str(before_scroll+20))
+        await asyncio.sleep(.5)
+        assert await cdp.evaluate(pane+'.scrollTop>'+str(before_scroll+20)+' && '+active)
         await cdp.evaluate(frame+'.contentWindow.__backtestEditorUI.focus()')
         await run_shortcut()
         await run_shortcut()
-        await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("2 筆")')
+        await cdp.wait_for(progress+'?.includes("2 筆")')
         await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
         await cdp.wait_for('!!window.__backtestFloatingEditor')
+        assert await cdp.evaluate('(()=>{const style=getComputedStyle(document.querySelector("[data-strategy-editor-backdrop]"));'
+                                  'return style.pointerEvents==="none" && style.backgroundColor==="rgba(0, 0, 0, 0)"})()')
         await cdp.evaluate('window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI.focus()')
         await run_shortcut()
-        await cdp.wait_for('document.querySelector("[data-editor-run-queue]")?.textContent.includes("3 筆")')
-        dispatch.touch()
-        await cdp.wait_for('window.__backtestLatestSummary?.items.some(item=>item.key==="TotalProfit" && item.value==='
-                           +json.dumps(format_summary_value(initial+2))+')', timeout=5)
-        assert rendering.is_file() and not render_gate.exists()
+        await cdp.wait_for('document.querySelector("[data-editor-progress]")?.textContent.includes("3 筆")')
+        await cdp.call('Input.dispatchKeyEvent', type='keyDown', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+        await cdp.call('Input.dispatchKeyEvent', type='keyUp', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+        await cdp.wait_for('!document.querySelector("[data-editor-window]")')
+
+        async def navigate(label, view):
+            await cdp.click_element('Array.from(document.querySelectorAll(".st-key-top_navigation label"))'
+                                    '.find(e=>e.textContent.trim()==='+json.dumps(label)+')')
+            await cdp.wait_for('new URLSearchParams(location.search).get("view")==='+json.dumps(view))
+
+        await navigate('交易與 KBar 分析', 'trades')
+        table = 'document.querySelector(".st-key-trade_panel iframe")?.contentDocument'
+        rows = table+'?.querySelectorAll("tbody tr")'
+        selected = table+'?.querySelectorAll("tbody tr[aria-selected=true]")'
+        await cdp.wait_for(rows+'?.length>2 && '+active)
+        await cdp.click_element('Array.from(document.querySelectorAll(".st-key-trade_profit_filter label"))'
+                                '.find(e=>e.textContent.trim()==="獲利")')
+        await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-trade_profit_filter label"))'
+                           '.some(e=>e.textContent.trim()==="獲利"&&e.querySelector("input").checked)')
+        await cdp.evaluate(rows+'[0].querySelector("input").click()')
+        await cdp.wait_for(selected+'?.length===1')
+        await cdp.evaluate(rows+'[1].querySelector("input").click()')
+        await cdp.wait_for(selected+'?.length===2')
+        await cdp.evaluate(rows+'[2].querySelector("td:nth-child(2)").click()')
+        await cdp.wait_for(selected+'?.length===1 && '+rows+'[2].getAttribute("aria-selected")==="true"')
+        await cdp.wait_for('document.querySelector(".st-key-trade_panel")?.textContent.includes("已選取 1 筆交易")')
+        await cdp.call('Page.reload')
+        await cdp.wait_for(active+' && '+selected+'?.length===1')
+        await navigate('回測工作區與績效', 'workspace')
         assert saved()['Summary']['TotalProfit'] == initial
+        dispatch.touch()
         await cdp.wait_for('window.__backtestLatestSummary?.items.some(item=>item.key==="TotalProfit" && item.value==='+newest+' && item.delta==="(+1)")')
+        await cdp.wait_for('document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")?.textContent.trim()==='
+                           +newest+' && document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricDelta]")'
+                           '?.textContent.trim()==="(+1)"')
+        await cdp.wait_for('document.querySelector(".st-key-history_records")?.textContent.includes('+newest+')')
+        assert saved()['Summary']['TotalProfit'] == initial
         await cdp.wait_for(newest_reasons+' && '+newest_balance)
         assert saved()['Summary']['TotalProfit'] == initial
         await cdp.call('Page.reload')
@@ -381,14 +430,27 @@ async def check_background_save(cdp, snapshot):
         await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
         await cdp.wait_for(newest_reasons+' && '+newest_balance)
         assert saved()['Summary']['TotalProfit'] == initial
+        await cdp.click(history_menu)
+        await cdp.wait_for('document.querySelector(".st-key-clear_backtest_history button")?.disabled===false')
+        await cdp.click('.st-key-clear_backtest_history button')
+        cards = 'document.querySelectorAll(".st-key-history_records [data-history-card]")'
+        await cdp.wait_for(cards+'.length===1 && '+cards+'[0].textContent.includes('+newest+')')
+        assert saved()['Summary']['TotalProfit'] == initial
     finally:
         dispatch.touch()
-        render_gate.touch()
         gate.touch()
-    await cdp.wait_for('document.querySelector(".st-key-history_records")?.textContent.includes('+newest+')')
-    assert [item['Summary']['TotalProfit'] for item in saved()['history'][:4]] == [initial+4, initial+3, initial+2, initial+1]
+    expected = [initial+4]
+    deadline = time.monotonic()+10
+    while time.monotonic() < deadline:
+        if [item['Summary']['TotalProfit'] for item in saved()['history'][:4]] == expected:
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise AssertionError('Background cleanup did not retain only the visible Benchmark')
+    await cdp.wait_for('!!document.querySelector(".st-key-history_records [data-history-delete]:not(:disabled)")')
     assert await cdp.evaluate(newest_reasons+' && '+newest_balance)
-    print('The next simulation starts while the previous charts and writes are held; all four snapshots commit in order')
+    assert await cdp.evaluate(cards+'.length===1')
+    print('Clear updates the list before writes finish and retains the visible Benchmark after the queued writes')
 
 
 async def check_result_preview(cdp, snapshot):
@@ -1980,10 +2042,10 @@ async def check_stop_backtest(cdp):
         await cdp.evaluate(frame+'.contentWindow.__backtestEditorUI.focus()')
         await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
         await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
-        await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("1 筆")')
+        await cdp.wait_for('document.querySelector(".st-key-backtest_progress")?.textContent.includes("1 筆")')
         await cdp.click(stop)
         await cdp.wait_for('document.querySelector(".st-key-backtest_progress")?.textContent.includes("已停止回測")')
-        assert await cdp.evaluate('!document.querySelector(".studio-editor-status").textContent.includes("排隊")')
+        assert await cdp.evaluate('!document.querySelector(".st-key-backtest_progress").textContent.includes("排隊")')
         assert await cdp.evaluate(profit)==before
         if floating:
             assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
@@ -2017,11 +2079,12 @@ async def check_floating_progress(cdp):
     await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
     await cdp.wait_for('document.querySelector("[data-qa-executions]")?.dataset.qaExecutions==="1"')
     await cdp.evaluate('clearInterval(window.__progressTimer)')
-    samples=await cdp.evaluate('Array.from(new Set(window.__progressSamples)).filter(s=>s.includes("%"))')
+    samples=await cdp.evaluate('Array.from(new Set(window.__progressSamples)).filter(s=>s.includes("筆/秒"))')
     assert len(samples)>=8, samples
     assert all('已用' in sample and '筆/秒' in sample and '預估剩餘' in sample for sample in samples),samples
     all_samples=await cdp.evaluate('window.__progressSamples')
-    for stage in ('初始化工作區','載入本機特徵快取','載入資料／準備特徵','儲存回測結果'):
+    assert len({sample for sample in all_samples if '上次進度回報' in sample}) >= 2, all_samples
+    for stage in ('初始化工作區','載入本機特徵快取','載入資料／準備特徵','整理回測結果','儲存回測結果'):
         assert any(stage in sample and '已用' in sample for sample in all_samples), (stage,all_samples)
     assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
     await cdp.wait_for('document.querySelector("[data-editor-progress]").textContent.includes("回測完成")')
@@ -2329,7 +2392,7 @@ async def check():
             '        log.write_text("fixture run", encoding="utf-8")\n'
             + ('        import time\n        progress(stage="features")\n        time.sleep(1.)\n' if '--operations-popover-only' in sys.argv else '') +
             '        progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
-            + ('        import time\n        for step in range(1,81):\n            progress(stage="simulation",current=step,total=80,elapsed=step*.06)\n            time.sleep(.06)\n' if '--stop-backtest-only' in sys.argv else '        import time\n        for stage in ["setup","cache","features"]:\n            progress(stage=stage)\n            time.sleep(.15)\n        for step in range(1,21):\n            progress(stage="simulation",current=step,total=20,elapsed=step*.06)\n            time.sleep(.06)\n        progress(stage="saving")\n        time.sleep(.15)\n' if '--editor-progress-only' in sys.argv else '') +
+            + ('        import time\n        for step in range(1,81):\n            progress(stage="simulation",current=step,total=80,elapsed=step*.06)\n            time.sleep(.06)\n' if '--stop-backtest-only' in sys.argv else '        import time\n        for stage in ["setup","cache","features"]:\n            progress(stage=stage)\n            time.sleep(.45)\n        for step in range(1,21):\n            progress(stage="simulation",current=step,total=20,elapsed=step*.13)\n            time.sleep(1.4 if step==10 else .13)\n        progress(stage="result_processing")\n        time.sleep(.45)\n        progress(stage="saving")\n        time.sleep(.45)\n' if '--editor-progress-only' in sys.argv else '') +
             '        self.calls=getattr(self,"calls",[])+[bool(fresh_data)]\n'
             '        from data import load_snapshot, _atomic_pickle\n'
             '        payload=load_snapshot(output,include_bars=False)\n'
@@ -2351,8 +2414,8 @@ async def check():
                '        progress(stage="result_ready",summary={**payload["Summary"], **risk_counts(payload["Records"], *preview_thresholds)})\n'
                '        import time\n'
                '        if len(self.calls)==1:\n'
-               '            progress(stage="saving")\n'
-               '            deadline=time.monotonic()+15\n'
+               '            progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
+               '            deadline=time.monotonic()+40\n'
                '            while not output.with_suffix(".dispatch-gate").exists() and time.monotonic()<deadline: time.sleep(.02)\n'
                '        save_id=datetime.now(timezone.utc).isoformat()\n'
                '        self.saves[save_id]={"pending":True}\n'
@@ -2385,21 +2448,6 @@ async def check():
                '        def close(self): pass\n'
                '    strategy_review.BacktestWorker=ValidationFixture\n' if '--advanced-performance-only' in sys.argv else '')
             + ('    import statistics_ui\n    from ui import dataframe as _qa_table\n    statistics_ui.dataframe=lambda *args,**kw: _qa_table(*args,**{k:v for k,v in kw.items() if k!="on_selection_change"})\n' if '--legacy-drill-callback' in sys.argv else '') +
-            (f'    import analytics, time\n'
-             f'    first_render = __import__("pathlib").Path({str(snapshot.with_suffix(".render-started"))!r})\n'
-             '    if not hasattr(analytics,"_qa_render"):\n'
-             '        analytics._qa_render=analytics.render_analytics\n'
-             '        def render_analytics(records, result, section):\n'
-             '            if section=="period" and not records.empty and records["open_reason"].iloc[0]=="建倉 - c81":\n'
-             '                first_render.touch()\n'
-             '                deadline=time.monotonic()+15\n'
-             '                poll=st.empty()\n'
-             '                while not first_render.with_suffix(".render-gate").exists() and time.monotonic()<deadline:\n'
-             '                    time.sleep(.02)\n'
-             '                    poll.empty()\n'
-             '            return analytics._qa_render(records,result,section)\n'
-             '        analytics.render_analytics=render_analytics\n'
-             if '--background-save-only' in sys.argv else '') +
             f'    engine_runtime.SETTINGS_PATH=__import__("pathlib").Path({str(engine_settings)!r})\n'
             f'    preferences.PREFERENCES_PATH=__import__("pathlib").Path({str(temporary/"preferences.json")!r})\n'
             f'    preferences.FILTERS_PATH=__import__("pathlib").Path({str(temporary/"filter_preferences.json")!r})\n'

@@ -34,7 +34,7 @@ def stop_process(process):
 
 
 class BacktestWorker:
-    protocol_version = 16
+    protocol_version = 18
 
     def __init__(self, legacy_workspace=False):
         self.legacy_workspace = legacy_workspace
@@ -131,7 +131,11 @@ class BacktestWorker:
 
         Thread(target=read_responses, daemon=True).start()
 
-    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5, validation=None, preview_thresholds=None, background_save=None):
+    def execute_queued(self, workspace, output, log_path, source, **options):
+        frozen = None if self.legacy_workspace else base64.b64encode(source).decode('ascii')
+        return self.execute(workspace, output, log_path=log_path, workspace_source=frozen, **options)
+
+    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5, validation=None, preview_thresholds=None, background_save=None, workspace_source=None):
         with self.lock:
             self._drain_cancelled(timeout, progress)
             # A forced reload restarts imports too, rather than retaining stale modules.
@@ -148,6 +152,8 @@ class BacktestWorker:
                 request['preview_thresholds'] = preview_thresholds
             if background_save is not None:
                 request['background_save'] = background_save
+            if workspace_source is not None:
+                request['workspace_source'] = workspace_source
             try:
                 self.process.stdin.write(json.dumps(request)+'\n')
                 self.process.stdin.flush()

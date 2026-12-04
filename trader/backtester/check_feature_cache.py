@@ -1,17 +1,22 @@
 """Prepared-state persistence checks with a synthetic engine, no account access."""
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from types import ModuleType
 from unittest.mock import patch
 import unittest
 import subprocess
 import sys
+import base64
 import json
 import time
 
 import pandas as pd
 
+from data import load_snapshot
 from feature_cache import PreparedFeatureCache
-from runner import WorkspaceSession
+from runner import WorkspaceSession, simulation_progress
 
 
 class FakeEngine:
@@ -35,8 +40,98 @@ class FakeEngine:
 
 
 class FeatureCacheTests(unittest.TestCase):
+    def test_native_progress_reports_through_a_slow_tail(self):
+        from tqdm.std import tqdm
+
+        module = ModuleType('_variable_speed_progress')
+        module.tqdm = tqdm
+        engine = type('ProgressEngine', (), {'__module__': module.__name__})()
+        now = 100.
+        fast_bars, total = 50_000, 51_280
+        events = []
+
+        def clock():
+            return now
+
+        with (patch.dict(sys.modules, {module.__name__: module}), patch('tqdm.std.time', clock),
+              patch('runner.time.perf_counter', clock),
+              simulation_progress(engine, lambda **event: events.append(event))):
+            for index in module.tqdm(range(total), file=StringIO()):
+                now += 1/180_000 if index < fast_bars else .004
+
+        tail = [event for event in events if fast_bars < event['current'] < total]
+        self.assertGreaterEqual(len(tail), 8)
+        self.assertEqual(events[-1]['current'], total)
+        self.assertLess(max(b['elapsed']-a['elapsed'] for a, b in zip(tail, tail[1:])), .6)
+
+    def test_clear_barrier_preserves_benchmark_and_accepts_later_runs(self):
+        from data import history_for_mode, save_snapshot
+        from simulation_queue import BacktestQueue
+        from types import SimpleNamespace
+        from viewer_cache import SnapshotWrites
+
+        entered, release, saved = Event(), Event(), Event()
+        later_history = []
+
+        class Worker:
+            def execute(self, workspace, output, mode, log, **options):
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError('test simulation did not resume')
+                return {'timings': {}, 'save_id': 'snapshot'}
+
+            def snapshot_save(self, save_id):
+                return {'pending': not saved.is_set()}
+
+        with TemporaryDirectory() as directory:
+            output = Path(directory)/'result.pkl'
+            bars = SimpleNamespace(KBars_long={}, KBars_short={})
+
+            def commit(profit, mode, key, limit=5):
+                save_snapshot(bars, {'Summary': {'TotalProfit': profit}, 'Records': pd.DataFrame()},
+                              output, mode=mode, bars_key=key, history_limit=limit)
+
+            class LaterWorker:
+                def execute(self, workspace, output, mode, log, **options):
+                    later_history.extend(row['Summary']['TotalProfit'] for row in
+                                         history_for_mode(load_snapshot(output), mode))
+                    commit(102, mode, 'later')
+                    return {'timings': {}}
+
+            commit(77, 'long', 'other')
+            commit(100, 'short', 'benchmark')
+            commit(90, 'short', 'other')
+            baseline = next(row for row in history_for_mode(load_snapshot(output), 'short') if row['new_record'])
+            writes = SnapshotWrites()
+            queue = BacktestQueue(writes)
+            try:
+                options = dict(mode='short', history_limit=5)
+                queue.submit(output.with_suffix('.py'), output, Worker(), options, b'')
+                self.assertTrue(entered.wait(5))
+                self.assertTrue(queue.clear_history(output, 'short', baseline))
+                self.assertEqual(queue.history_changes(output)[0]['short']['created_at'], baseline['created_at'])
+                queue.submit(output.with_suffix('.py'), output, LaterWorker(), options, b'')
+                release.set()
+                deadline = time.monotonic()+5
+                while not writes.for_path(output) and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertTrue(writes.for_path(output))
+                self.assertFalse(later_history)
+                commit(160, 'short', 'discarded', limit=1)
+                saved.set()
+                queue.executor.shutdown(wait=True)
+                self.assertEqual(later_history, [100])
+                payload = load_snapshot(output)
+                self.assertEqual([row['Summary']['TotalProfit'] for row in history_for_mode(payload, 'short')], [102, 100])
+                self.assertEqual([row['Summary']['TotalProfit'] for row in history_for_mode(payload, 'long')], [77])
+                self.assertTrue((output.parent/baseline['bars_file']).is_file())
+                self.assertNotIn('error', queue.history_changes(output)[1])
+            finally:
+                release.set()
+                saved.set()
+                queue.executor.shutdown(wait=True)
+
     def test_worker_runs_again_while_previous_snapshots_wait_to_write(self):
-        from data import load_snapshot
         from worker import BacktestWorker
 
         with TemporaryDirectory() as directory:
@@ -96,6 +191,7 @@ class FeatureCacheTests(unittest.TestCase):
             settings = dict(account_name='fixture', start_date=None, end_date=None, data_path=None)
             with patch('engine_runtime.load_settings', return_value=settings):
                 write(1)
+                queued_source = base64.b64encode(script.read_bytes()).decode('ascii')
                 first = WorkspaceSession(engine_factory=FakeEngine, prepared_cache=cache)
                 target = folder/'result.pkl'
                 previews = []
@@ -125,6 +221,8 @@ class FeatureCacheTests(unittest.TestCase):
                 self.assertEqual(reopened.bars_key, bars_key)
                 self.assertFalse(hasattr(reopened.engine, 'secret'))
                 self.assertEqual((FakeEngine.builds, FakeEngine.preparations), (1, 1))
+                reopened.execute(script, target, mode='long', workspace_source=queued_source)
+                self.assertEqual(load_snapshot(target)['Summary']['TotalProfit'], 2)
                 reopened.execute(script, folder/'result.pkl', fresh_data=True)
                 self.assertEqual((FakeEngine.builds, FakeEngine.preparations), (2, 2))
                 self.assertNotEqual(reopened.bars_key, bars_key)

@@ -81,7 +81,9 @@ function install(args){
     apply();
   }
   const refresh=()=>{if(!raf)raf=win.requestAnimationFrame(()=>{raf=0;bind()})};
-  observer=new MutationObserver(mutations=>{if(mutations.some(mutation=>mutation.type==='childList'))refresh()});
+  observer=new MutationObserver(mutations=>{
+    if(mutations.some(({target})=>!target.closest?.('.st-key-backtest_progress')))refresh();
+  });
   observer.observe(doc.querySelector('[data-testid="stMain"]')||doc.body,{childList:true,subtree:true});
   doc.addEventListener('pointermove',move,{capture:true,passive:false});doc.addEventListener('pointerup',finish,true);doc.addEventListener('pointercancel',finish,true);win.addEventListener('resize',refresh);
   instance={id:args.layout_id,refresh,cleanup(){finish();observer.disconnect();handles.forEach(handle=>handle.remove());doc.removeEventListener('pointermove',move,true);doc.removeEventListener('pointerup',finish,true);doc.removeEventListener('pointercancel',finish,true);win.removeEventListener('resize',refresh);if(raf)win.cancelAnimationFrame(raf);if(notifying)win.cancelAnimationFrame(notifying);}};
