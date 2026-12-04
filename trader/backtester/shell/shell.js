@@ -10,9 +10,9 @@
   const presentation=window.createBacktestViewState();
   let history=[],savedSources={},popup=null,pinned=false,showTimer=0,hideTimer=0,activeCard=null;
   let comparison=null;const summaries=new Map();
-  let pending=null,locked=false,sawRunning=false,lockTimer=0;
-  let snapshotContext='',modeChanging=false,queuedAction=null,modeTarget=null,queuedMode=null;
-  let modeObserver=null,modeControl=null;
+  let pending=null,locked=false,submitted=false,sawRunning=false,lockTimer=0,queuedRuns=0,queueTimer=0;
+  let consumedHandoff=null;
+  let snapshotContext='',modeChanging=false,queuedSave=false,modeTarget=null,queuedMode=null;
   let editorWorkspace='',preferredEditorTab='ExamineOpen',tabRestoreFrame=0,tabKeyPending=false;
   const editorTabNames=['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig'];
   const tabStorageKey=()=> 'backtester-editor-tab-v1:'+editorWorkspace;
@@ -50,7 +50,7 @@
     win.requestAnimationFrame(()=>win.requestAnimationFrame(()=>setExecutionMode(mode,win)));
   }
   function broadcastMode(){
-    const mode=executionMode();if(!mode||parent.__backtestExecutionMode===mode)return;
+    const mode=parent.__backtestHistoryMode;if(!mode||parent.__backtestExecutionMode===mode)return;
     parent.__backtestExecutionMode=mode;
     editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:execution-mode',mode},'*'));
   }
@@ -61,7 +61,17 @@
     const input=doc.querySelector('.st-key-execution_mode input[type=checkbox]');if(!input||input.disabled)return;
     const historyInput=doc.querySelector('.st-key-history_mode input[type=checkbox]');
     modeChanging=true;modeTarget=mode;parent.__backtestModeChanging=true;
-    const finish=ok=>{modeChanging=false;parent.__backtestModeChanging=false;broadcastMode();source.postMessage({type:'backtester:mode-complete',ok},'*');const next=queuedMode;queuedMode=null;if(next&&ok){setExecutionMode(next.mode,next.source);return;}const action=queuedAction;queuedAction=null;if(action&&ok)requestAction(action);};
+    const finish=ok=>{
+      modeChanging=false;parent.__backtestModeChanging=false;broadcastMode();
+      source.postMessage({type:'backtester:mode-complete',ok},'*');
+      const next=queuedMode;queuedMode=null;
+      if(next&&ok){setExecutionMode(next.mode,next.source);return;}
+      const save=queuedSave;queuedSave=false;
+      if(ok){
+        if(save)requestAction('save');
+        drainRunQueue();
+      }else clearRunQueue();
+    };
     if(executionMode()!==mode)input.click();
     if(historyInput&&historyInput.checked!==(mode==='long'))historyInput.click();
     const started=Date.now();
@@ -74,47 +84,91 @@
     win.requestAnimationFrame(ready);
   }
   function updateStatus(){
+    const queueText=queuedRuns?'回測排隊 · '+queuedRuns+' 筆':'';
+    const floatingStatus=doc.querySelector('[data-editor-run-queue]');
+    if(floatingStatus&&floatingStatus.textContent!==queueText)floatingStatus.textContent=queueText;
     const status=doc.querySelector('.studio-editor-status');if(!status)return;
     dirty.clear();
     for(const frame of editorFrames()){
       const w=frame.contentWindow;
       dirty.set(w.__backtestEditorId,w.ace.edit('editor').getValue()!==(savedSources[w.__backtestEditorId]??w.__backtestEditorSavedCode));
     }
-    const text=locked?'處理中…':Array.from(dirty.values()).some(Boolean)?'● 尚未儲存':'✓ 已儲存';
+    const text=queueText||(locked?'處理中…':Array.from(dirty.values()).some(Boolean)?'● 尚未儲存':'✓ 已儲存');
     if(status.textContent!==text)status.textContent=text;
   }
   function actionButton(action){
     const label=action==='run'?'執行回測':'儲存策略腳本';
     return Array.from(doc.querySelectorAll('.st-key-editor_toolbar [data-testid=stFormSubmitButton] button')).find(button=>button.textContent.trim()===label);
   }
-  function unlock(){locked=false;pending=null;sawRunning=false;win.clearTimeout(lockTimer);updateStatus();}
+  function scriptBusy(){
+    return ['running','rerunRequested'].includes(doc.querySelector('.stApp')?.getAttribute('data-test-script-state'));
+  }
+  function runHandoff(){
+    return doc.querySelector('.st-key-backtest_progress [data-backtest-handoff]')?.dataset.backtestHandoff||null;
+  }
+  function clearRunQueue(){
+    queuedRuns=0;win.clearTimeout(queueTimer);queueTimer=0;updateStatus();
+  }
+  function unlock(){locked=false;pending=null;submitted=false;sawRunning=false;win.clearTimeout(lockTimer);updateStatus();}
   function commit(){
     if(!pending||pending.waiting.size)return;
-    const action=pending.action;pending=null;
+    const {action,handoff}=pending;pending=null;
     // Component values and acknowledgement messages are ordered. Let React
     // commit the buffered form values before clicking its real submit button.
     win.requestAnimationFrame(()=>win.requestAnimationFrame(()=>{
       const button=actionButton(action);
-      if(button&&!button.disabled)button.click();else unlock();
+      if(button&&!button.disabled&&(!scriptBusy()||(handoff&&runHandoff()===handoff))){
+        submitted=true;
+        button.click();
+        return;
+      }
+      if(action==='run')queuedRuns++;
+      unlock();drainRunQueue();
     }));
   }
-  function requestAction(action){
-    if(!['run','save'].includes(action))return;
-    if(modeChanging){queuedAction=action;return;}
-    const button=actionButton(action);
-    if(!button||button.disabled||locked||doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running')return;
+  function startAction(action,handoff=null){
     locked=true;sawRunning=false;updateStatus();
     const frames=editorFrames(),request=Date.now()+':'+Math.random();
-    pending={action,request,waiting:new Set(frames.map(f=>f.contentWindow))};
+    pending={action,handoff,request,waiting:new Set(frames.map(f=>f.contentWindow))};
     // Fail closed when any editor cannot flush. Never submit stale content.
-    lockTimer=win.setTimeout(()=>{if(pending){unlock();const status=doc.querySelector('.studio-editor-status');if(status)status.textContent='編輯區尚未就緒，請重試';}else if(!sawRunning)unlock();},3000);
+    lockTimer=win.setTimeout(()=>{
+      if(pending){
+        unlock();clearRunQueue();
+        const status=doc.querySelector('.studio-editor-status');if(status)status.textContent='編輯區尚未就緒，請重試';
+      }else if(!sawRunning){unlock();drainRunQueue();}
+    },3000);
     frames.forEach(frame=>frame.contentWindow.postMessage({type:'backtester:flush',request},'*'));
     commit();
+  }
+  function drainRunQueue(){
+    if(!queuedRuns||locked||modeChanging)return;
+    const handoff=runHandoff();
+    const running=scriptBusy();
+    if(running&&(!handoff||handoff===consumedHandoff))return;
+    const button=actionButton('run');if(!button)return;
+    if(button.disabled){
+      if(!queueTimer)queueTimer=win.setTimeout(()=>{queueTimer=0;drainRunQueue();},80);
+      return;
+    }
+    consumedHandoff=handoff;
+    queuedRuns--;
+    startAction('run',running?handoff:null);
+  }
+  function requestAction(action){
+    if(action==='run'){
+      queuedRuns++;
+      updateStatus();drainRunQueue();
+    }else if(action==='save'){
+      if(modeChanging){queuedSave=true;return;}
+      const button=actionButton(action);
+      if(button&&!button.disabled&&!locked&&!scriptBusy())startAction(action);
+    }
   }
   function keyboard(event){
     rememberEditorTab(event);
     if((event.ctrlKey||event.metaKey)&&['enter','s'].includes(event.key.toLowerCase())&&actionButton('run')){
-      event.preventDefault();event.stopImmediatePropagation();requestAction(event.key.toLowerCase()==='s'?'save':'run');
+      event.preventDefault();event.stopImmediatePropagation();
+      if(!event.repeat)requestAction(event.key.toLowerCase()==='s'?'save':'run');
     }
     if(event.key==='Escape'&&(popup||summaries.size)){event.preventDefault();closeAllPreviews();}
     closeSettings(event);
@@ -248,6 +302,8 @@
   }
   function closeActionPopovers(event){
     const target=event.target;
+    if(target.closest?.('.st-key-editor_run button'))consumedHandoff=runHandoff();
+    if(target.closest?.('.st-key-stop_backtest button'))clearRunQueue();
     if(event.detail>0&&pressedOpenSelect){
       const key=pressedOpenSelect;pressedOpenSelect=null;
       const select=exposureSelect(target);
@@ -558,10 +614,15 @@
     const doc=parent.document,header=doc.querySelector('.st-key-global_header');
     if(popup&&activeCard&&!doc.contains(activeCard))closePreview();
     bindPreviews();updateStatus();broadcastMode();restoreEditorTab();highlightActiveOption();parent.__backtestFloatingEditor?.progress?.();
-    const nextModeControl=doc.querySelector('.st-key-execution_mode');
-    if(nextModeControl!==modeControl){if(modeObserver)modeObserver.disconnect();modeControl=nextModeControl;if(modeControl){modeObserver=new MutationObserver(broadcastMode);modeObserver.observe(modeControl,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-checked','checked']});}}
-    const running=doc.querySelector('.stApp')?.getAttribute('data-test-script-state')==='running';
-    if(locked){if(running)sawRunning=true;else if(sawRunning)unlock();}
+    const running=scriptBusy();
+    const handoff=(locked&&submitted)||!running?runHandoff():null;
+    if(locked&&submitted){
+      if(handoff&&handoff!==consumedHandoff)unlock();
+      else if(running)sawRunning=true;
+      else if(sawRunning)unlock();
+    }
+    if(!running&&!queuedRuns&&handoff)consumedHandoff=handoff;
+    drainRunQueue();
     if(!header||header===current)return;
     if(resizeObserver)resizeObserver.disconnect();current=header;
     const settings=doc.querySelector('.st-key-source_settings button');
@@ -589,19 +650,47 @@
     }
   }
   parent.addEventListener('message',editorMessage);
+  let committedSummary=null, previewPayload=null, previewSummary=null, previewRoot=null;
+  function publishSummary(summary){
+    if(!summary||parent.__backtestLatestSummary===summary)return;
+    parent.__backtestLatestSummary=summary;
+    editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...summary},'*'));
+  }
+  function syncResultPreview(){
+    const payload=previewRoot?.querySelector('[data-studio-backtest-preview]')?.dataset.studioBacktestPreview||null;
+    if(payload===previewPayload)return;
+    previewPayload=payload;
+    try{previewSummary=payload?JSON.parse(payload):null;}catch(_){previewSummary=null;}
+    publishSummary(previewSummary||committedSummary);
+  }
+  const previewObserver=new MutationObserver(syncResultPreview);
+  function observeResultPreview(){
+    const root=doc.querySelector('.st-key-backtest_progress');
+    if(root===previewRoot)return;
+    previewObserver.disconnect();
+    previewRoot=root;
+    if(root)previewObserver.observe(root,{childList:true,subtree:true});
+    syncResultPreview();
+  }
   window.addEventListener('message',event=>{
     if(event.source!==parent||event.data.type!=='streamlit:render')return;
     const nextContext=event.data.args.snapshot_context||'';
-    if(snapshotContext!==nextContext){closeAllPreviews();snapshotContext=nextContext;}
+    if(snapshotContext!==nextContext){
+      closeAllPreviews();
+      if(snapshotContext)clearRunQueue();
+      snapshotContext=nextContext;
+    }
     const nextWorkspace=event.data.args.editor_workspace||'';
-    if(editorWorkspace!==nextWorkspace){editorWorkspace=nextWorkspace;preferredEditorTab='ExamineOpen';try{const saved=win.localStorage.getItem(tabStorageKey());if(editorTabNames.includes(saved))preferredEditorTab=saved;}catch(_){}}
+    if(editorWorkspace!==nextWorkspace){if(editorWorkspace&&nextWorkspace)clearRunQueue();editorWorkspace=nextWorkspace;preferredEditorTab='ExamineOpen';try{const saved=win.localStorage.getItem(tabStorageKey());if(editorTabNames.includes(saved))preferredEditorTab=saved;}catch(_){}}
     history=event.data.args.history||[];savedSources=event.data.args.saved_sources||{};
     parent.__backtestHistoryMode=event.data.args.history_mode||'short';
-    parent.__backtestLatestSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
-    editorFrames().forEach(frame=>frame.contentWindow.postMessage({type:'backtester:latest-summary',...parent.__backtestLatestSummary},'*'));
+    committedSummary={items:event.data.args.latest_summary||[],label:event.data.args.latest_label||''};
+    observeResultPreview();
+    publishSummary(previewSummary||committedSummary);
     if(!installed){installed=true;observer=new MutationObserver(bind);observer.observe(parent.document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-test-script-state','aria-selected','aria-activedescendant']});parent.document.addEventListener('keydown',keyboard,true);parent.document.addEventListener('click',rememberEditorTab,true);parent.document.addEventListener('mousedown',rememberOpenSelectPress,true);parent.document.addEventListener('click',closeActionPopovers,true);parent.document.addEventListener('change',modeChanged,true);parent.document.addEventListener('click',modeChanged,true);parent.document.addEventListener('scroll',layoutComparisons,true);parent.addEventListener('resize',layoutComparisons);}
     bind();parent.postMessage({isStreamlitMessage:true,type:'streamlit:setFrameHeight',height:0},'*');
   });
-  window.addEventListener('pagehide',()=>{roundnessRepeatCleanup?.();datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();formulaResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();if(modeObserver)modeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('mousedown',rememberOpenSelectPress,true);parent.document.removeEventListener('click',closeActionPopovers,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
+  window.addEventListener('pagehide',()=>{previewObserver.disconnect();win.clearTimeout(queueTimer);});
+  window.addEventListener('pagehide',()=>{roundnessRepeatCleanup?.();datePickers.forEach(cleanup=>cleanup());datePickers.clear();clearHistoryHelp?.cleanup();settingsResize?.cleanup();formulaResize?.cleanup();closeAllPreviews();win.clearTimeout(lockTimer);win.cancelAnimationFrame(tabRestoreFrame);if(observer)observer.disconnect();if(resizeObserver)resizeObserver.disconnect();parent.removeEventListener('message',editorMessage);parent.document.removeEventListener('keydown',keyboard,true);parent.document.removeEventListener('click',rememberEditorTab,true);parent.document.removeEventListener('mousedown',rememberOpenSelectPress,true);parent.document.removeEventListener('click',closeActionPopovers,true);parent.document.removeEventListener('change',modeChanged,true);parent.document.removeEventListener('click',modeChanged,true);parent.document.removeEventListener('scroll',layoutComparisons,true);parent.removeEventListener('resize',layoutComparisons);});
   parent.postMessage({isStreamlitMessage:true,type:'streamlit:componentReady',apiVersion:1},'*');
 })();

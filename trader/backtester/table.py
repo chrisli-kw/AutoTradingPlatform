@@ -41,6 +41,7 @@ def themed_table(frame, colors, appearance, **options):
                              **{key: scale_css(value, scale) for key, value in geometry(st.session_state.get('studio_ui_style', 'floating'), st.session_state.get('studio_roundness', 50)).items()}},
                     ui_scale=scale, density=st.session_state.get('studio_profile', {}).get('density', 'standard'),
                     selectable=options.get('on_select') == 'rerun', height=round(options.get('height', 500)*scale),
+                    sticky_header=bool(options.get('sticky_header')),
                     multiple=options.get('selection_mode') == 'multi-row',
                     selected_rows=options.get('selected_rows', []),
                     selection_session=options.get('selection_session'),

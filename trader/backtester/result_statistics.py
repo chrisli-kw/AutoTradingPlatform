@@ -1,4 +1,5 @@
 """Standalone record statistics; no strategy/workspace or backtest execution imports."""
+import numpy as np
 import pandas as pd
 from decimal import Decimal, InvalidOperation
 
@@ -65,11 +66,14 @@ def meets_benchmark(summary, benchmark):
     return current is not None and (previous is None or current >= previous)
 
 
-def summary_deltas(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+def summary_deltas(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10., *, current_risk=None):
     """Differences at displayed precision, including risk counts at current thresholds."""
-    current = {**summary, **risk_counts(records, loss_threshold_pct, drawdown_threshold_pct)}
-    baseline = ({**previous.get('Summary', {}),
-                 **risk_counts(previous.get('Records'), loss_threshold_pct, drawdown_threshold_pct)} if previous else {})
+    if current_risk is None:
+        current_risk = risk_counts(records, loss_threshold_pct, drawdown_threshold_pct)
+    current = {**summary, **current_risk}
+    baseline = dict(previous.get('Summary', {})) if previous else {}
+    if previous and previous.get('Records') is not None:
+        baseline.update(risk_counts(previous['Records'], loss_threshold_pct, drawdown_threshold_pct))
     differences = dict.fromkeys(SUMMARY_KEYS)
     for key in SUMMARY_KEYS:
         precision = Decimal('.01') if key in ('WinRate', 'ProfitRatio') else Decimal('1')
@@ -84,9 +88,9 @@ def summary_deltas(summary, records=None, previous=None, loss_threshold_pct=1.5,
     return differences
 
 
-def summary_changes(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10.):
+def summary_changes(summary, records=None, previous=None, loss_threshold_pct=1.5, drawdown_threshold_pct=-10., *, current_risk=None):
     """Numeric direction at displayed precision; unavailable baselines stay neutral."""
-    deltas = summary_deltas(summary, records, previous, loss_threshold_pct, drawdown_threshold_pct)
+    deltas = summary_deltas(summary, records, previous, loss_threshold_pct, drawdown_threshold_pct, current_risk=current_risk)
     return {key: (int(value > 0)-int(value < 0) if value is not None else 0) for key, value in deltas.items()}
 
 
@@ -141,16 +145,40 @@ def period_statistics(records, scale):
     result['profit_ratio'] = result.mean_profits / result.mean_losses.abs()
     return result.round({'profit': 2, 'win_rate': 1, 'profit_ratio': 2})
 
+def holding_minutes(records):
+    """Use the engine's elapsed minutes, with a timestamp fallback for older snapshots."""
+    if 'duration' in records:
+        duration = records['duration']
+        if pd.api.types.is_timedelta64_dtype(duration):
+            duration = duration.dt.total_seconds() / 60
+        else:
+            duration = pd.to_numeric(duration, errors='coerce').astype(float)
+    else:
+        duration = pd.Series(np.nan, index=records.index, dtype=float)
+    duration = duration.where(np.isfinite(duration) & duration.ge(0))
+    if duration.isna().any() and {'open_Time', 'close_Time'}.issubset(records):
+        opened = pd.to_datetime(records['open_Time'], errors='coerce', utc=True, format='mixed')
+        closed = pd.to_datetime(records['close_Time'], errors='coerce', utc=True, format='mixed')
+        elapsed = (closed-opened).dt.total_seconds() / 60
+        duration = duration.fillna(elapsed.where(elapsed.ge(0)))
+    return duration
+
+
 def reason_statistics(records, column):
     if records.empty or column not in records or 'profit' not in records:
         return pd.DataFrame()
     frame = records[[column, 'profit']].copy()
     frame[column] = frame[column].fillna('未提供').astype(str)
-    result = frame.groupby(column).profit.agg(
+    groups = frame.groupby(column)
+    result = groups.profit.agg(
         count='count', wins=lambda x: int((x > 0).sum()),
         loss=lambda x: int((x <= 0).sum()), profit='sum', avg_profit='mean').reset_index()
     result['win_rate'] = (100*result.wins/result['count']).round(1)
     result['avg_profit'] = result.avg_profit.round()
+    if column == 'open_reason':
+        frame['duration'] = holding_minutes(records)
+        result.insert(result.columns.get_loc('avg_profit')+1, 'median_duration',
+                      result[column].map(groups['duration'].median()))
     result['reason_type'] = result[column].str.split(' - ', n=1).str[0]
     result['condition'] = result[column].str.extract(r'c(\d+)\s*$', expand=False).astype('Int64')
     result.loc[result[column].str.contains('回測結束', regex=False), 'condition'] = -1

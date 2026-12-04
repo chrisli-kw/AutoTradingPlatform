@@ -319,6 +319,211 @@ async def check_independent_kbar_panels(cdp, output):
     print('KBar independent panels: price/volume, indicators, linked zoom, toolbar clearance, aligned drag rails, saved order and immediate raw preview passed')
 
 
+async def check_background_save(cdp, snapshot):
+    from data import load_snapshot
+    from ui import format_summary_value
+
+    def saved():
+        return load_snapshot(snapshot, include_bars=False)
+    initial = saved()['Summary']['TotalProfit']
+    initial_records = saved()['Records']
+    gate = snapshot.with_suffix('.write-gate')
+    dispatch = snapshot.with_suffix('.dispatch-gate')
+    rendering = snapshot.with_suffix('.render-started')
+    render_gate = snapshot.with_suffix('.render-gate')
+    reasons = 'document.querySelector(".st-key-statistics_right iframe")?.contentDocument?.querySelector("tbody")'
+    balance = 'document.querySelector(".st-key-performance_balance .js-plotly-plot")'
+    frame = 'Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
+
+    async def run_shortcut():
+        await cdp.call('Input.dispatchKeyEvent', type='keyDown', key='Enter', code='Enter', modifiers=2, windowsVirtualKeyCode=13)
+        await cdp.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', modifiers=2, windowsVirtualKeyCode=13)
+
+    ready = '!!window.__backtestLatestSummary && document.querySelector(".stApp")?.getAttribute("data-test-script-state")!=="running"'
+    await cdp.wait_for(ready)
+    # Exercise the versioned script URLs after a normal reload in an existing session.
+    await cdp.call('Page.reload')
+    await cdp.wait_for(ready)
+    await cdp.wait_for('!!'+frame)
+    assert await cdp.evaluate('document.querySelector("iframe[src*=backtest_layout_shell]").contentDocument'
+                              '.querySelector("script[src^=shell]").src.includes("shell.js?v=")')
+    assert await cdp.evaluate(frame+'.contentDocument.querySelector("script[src^=editor]").src.includes("editor.js?v=")')
+    await cdp.click('.st-key-performance_toggle_balance button')
+    await cdp.wait_for('!!'+balance+'?._fullData?.[0]')
+    await cdp.click('.st-key-editor_run button')
+    newest = json.dumps(format_summary_value(initial+4))
+    newest_reasons = reasons+'?.textContent.includes("建倉 - c84")'
+    newest_balance = f'{balance}?._fullData?.[0]?.y?.at(-1)==={int(initial_records.profit.sum())+4000}'
+    try:
+        await cdp.wait_for('document.querySelector(".st-key-backtest_progress [role=progressbar]") && '
+                           'document.querySelector(".st-key-backtest_progress").textContent.includes("儲存回測結果")')
+        await cdp.evaluate(frame+'.contentWindow.__backtestEditorUI.focus()')
+        await run_shortcut()
+        await run_shortcut()
+        await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("2 筆")')
+        await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
+        await cdp.wait_for('!!window.__backtestFloatingEditor')
+        await cdp.evaluate('window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI.focus()')
+        await run_shortcut()
+        await cdp.wait_for('document.querySelector("[data-editor-run-queue]")?.textContent.includes("3 筆")')
+        dispatch.touch()
+        await cdp.wait_for('window.__backtestLatestSummary?.items.some(item=>item.key==="TotalProfit" && item.value==='
+                           +json.dumps(format_summary_value(initial+2))+')', timeout=5)
+        assert rendering.is_file() and not render_gate.exists()
+        assert saved()['Summary']['TotalProfit'] == initial
+        await cdp.wait_for('window.__backtestLatestSummary?.items.some(item=>item.key==="TotalProfit" && item.value==='+newest+' && item.delta==="(+1)")')
+        await cdp.wait_for(newest_reasons+' && '+newest_balance)
+        assert saved()['Summary']['TotalProfit'] == initial
+        await cdp.call('Page.reload')
+        await cdp.wait_for(newest_reasons+' && '+newest_balance)
+        await cdp.call('Page.navigate', url='about:blank')
+        await cdp.wait_for('location.href==="about:blank"')
+        await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+        await cdp.wait_for(newest_reasons+' && '+newest_balance)
+        assert saved()['Summary']['TotalProfit'] == initial
+    finally:
+        dispatch.touch()
+        render_gate.touch()
+        gate.touch()
+    await cdp.wait_for('document.querySelector(".st-key-history_records")?.textContent.includes('+newest+')')
+    assert [item['Summary']['TotalProfit'] for item in saved()['history'][:4]] == [initial+4, initial+3, initial+2, initial+1]
+    assert await cdp.evaluate(newest_reasons+' && '+newest_balance)
+    print('The next simulation starts while the previous charts and writes are held; all four snapshots commit in order')
+
+
+async def check_result_preview(cdp, snapshot):
+    from data import load_snapshot
+    from ui import format_summary_value
+
+    saved = lambda: load_snapshot(snapshot, include_bars=False)['Summary']['TotalProfit']
+    initial = saved()
+    idle_ready = ('!!document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")'
+                  ' && !!window.__backtestLatestSummary && window.__previewDocumentScans===0'
+                  ' && document.querySelector(".stApp")?.getAttribute("data-test-script-state")!=="running"'
+                  ' && !document.querySelector(".st-key-preview_metric_TotalProfit")')
+    await cdp.wait_for(idle_ready)
+    for name, view in [('交易與 KBar 分析', 'trades'), ('回測工作區與績效', 'workspace')]:
+        await cdp.click_element('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+')')
+        await cdp.wait_for('location.search.includes("view='+view+'") && '+idle_ready)
+    await cdp.call('Page.reload')
+    await cdp.wait_for(idle_ready)
+    await cdp.call('Page.navigate', url='about:blank')
+    await cdp.wait_for('location.href==="about:blank"')
+    await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+    await cdp.wait_for(idle_ready)
+    def metrics(prefix):
+        return ('Array.from(document.querySelectorAll("[class*=st-key-'+prefix+'] [data-testid=stMetric]"),'
+                ' e=>[e.querySelector("[data-testid=stMetricValue]").textContent.trim(),'
+                ' e.querySelector("[data-testid=stMetricDelta]")?.textContent.trim()])')
+    for index in (1, 2):
+        await cdp.wait_for(idle_ready)
+        await cdp.click('.st-key-editor_run button')
+        shown = json.dumps(format_summary_value(initial + index))
+        await cdp.wait_for('document.querySelector(".st-key-preview_metric_TotalProfit [data-testid=stMetricValue]")?.textContent.trim()==='+shown)
+        await cdp.wait_for('document.querySelector(".st-key-preview_metric_TotalProfit [data-testid=stMetricDelta]")?.textContent.trim()==="(+1)"')
+        expected = await cdp.evaluate(metrics('preview_metric_'))
+        assert len(expected) == 6, expected
+        assert await cdp.evaluate('!document.querySelector(".st-key-metric_TotalProfit")?.getClientRects().length')
+        assert saved() == initial+index-1
+        await cdp.wait_for('window.__backtestLatestSummary?.items.some(item=>item.key==="TotalProfit" && item.delta==="(+1)" && item.value==='+shown+')')
+        await cdp.wait_for('!document.querySelector(".st-key-backtest_progress")?.querySelector("[data-studio-backtest-preview]") && document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")?.textContent.trim()==='+shown)
+        assert saved() == initial+index
+        assert await cdp.evaluate(metrics('metric_')) == expected
+    print('Idle navigation, refresh and reopen avoid document-wide preview checks; two consecutive runs show results before each write')
+
+
+async def check_mode_refresh(cdp):
+    history = '.st-key-history_mode input[type=checkbox]'
+    execution = '.st-key-execution_mode input[type=checkbox]'
+    frame = 'Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0 && f.contentWindow.__backtestEditorId)'
+    for mode in ('long', 'short'):
+        checked = str(mode == 'long').lower()
+        label = json.dumps(mode)
+        matching = f'document.querySelector("{history}")?.checked==={checked}'
+        if not await cdp.evaluate(matching):
+            if mode == 'long':
+                await cdp.click('.st-key-history_mode label[data-baseweb=checkbox]')
+            else:
+                await cdp.evaluate(f'({frame}).contentDocument.getElementById("inline-mode-switch").click()')
+        await cdp.wait_for(matching+' && window.__backtestHistoryMode==='+label)
+        await cdp.wait_for('!window.__backtestModeChanging')
+        await cdp.call('Page.reload')
+        await cdp.wait_for(matching+' && window.__backtestHistoryMode==='+label)
+        await cdp.wait_for(f'document.querySelector("{execution}")?.checked==={checked} && '
+                           f'({frame})?.contentDocument.getElementById("inline-mode-label")?.textContent==={label}')
+        await cdp.evaluate(f'({frame}).contentDocument.getElementById("expand-top").click()')
+        await cdp.wait_for(f'document.querySelector("[data-editor-mode-label]")?.textContent==={label}')
+        await cdp.evaluate('window.__backtestFloatingEditor.close()')
+        profit = '9,001' if mode == 'long' else '1,001'
+        assert await cdp.evaluate('document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")?.textContent.trim()==='+json.dumps(profit))
+        assert await cdp.evaluate('document.querySelector("[data-qa-executions]").dataset.qaExecutions') == '0'
+    print('Both modes remain synchronized across refresh, including the expanded editor')
+
+
+async def check_holding_duration(cdp):
+    table = 'document.querySelector(".st-key-statistics_right iframe")'
+    await cdp.wait_for('!!'+table+'?.contentDocument?.querySelector("tbody tr")')
+    assert await cdp.evaluate(table+'.contentDocument.querySelector("thead").textContent.includes("median_duration")')
+    geometry = '(()=>{const f='+table+''', pane=f.closest('[data-resizable-layout] > [data-testid=stColumn]'),
+        sticky=pane.querySelector('.studio-analysis-jumps').getBoundingClientRect().bottom,
+        header=f.contentDocument.querySelector('th').getBoundingClientRect();
+        return {top:f.getBoundingClientRect().top+header.top, bottom:f.getBoundingClientRect().top+header.bottom, sticky};})()'''
+    await cdp.evaluate('(()=>{const f='+table+''', pane=f.closest('[data-resizable-layout] > [data-testid=stColumn]'),
+        nav=pane.querySelector('.studio-analysis-jumps');
+        pane.scrollTop+=f.getBoundingClientRect().top-nav.getBoundingClientRect().bottom+16;})()''')
+    await cdp.wait_for('Math.abs(('+geometry+').top-('+geometry+').sticky)<2')
+    assert await cdp.evaluate('!document.querySelector(".st-key-performance_duration_all .js-plotly-plot")')
+    order = await cdp.evaluate('Array.from(document.querySelectorAll("[class*=st-key-performance_disclosure_]"),e=>e.className)')
+    position = next(i for i, row in enumerate(order) if 'st-key-performance_disclosure_position_distribution ' in row)
+    assert 'st-key-performance_disclosure_duration_all ' in order[position+1], order
+    assert 'st-key-performance_disclosure_duration_reason ' in order[position+2], order
+    assert not any('st-key-performance_disclosure_duration_profit ' in row for row in order), order
+    charts = 'document.querySelectorAll(".st-key-performance_duration_all .js-plotly-plot")'
+    distributions = '.st-key-performance_toggle_duration_all button'
+    await cdp.click(distributions)
+    await cdp.wait_for(charts+'.length===2 && !!'+charts+'[1]._fullLayout')
+    assert await cdp.evaluate('(()=>{const [a,b]='+charts+'.values(),l=a.getBoundingClientRect(),r=b.getBoundingClientRect();return l.right<r.left && Math.abs(l.top-r.top)<2;})()')
+    await cdp.click(distributions)
+    await cdp.wait_for(charts+'.length===0')
+    await cdp.click(distributions)
+    await cdp.wait_for(charts+'.length===2 && !!'+charts+'[1]._fullLayout')
+    await cdp.wait_for('document.querySelector(".stApp")?.getAttribute("data-test-script-state")!=="running"')
+    await cdp.evaluate('document.querySelector(".st-key-performance_toggle_duration_reason button").scrollIntoView({block:"center",behavior:"instant"})')
+    await cdp.click('.st-key-performance_toggle_duration_reason button')
+    await cdp.wait_for('!!document.querySelector(".st-key-performance_duration_reason .js-plotly-plot")?._fullLayout')
+    await cdp.wait_for('('+geometry+').bottom<('+geometry+').sticky')
+    all_chart = charts+'[0]'
+    comparison = charts+'[1]'
+    reason = 'document.querySelector(".st-key-performance_duration_reason .js-plotly-plot")'
+    assert await cdp.evaluate(all_chart+'._fullData[0].x.length===4')
+    assert await cdp.evaluate(comparison+'._fullData.map(t=>t.x.length).join(",")==="3,1"')
+    assert await cdp.evaluate(comparison+'._fullData[0].xbins.size==='+comparison+'._fullData[1].xbins.size')
+    await verify_control_alignment(cdp, {
+        'Duration statistic, entry and outcome': [
+            '.st-key-performance_duration_statistic [data-baseweb=select]',
+            '.st-key-duration_reason_controls label[data-baseweb=checkbox]',
+        ],
+    })
+    assert await cdp.evaluate(reason+'._fullData[0].y[0]===25')
+    await cdp.click('.st-key-performance_duration_statistic [data-baseweb=select]')
+    await cdp.click_element('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="最大值")')
+    await cdp.wait_for(reason+'?._fullData?.[0].y[0]===30')
+    await cdp.click('.st-key-duration_reason_loss label[data-baseweb=checkbox]')
+    await cdp.wait_for(reason+'?._fullData?.[0].y[0]===20')
+    await cdp.click('.st-key-duration_reason_add label[data-baseweb=checkbox]')
+    await cdp.wait_for('!'+reason)
+    await cdp.click('.st-key-duration_reason_loss label[data-baseweb=checkbox]')
+    await cdp.wait_for(reason+'?._fullData?.[0].y[0]===60')
+    await cdp.call('Page.reload')
+    await cdp.wait_for(reason+'?._fullData?.[0].y[0]===60')
+    grip = 'document.querySelector(".st-key-performance_duration_all [data-chart-reorder]")'
+    await cdp.wait_for('!!'+grip)
+    await cdp.evaluate(grip+'.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}))')
+    await cdp.wait_for('''!!(document.querySelector(".st-key-performance_duration_reason")
+        .compareDocumentPosition(document.querySelector(".st-key-performance_duration_all")) & Node.DOCUMENT_POSITION_FOLLOWING)''')
+    print('Holding duration: sticky reasons header, side-by-side distributions, aligned filters and persisted selections passed')
+
+
 async def check_advanced_performance(cdp, strategy, snapshot):
     from data import load_snapshot
     await cdp.wait_for('!!document.querySelector(".st-key-performance_toggle_balance button")')
@@ -1747,10 +1952,10 @@ async def check_summary_alignment(cdp):
 
 async def check_stop_backtest(cdp):
     profit='document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]").textContent'
+    frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
     before=await cdp.evaluate(profit)
     for floating in (False,True):
         if floating:
-            frame='Array.from(document.querySelectorAll("iframe")).find(f=>f.getBoundingClientRect().width>0&&f.contentWindow.__backtestEditorId)'
             await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
             await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
         await cdp.evaluate('document.querySelector(".st-key-editor_run button").click()')
@@ -1772,8 +1977,13 @@ async def check_stop_backtest(cdp):
         })()''')
         assert abs(layout['edge'])<4 and abs(layout['movement'])<.5 and abs(layout['vertical'])<1 and -7<=layout['overlap']<=-2.5 and layout['growth']>layout['track']*.5 and layout['track']>layout['container']*.85,layout
         print('Fixed progress stop geometry:',floating,layout)
+        await cdp.evaluate(frame+'.contentWindow.__backtestEditorUI.focus()')
+        await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
+        await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
+        await cdp.wait_for('document.querySelector(".studio-editor-status")?.textContent.includes("1 筆")')
         await cdp.click(stop)
         await cdp.wait_for('document.querySelector(".st-key-backtest_progress")?.textContent.includes("已停止回測")')
+        assert await cdp.evaluate('!document.querySelector(".studio-editor-status").textContent.includes("排隊")')
         assert await cdp.evaluate(profit)==before
         if floating:
             assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
@@ -1795,6 +2005,13 @@ async def check_floating_progress(cdp):
     await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
     await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
     await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"&&!!document.querySelector("[data-qa-executions]")&&!window.__backtestModeChanging')
+    progress_rows = ['.st-key-backtest_progress_row', '[data-editor-progress]']
+    geometry = ('(()=>'+json.dumps(progress_rows)+'.map(s=>{const e=document.querySelector(s);'
+                'const p=e.querySelector("[data-testid=stProgress]");return {height:e.getBoundingClientRect().height,'
+                'visible:getComputedStyle(p).visibility==="visible",text:p.textContent.trim()}}))()')
+    await cdp.wait_for('!!document.querySelector("[data-editor-progress] [data-testid=stProgress]")')
+    idle = await cdp.evaluate(geometry)
+    assert all(row['height'] > 0 and not row['visible'] and not row['text'] for row in idle), idle
     await cdp.evaluate('window.__progressSamples=[];window.__progressTimer=setInterval(()=>{const p=document.querySelector("[data-editor-progress] [data-testid=stProgress]");if(p)window.__progressSamples.push(p.textContent)},20);window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI.focus()')
     await cdp.call('Input.dispatchKeyEvent',type='keyDown',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
     await cdp.call('Input.dispatchKeyEvent',type='keyUp',modifiers=2,key='Enter',code='Enter',windowsVirtualKeyCode=13)
@@ -1809,6 +2026,9 @@ async def check_floating_progress(cdp):
     assert await cdp.evaluate('!!document.querySelector("[data-editor-window]")')
     await cdp.wait_for('document.querySelector("[data-editor-progress]").textContent.includes("回測完成")')
     await cdp.wait_for('document.querySelector(".st-key-backtest_progress [data-testid=stProgress]").textContent.includes("回測完成 · 總耗時") && document.querySelector("[data-editor-progress]").textContent.includes("回測完成 · 總耗時")')
+    complete = await cdp.evaluate(geometry)
+    assert all(after['visible'] and abs(before['height']-after['height']) < .5
+               for before, after in zip(idle, complete)), (idle, complete)
     assert await cdp.evaluate('!Array.from(document.querySelectorAll(".st-key-backtest_progress [data-testid=stCaptionContainer]")).some(e=>e.textContent.trim())')
     stability=await cdp.evaluate('''(async()=>{
       const ui=window.__backtestFloatingEditor.frame.contentWindow.__backtestEditorUI,resize=ui.resize;
@@ -2049,7 +2269,7 @@ async def check():
         older['open_Time'] = pd.Timestamp('2025-01-01 09:00')
         older['close_Time'] = pd.Timestamp('2025-01-01 10:00')
         older['profit'] = 5
-        older['open_reason'] = '建倉 - c2'
+        older['open_reason'] = '加碼 - c2' if '--holding-duration-only' in sys.argv else '建倉 - c2'
         records = pd.concat([records, older], ignore_index=True)
         if '--advanced-performance-only' in sys.argv:
             night = frame.copy()
@@ -2098,12 +2318,14 @@ async def check():
         for run in range(10):
             save_snapshot(tester, {'Summary': {'TotalTrade': 2127, 'TotalProfit': 476499+run}, 'Records': records},
                           comparison_snapshot, bars_key='comparisonfixture', history_limit=10)
+        default_snapshot = mode_snapshot if '--mode-refresh-only' in sys.argv else snapshot
         fixture_source = imports + (
             'from worker import BacktestWorker\n'
             'class FixtureWorker:\n'
             '    protocol_version=BacktestWorker.protocol_version\n'
             '    def close(self): pass\n'
-            '    def execute(self, workspace, output, mode, log, fresh_data=False, progress=None, history_limit=5):\n'
+            '    def snapshot_save(self, save_id): return self.saves[save_id]\n'
+            '    def execute(self, workspace, output, mode, log, fresh_data=False, progress=None, history_limit=5, preview_thresholds=None):\n'
             '        log.write_text("fixture run", encoding="utf-8")\n'
             + ('        import time\n        progress(stage="features")\n        time.sleep(1.)\n' if '--operations-popover-only' in sys.argv else '') +
             '        progress(stage="simulation",current=50,total=100,elapsed=.2)\n'
@@ -2113,7 +2335,44 @@ async def check():
             '        payload=load_snapshot(output,include_bars=False)\n'
             '        payload["Summary"]["TotalProfit"]+=1\n'
             '        payload["history"][0]["Summary"]=dict(payload["Summary"])\n'
-            '        _atomic_pickle(payload,output)\n'
+            + ('        from data import save_snapshot\n'
+               '        from datetime import datetime, timezone\n'
+               '        from concurrent.futures import ThreadPoolExecutor\n'
+               '        from result_statistics import risk_counts\n'
+               '        if not hasattr(self,"writer"):\n'
+               '            self.writer=ThreadPoolExecutor(max_workers=1)\n'
+               '            self.saves={}\n'
+               '            self.profit=payload["Summary"]["TotalProfit"]-1\n'
+               '        self.profit+=1\n'
+               '        payload["Summary"]["TotalProfit"]=self.profit\n'
+               '        payload["Records"]=payload["Records"].copy()\n'
+               '        payload["Records"]["open_reason"]="建倉 - c"+str(80+len(self.calls))\n'
+               '        payload["Records"].loc[payload["Records"].index[0],"profit"]+=1000*len(self.calls)\n'
+               '        progress(stage="result_ready",summary={**payload["Summary"], **risk_counts(payload["Records"], *preview_thresholds)})\n'
+               '        import time\n'
+               '        if len(self.calls)==1:\n'
+               '            progress(stage="saving")\n'
+               '            deadline=time.monotonic()+15\n'
+               '            while not output.with_suffix(".dispatch-gate").exists() and time.monotonic()<deadline: time.sleep(.02)\n'
+               '        save_id=datetime.now(timezone.utc).isoformat()\n'
+               '        self.saves[save_id]={"pending":True}\n'
+               '        def store():\n'
+               '            import time\n'
+               '            deadline=time.monotonic()+25\n'
+               '            while not output.with_suffix(".write-gate").exists() and time.monotonic()<deadline: time.sleep(.02)\n'
+               '            receipt={}\n'
+               '            save_snapshot(None,payload,output,mode=mode,bars_key="browserfixture",history_limit=history_limit,created_at=save_id,receipt=receipt)\n'
+               '            self.saves[save_id]={"pending":False,"seconds":4.0,"receipt":receipt}\n'
+               '        self.writer.submit(store)\n'
+               '        viewer={**payload,"created_at":save_id,"mode":mode}\n'
+               '        return {"timings":{"worker_total":.2},"reused_features":True,"save_id":save_id,"viewer_result":viewer}\n'
+               if '--background-save-only' in sys.argv else
+               '        from data import save_snapshot\n'
+               '        from result_statistics import risk_counts\n'
+               '        progress(stage="result_ready", summary={**payload["Summary"], **risk_counts(payload["Records"], *preview_thresholds)})\n'
+               '        __import__("time").sleep(3)\n'
+               '        save_snapshot(None, payload, output, mode=mode, bars_key="browserfixture", history_limit=history_limit)\n'
+               if '--result-preview-only' in sys.argv else '        _atomic_pickle(payload,output)\n') +
             '        return {"timings":{"worker_total":.2},"reused_features":True}\n'
             'if st.query_params.get("studio") == "1":\n'
             '    import preferences\n'
@@ -2126,18 +2385,35 @@ async def check():
                '        def close(self): pass\n'
                '    strategy_review.BacktestWorker=ValidationFixture\n' if '--advanced-performance-only' in sys.argv else '')
             + ('    import statistics_ui\n    from ui import dataframe as _qa_table\n    statistics_ui.dataframe=lambda *args,**kw: _qa_table(*args,**{k:v for k,v in kw.items() if k!="on_selection_change"})\n' if '--legacy-drill-callback' in sys.argv else '') +
+            (f'    import analytics, time\n'
+             f'    first_render = __import__("pathlib").Path({str(snapshot.with_suffix(".render-started"))!r})\n'
+             '    if not hasattr(analytics,"_qa_render"):\n'
+             '        analytics._qa_render=analytics.render_analytics\n'
+             '        def render_analytics(records, result, section):\n'
+             '            if section=="period" and not records.empty and records["open_reason"].iloc[0]=="建倉 - c81":\n'
+             '                first_render.touch()\n'
+             '                deadline=time.monotonic()+15\n'
+             '                poll=st.empty()\n'
+             '                while not first_render.with_suffix(".render-gate").exists() and time.monotonic()<deadline:\n'
+             '                    time.sleep(.02)\n'
+             '                    poll.empty()\n'
+             '            return analytics._qa_render(records,result,section)\n'
+             '        analytics.render_analytics=render_analytics\n'
+             if '--background-save-only' in sys.argv else '') +
             f'    engine_runtime.SETTINGS_PATH=__import__("pathlib").Path({str(engine_settings)!r})\n'
             f'    preferences.PREFERENCES_PATH=__import__("pathlib").Path({str(temporary/"preferences.json")!r})\n'
             f'    preferences.FILTERS_PATH=__import__("pathlib").Path({str(temporary/"filter_preferences.json")!r})\n'
-            + ('    import worker\n'
-               '    import workspace\n'
+            + ('    import workspace\n'
                f'    workspace.ROOT=__import__("pathlib").Path({str(temporary)!r})\n'
+               if {'--stop-backtest-only', '--result-preview-only', '--background-save-only',
+                   '--editor-progress-only'}.intersection(sys.argv) else '')
+            + ('    import worker\n'
                '    worker.BacktestWorker=FixtureWorker\n' if '--stop-backtest-only' in sys.argv
                else '    st.session_state.setdefault("backtest_worker", FixtureWorker())\n') +
             '    if not preferences.load_source_paths():\n'
             f'        st.session_state.setdefault("workspace_path", {str(strategy)!r})\n'
             '        if st.session_state.get("_qa_source_mode")!=st.query_params.get("compare", "0"):\n'
-            f'            st.session_state["snapshot_path"]={str(comparison_snapshot)!r} if st.query_params.get("compare")=="1" else {str(snapshot)!r}\n'
+            f'            st.session_state["snapshot_path"]={str(comparison_snapshot)!r} if st.query_params.get("compare")=="1" else {str(default_snapshot)!r}\n'
             '            st.session_state["_qa_source_mode"]=st.query_params.get("compare", "0")\n'
             '    st.session_state["_qa_started_runs"]=st.session_state.get("_qa_started_runs",0)+1\n'
             f'    runpy.run_path({str(Path(__file__).with_name("app.py"))!r}, run_name="__main__")\n'
@@ -2181,6 +2457,37 @@ async def check():
             await cdp.call('Page.enable')
             if '--editor-persistence-only' in sys.argv:
                 await self_check_editor_persistence(cdp,strategy)
+                return
+            if '--background-save-only' in sys.argv:
+                await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1100, deviceScaleFactor=1, mobile=False)
+                await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+                await check_background_save(cdp, snapshot)
+                return
+            if '--result-preview-only' in sys.argv:
+                await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1100, deviceScaleFactor=1, mobile=False)
+                await cdp.call('Page.addScriptToEvaluateOnNewDocument', source="""(() => {
+                    window.__previewDocumentScans=0;
+                    const query=Document.prototype.querySelector;
+                    Document.prototype.querySelector=function(selector){
+                        if(selector.includes('[data-studio-backtest-preview]'))window.__previewDocumentScans++;
+                        return query.call(this,selector);
+                    };
+                })()""")
+                await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+                await cdp.wait_for('!!document.querySelector(".st-key-editor_run button")')
+                await check_result_preview(cdp,snapshot)
+                return
+            if '--mode-refresh-only' in sys.argv:
+                await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1100, deviceScaleFactor=1, mobile=False)
+                await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+                await cdp.wait_for('!!document.querySelector(".st-key-history_mode input")')
+                await check_mode_refresh(cdp)
+                return
+            if '--holding-duration-only' in sys.argv:
+                await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+                await cdp.call('Page.navigate', url='http://127.0.0.1:18502/?studio=1&view=workspace')
+                await cdp.wait_for('!!document.querySelector("[data-resizable-layout=workspace] .studio-analysis-jumps")')
+                await check_holding_duration(cdp)
                 return
             if '--formula-editor-only' in sys.argv:
                 await cdp.call('Emulation.setDeviceMetricsOverride', width=1440, height=1200, deviceScaleFactor=1, mobile=False)

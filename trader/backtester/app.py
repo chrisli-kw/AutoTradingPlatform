@@ -14,12 +14,14 @@ from preferences import load_topic, save_topic
 from preferences import load_result_selections, save_result_selection
 from data import clear_history_except_best
 from data import (DEFAULT_SNAPSHOT, ROOT, select_result, history_for_mode,
-                  delete_history, set_history_mark, set_history_record, previous_latest_result, history_cards_for_mode)
+                  delete_history, set_history_mark, set_history_record, previous_latest_result, history_cards_for_mode,
+                  snapshot_history, snapshot_history_entries, project_snapshot)
 from preferences import load_source_paths, load_appearance, save_appearance, load_history_limit, save_application_settings, load_risk_thresholds
 from result_statistics import risk_counts, summary_changes, summary_deltas, comparison_baseline, record_baseline, is_highest_profit
 from strategy_loader import DEFAULT_STRATEGY
 from viewer_cache import (file_identity, snapshot_header, strategy_source, read_bars,
-                          recent_analysis, release_viewer_data, worker_slot, cancel_worker)
+                          recent_analysis, release_viewer_data, worker_slot, cancel_worker,
+                          snapshot_writes, remember_live_market)
 import engine_runtime
 from pathlib import Path
 import sys
@@ -30,6 +32,7 @@ from concurrent.futures import CancelledError
 import uuid
 from html import escape
 import math
+import json
 
 import pandas as pd
 import streamlit as st
@@ -39,15 +42,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 st.set_page_config(page_title='策略回測工作區', page_icon='📈', layout='wide')
 
 
-def summary_items(summary, records=None, previous=None, history=None, created_at=None):
+def summary_items(summary, records=None, previous=None, history=None, created_at=None, *, preview=False):
     loss_threshold = st.session_state.get('loss_threshold_pct', 1.5)
     drawdown_threshold = st.session_state.get('drawdown_threshold_pct', -10.)
-    changes = summary_changes(summary, records, previous, loss_threshold, drawdown_threshold)
+    risk = ({key: summary.get(key) for key in ('LossBelowThreshold', 'DrawdownEpisodes')} if preview
+            else risk_counts(records, loss_threshold, drawdown_threshold))
+    changes = summary_changes(summary, records, previous, loss_threshold, drawdown_threshold, current_risk=risk)
     show_deltas = len(history or []) > 1
     baseline = comparison_baseline(history, created_at)
     designated = record_baseline(history)
-    deltas = summary_deltas(summary, records, baseline, loss_threshold, drawdown_threshold)
-    summary = {**summary, **risk_counts(records, loss_threshold, drawdown_threshold)}
+    deltas = summary_deltas(summary, records, baseline, loss_threshold, drawdown_threshold, current_risk=risk)
+    summary = {**summary, **risk}
     labels = {'TotalProfit': '回測總損益', 'WinRate': '勝率',
               'ProfitRatio': '盈虧比', 'TotalTrade': '回測交易筆數',
               'LossBelowThreshold': f'虧損 < -{format_summary_value(loss_threshold)}%',
@@ -79,15 +84,18 @@ def summary_items(summary, records=None, previous=None, history=None, created_at
 
 
 def display_summary(summary, records=None, previous=None, history=None, created_at=None):
-    items = summary_items(summary, records, previous, history, created_at)
+    display_summary_items(summary_items(summary, records, previous, history, created_at))
+
+
+def display_summary_items(items, prefix='metric_'):
     colors = {1: 'var(--studio-down)', -1: 'var(--studio-up)', 0: 'var(--studio-foreground)'}
     rules = ''.join(
-        f'.st-key-metric_{item["key"]} [data-testid="stMetricValue"]{{color:{"#d6a66d" if item["record_high"] else colors[item["change"]]}!important}}'
-        f'.st-key-metric_{item["key"]} [data-testid="stMetricDelta"],.st-key-metric_{item["key"]} [data-testid="stMetricDelta"] *{{color:{"#d6a66d" if item["key"] == "TotalProfit" and item["record_high"] else colors[item["delta_change"]]}!important}}'
+        f'.st-key-{prefix}{item["key"]} [data-testid="stMetricValue"]{{color:{"#d6a66d" if item["record_high"] else colors[item["change"]]}!important}}'
+        f'.st-key-{prefix}{item["key"]} [data-testid="stMetricDelta"],.st-key-{prefix}{item["key"]} [data-testid="stMetricDelta"] *{{color:{"#d6a66d" if item["key"] == "TotalProfit" and item["record_high"] else colors[item["delta_change"]]}!important}}'
         for item in items)
     st.markdown('<style>'+rules+'</style>', unsafe_allow_html=True)
     for column, item in zip(st.columns(6, gap='small'), items):
-        with column, st.container(key='metric_'+item['key']):
+        with column, st.container(key=prefix+item['key']):
             st.metric(item['label'], item['value'], delta=item['delta'], delta_color='off')
 
 
@@ -114,7 +122,7 @@ def shared_worker():
     return worker_slot(identity, BacktestWorker)
 
 
-def execute_backtest(workspace, snapshot_path, mode, fresh_data):
+def execute_backtest(workspace, snapshot_path, mode, fresh_data, progress_widgets):
     worker = st.session_state.get('backtest_worker')
     if worker is None or getattr(worker, 'protocol_version', None) != BacktestWorker.protocol_version:
         if worker is not None:
@@ -129,25 +137,56 @@ def execute_backtest(workspace, snapshot_path, mode, fresh_data):
         worker = slot.worker
     try:
         st.session_state['_active_backtest_worker'] = worker, slot, lease
-        execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data)
+        return execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data, progress_widgets)
     finally:
         if slot is not None:
             slot.release()
         st.session_state.pop('_active_backtest_worker', None)
 
 
-def execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data):
-    started = time.perf_counter()
+def render_backtest_progress():
+    if st.session_state.pop('_backtest_stopped', False):
+        st.session_state['backtest_progress_result'] = (0, '已停止回測 · 保留既有結果與已完成的特徵快取')
+    value, label = st.session_state.get('backtest_progress_result', (0, None))
+    preview_slot = st.empty()
+    handoff_slot = st.empty()
     with st.container(key='backtest_progress_row'):
         track, stop = st.columns([1, .03], gap='small', vertical_alignment='bottom')
         with track:
-            bar = st.progress(0, text='準備回測…')
+            bar = st.progress(value, text=label)
         with stop:
             stop_slot = st.empty()
-            stop_slot.button('■', key='stop_backtest', help='停止本次回測；保留已保存結果與已完成的特徵快取。', on_click=stop_backtest)
+    return preview_slot, bar, stop_slot, handoff_slot
+
+
+def execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data, progress_widgets):
+    started = time.perf_counter()
+    preview_slot, bar, stop_slot, _ = progress_widgets
+    st.session_state.pop('backtest_progress_result', None)
+    bar.progress(0, text='準備回測…')
+    stop_slot.button('■', key='stop_backtest', help='停止本次回測；保留已保存結果與已完成的特徵快取。', on_click=stop_backtest)
+    output = Path(snapshot_path).expanduser().resolve()
+    history_limit = st.session_state.get('history_limit', 5)
+    writes = snapshot_writes()
+    ready = {}
     poll = st.empty()
 
-    def progress(stage, current=None, total=None, elapsed=0):
+    def progress(stage, current=None, total=None, elapsed=0, summary=None):
+        if stage == 'result_ready':
+            current = {'created_at': 'pending', 'mode': mode, 'Summary': summary}
+            history = snapshot_history(current, prior_history, history_limit)
+            previous = history[1] if len(history) > 1 else None
+            items = summary_items(summary, previous=previous, history=history, created_at=current['created_at'], preview=True)
+            ready.update(summary=summary, items=items)
+            payload = escape(json.dumps({'items': items, 'label': f'{mode} · 回測完成'}, ensure_ascii=False), quote=True)
+            with preview_slot.container():
+                display_summary_items(items, prefix='preview_metric_')
+                st.markdown('<style>.st-key-global_summary [data-testid="stHorizontalBlock"]:has(.st-key-metric_TotalProfit)'
+                            '{display:none!important}</style>'
+                            f'<span data-studio-backtest-preview="{payload}" hidden></span>', unsafe_allow_html=True)
+            stop_slot.empty()
+            bar.progress(1., text='回測完成 · 更新分析結果…')
+            return
         if stage == 'heartbeat':
             poll.empty()
             return
@@ -164,6 +203,14 @@ def execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data):
             bar.progress(1. if stage == 'saving' else 0.,
                          text=f'{label}… ｜ 已用 {time.perf_counter()-started:,.1f} 秒 ｜ 總筆數尚未確定')
     try:
+        prior_history = [item for item in snapshot_history_entries(cached_header(output))
+                         if item.get('mode', 'short') == mode]
+        committed = {item['created_at'] for item in prior_history}
+        for save_id, job in writes.for_path(output).items():
+            if (job['mode'] == mode and save_id not in committed
+                    and not job['worker'].snapshot_save(save_id).get('error')):
+                earlier = job['result'] or {'created_at': save_id, 'mode': mode, 'Summary': job['summary']}
+                prior_history = snapshot_history(earlier, prior_history, job['limit'])
         # Keep the request log alive until a cancelled worker finishes unwinding.
         if '_backtest_log_directory' not in st.session_state:
             st.session_state['_backtest_log_directory'] = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -171,34 +218,77 @@ def execute_with_worker(worker, workspace, snapshot_path, mode, fresh_data):
             log = Path(directory)/'run.log'
             try:
                 result = worker.execute(
-                    Path(workspace).resolve(), Path(
-                        snapshot_path).expanduser().resolve(),
+                    Path(workspace).resolve(), output,
                     mode, log, fresh_data=fresh_data, progress=progress,
-                    history_limit=st.session_state.get('history_limit', 5))
+                    history_limit=history_limit,
+                    preview_thresholds=(st.session_state.get('loss_threshold_pct', 1.5),
+                                        st.session_state.get('drawdown_threshold_pct', -10.)))
             finally:
                 st.session_state['run_log'] = log.read_text(
                     encoding='utf-8', errors='replace')[-20000:] if log.exists() else ''
         result['timings']['request_total'] = time.perf_counter()-started
+        viewer_result = result.pop('viewer_result', None)
         st.session_state['last_profile'] = result
         st.session_state.pop('history_selection', None)
         st.session_state.setdefault('history_selections', {}).pop(mode, None)
         remember_result_choice(mode, None)
         st.session_state['history_mode'] = mode
-        bar.progress(1., text=f"回測完成 · 總耗時 {result['timings']['request_total']:,.2f} 秒")
-        st.toast(
-            f"回測完成，已保存最近 {st.session_state.get('history_limit', 5)} 次結果。")
+        save_id = result.get('save_id')
+        if save_id:
+            if viewer_result is not None:
+                remember_live_market(output, viewer_result)
+            writes.register(save_id, dict(path=output, mode=mode, worker=worker, limit=history_limit,
+                                          result=viewer_result, **ready))
+        else:
+            st.toast(f'回測完成，已保存最近 {history_limit} 次結果。')
+        completed = f"回測完成 · 總耗時 {result['timings']['request_total']:,.2f} 秒"
+        st.session_state['backtest_progress_result'] = (1., completed)
+        bar.progress(1., text=completed + (' · 紀錄已排入背景儲存' if save_id else ''))
         if result.get('cache_warning'):
             st.warning(result['cache_warning'])
         stop_slot.empty()
     except CancelledError:
         stop_slot.empty()
-        bar.progress(0., text='已停止回測 · 保留既有結果與已完成的特徵快取')
+        stopped = '已停止回測 · 保留既有結果與已完成的特徵快取'
+        st.session_state['backtest_progress_result'] = (0, stopped)
+        bar.progress(0, text=stopped)
     except (OSError, RuntimeError, TimeoutError) as error:
         stop_slot.empty()
-        bar.empty()
+        bar.progress(0)
         st.error(f'回測未完成，保留前次成功快照：{error}')
     except BaseException:
         raise
+    return preview_slot
+
+
+def refresh_snapshot_writes(path):
+    writes = snapshot_writes()
+    for save_id, status in writes.reconcile(path).items():
+        profile = st.session_state.get('last_profile', {})
+        if status.get('error'):
+            st.error(f"回測已完成，但無法儲存快照：{status['error']}")
+        elif profile.get('save_id') == save_id:
+            profile['timings']['snapshot_save'] = status.get('seconds', 0.)
+            st.toast('回測紀錄已儲存')
+    return writes.for_path(path)
+
+
+@st.fragment(run_every=.5)
+def watch_snapshot_writes(path, expected):
+    jobs = snapshot_writes().for_path(path)
+    if tuple(jobs) != expected or any(not job['worker'].snapshot_save(save_id)['pending']
+                                      for save_id, job in jobs.items()):
+        st.rerun()
+
+
+def latest_snapshot(header, pending):
+    if not pending:
+        return header
+    existing = {item['created_at'] for item in snapshot_history_entries(header)}
+    for save_id, job in pending.items():
+        if job['result'] is not None and save_id not in existing:
+            header = project_snapshot(job['result'], header, job['limit'])
+    return header
 
 
 def request_source_reload():
@@ -209,7 +299,7 @@ def load_historical_draft(classes):
     st.session_state['_historical_strategy_draft'] = dict(classes)
 
 
-def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot):
+def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot, progress_widgets):
     st.subheader('策略編輯器', help='回測由 backtester 統一執行；資料、帳號與期間使用右上角的「回測初始化設定」。所選腳本只載入策略與相關 helper。\n\n五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。\n\nCtrl+Enter 執行回測，Ctrl+S 儲存。Ctrl+K 後按 Ctrl+1～4 折疊；⤢ 放大，Esc 退出。')
     reload_source = st.session_state.pop('_reload_strategy_source', False)
     identity = str(Path(workspace).resolve())
@@ -245,7 +335,8 @@ def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
                                                          bundle['editor_revision'], key='_ace_'+name,
                                                          appearance=appearance, identity=identity+':'+name,
                                                          reset_token=bundle.get('reset_token', ''),
-                                                         saved_source=bundle['classes'][name])
+                                                         saved_source=bundle['classes'][name],
+                                                         execution_mode=st.session_state['history_mode'])
                     st.session_state['strategy_'+name] = replacements[name]
         with st.container(key='editor_toolbar'):
             st.markdown('<div class="studio-action-status"><span class="studio-editor-status" role="status">已儲存</span></div>', unsafe_allow_html=True)
@@ -281,7 +372,14 @@ def render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
             st.toast('策略腳本已儲存')
         else:
             with progress_slot:
-                execute_backtest(identity, snapshot_path, mode, fresh)
+                preview = execute_backtest(identity, snapshot_path, mode, fresh, progress_widgets)
+                if preview is not None and st.session_state.get('backtest_progress_result', (0,))[0] == 1.:
+                    # The worker lease is released and the live result is registered.
+                    # A new form submission may now interrupt rendering safely.
+                    *_, handoff_slot = progress_widgets
+                    handoff_slot.markdown(
+                        f'<span data-backtest-handoff="{uuid.uuid4().hex}" hidden></span>', unsafe_allow_html=True)
+                return preview
 
 
 def render_history(data):
@@ -670,25 +768,37 @@ with st.container(key='global_header'):
     with st.container(key='global_summary'):
         summary_slot = st.container()
         progress_slot = st.container(key='backtest_progress')
-        if st.session_state.pop('_backtest_stopped', False):
-            with progress_slot:
-                st.caption('已停止回測，保留既有結果與已完成的特徵快取。')
+        with progress_slot:
+            progress_widgets = render_backtest_progress()
     shell_slot = st.container()
 appearance = 'oled' if theme_choice == 'OLED 深色' else 'light'
 workspace = st.session_state['workspace_path']
 snapshot_path = st.session_state['snapshot_path']
 st.session_state['studio_appearance'] = appearance
+if 'history_mode' not in st.session_state:
+    from preferences import load_filter_preferences
+    saved_mode = load_filter_preferences('shared-mode').get('mode', 'short')
+    st.session_state['history_mode'] = saved_mode if saved_mode in ('short', 'long') else 'short'
+    st.session_state['execution_mode_long'] = st.session_state['history_mode'] == 'long'
+
 workspace_left = workspace_right = None
+preview_slot = None
 if topic == TOPICS[0]:
     left, right = st.columns([1, 2], gap='large')
     workspace_left = left.container(key='workspace_left')
     workspace_right = right.container(key='workspace_right')
     with workspace_left:
-        render_workspace_editor(workspace, snapshot_path, appearance, progress_slot)
+        preview_slot = render_workspace_editor(workspace, snapshot_path, appearance, progress_slot, progress_widgets)
         from strategy_review import show_validation
         show_validation(workspace, snapshot_path, st.session_state.get('execution_mode', st.session_state.get('history_mode', 'short')))
 
-path = Path(snapshot_path).expanduser()
+path = Path(snapshot_path).expanduser().resolve()
+with progress_slot:
+    pending = refresh_snapshot_writes(path)
+    if pending:
+        watch_snapshot_writes(path, tuple(pending))
+pending_result = next((job for job in reversed(pending.values())
+                       if job['path'] == path.resolve() and job['mode'] == st.session_state['history_mode']), None)
 data = None
 header = None
 if path.is_file():
@@ -696,11 +806,8 @@ if path.is_file():
         header = cached_header(path)
     except Exception as error:
         st.error(f'快照讀取失敗：{error}')
-if 'history_mode' not in st.session_state:
-    from preferences import load_filter_preferences
-    saved_mode = load_filter_preferences('shared-mode').get('mode', 'short')
-    st.session_state['history_mode'] = saved_mode if saved_mode in ('short', 'long') else 'short'
-if header:
+analysis_header = latest_snapshot(header, pending)
+if analysis_header:
     history_context = (str(Path(workspace).resolve()), str(path.resolve()))
     if st.session_state.get('_restored_history_context') != history_context:
         selections = load_result_selections(workspace, path)
@@ -710,24 +817,33 @@ if header:
                 selections[st.session_state['history_mode']] = st.session_state['history_selection']
         st.session_state['_restored_history_context'] = history_context
         st.session_state['history_selections'] = {mode: value for mode, value in selections.items()
-            if value in {item['created_at'] for item in history_for_mode(header, mode, st.session_state.get('history_limit', 5))}}
+            if value in {item['created_at'] for item in history_for_mode(analysis_header, mode, st.session_state.get('history_limit', 5))}}
         st.session_state['history_selection'] = st.session_state['history_selections'].get(st.session_state['history_mode'])
-    data = select_result(header, st.session_state.get('history_selection'), mode=st.session_state['history_mode'])
+    data = select_result(analysis_header, st.session_state.get('history_selection'), mode=st.session_state['history_mode'])
 
 
 with summary_slot:
-    display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
-                    previous_latest_result(header, data), history_for_mode(header, st.session_state['history_mode']),
-                    created_at=data['created_at'] if data else None)
+    if pending_result is not None and not st.session_state.get('history_selection'):
+        display_summary_items(pending_result['items'])
+    else:
+        display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
+                        previous_latest_result(analysis_header, data), history_for_mode(analysis_header, st.session_state['history_mode']),
+                        created_at=data['created_at'] if data else None)
+if preview_slot is not None:
+    preview_slot.empty()
 with history_slot:
     render_history(header)
 with shell_slot:
     bundle = st.session_state.get('editor_bundle', {})
-    mode_history = history_for_mode(header, st.session_state['history_mode'])
-    latest = select_result(header, mode=st.session_state['history_mode']) if mode_history else None
+    mode_history = history_for_mode(analysis_header, st.session_state['history_mode'])
+    latest = select_result(analysis_header, mode=st.session_state['history_mode']) if mode_history else None
+    latest_items = (pending_result['items'] if pending_result is not None else
+                    summary_items(latest['Summary'], latest['Records'], previous_latest_result(analysis_header, latest),
+                                  mode_history, created_at=latest['created_at']) if latest else [])
+    latest_label = (pending_result['mode']+' · 背景儲存中' if pending_result is not None else
+                    latest['created_at']+' · '+latest['mode'] if latest else '尚無回測結果')
     action = pinned_header(history_previews(header), {bundle['path']+':'+name: code for name, code in bundle.get('classes', {}).items()},
-                           latest_summary=summary_items(latest['Summary'], latest['Records'], previous_latest_result(header, latest), mode_history, created_at=latest['created_at']) if latest else [],
-                           latest_label=(latest['created_at']+' · '+latest['mode']) if latest else '尚無回測結果',
+                           latest_summary=latest_items, latest_label=latest_label,
                            snapshot_context=str(path.resolve()), editor_workspace=bundle.get('path', ''), history_mode=st.session_state['history_mode'])
     if isinstance(action, dict) and action.get('type') in ('delete_history', 'set_history_mark', 'set_history_record') and action.get('token') != st.session_state.get('_history_action_token'):
         st.session_state['_history_action_token'] = action.get('token')
@@ -754,7 +870,7 @@ if data is None:
 else:
     result_identity = (str(path.resolve()), data['created_at'])
     analysis_cache = recent_analysis(result_identity[0])
-    analysis_cache.configure(header)
+    analysis_cache.configure(analysis_header)
     data = {**data, '_analysis_cache': analysis_cache}
     if st.session_state.get('_displayed_result') != result_identity:
         st.session_state['_displayed_result'] = result_identity
@@ -770,13 +886,14 @@ else:
     records = data['Records']
     if topic == TOPICS[0]:
         from strategy_review import show_strategy_version
-        baseline = record_baseline(history_for_mode(header, data['mode']))
+        mode_history = history_for_mode(analysis_header, data['mode'])
+        baseline = record_baseline(mode_history)
         if baseline and baseline['created_at'] == data['created_at']:
-            previous = comparison_baseline(history_for_mode(header, data['mode']), data['created_at'])
-            baseline = next((item for item in history_for_mode(header, data['mode'])
+            previous = comparison_baseline(mode_history, data['created_at'])
+            baseline = next((item for item in mode_history
                              if previous and item['created_at'] == previous['created_at']), None)
         if baseline:
-            baseline = {**select_result(header, baseline['created_at'], data['mode']),
+            baseline = {**select_result(analysis_header, baseline['created_at'], data['mode']),
                         '_snapshot_path': str(path), '_analysis_cache': analysis_cache}
             if not baseline.get('history_available'):
                 baseline = None
@@ -814,7 +931,11 @@ else:
         with transactions, st.container(key='trade_panel'):
             selected = render_transactions(data, path)
         with charts, st.container(key='kbar_panel'):
-            if data.get('bars_file'):
-                bars_identity = file_identity(path.parent / data['bars_file'])
-                data = {**data, **read_bars(*bars_identity), '_bars_identity': bars_identity}
-            render_kbars(data, selected)
+            try:
+                if data.get('bars_file'):
+                    bars_identity = file_identity(path.parent / data['bars_file'])
+                    data = {**data, **read_bars(*bars_identity), '_bars_identity': bars_identity}
+            except FileNotFoundError:
+                st.info('交易明細已更新，這批原始 KBar 正在準備供查閱。')
+            else:
+                render_kbars(data, selected)

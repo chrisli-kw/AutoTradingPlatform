@@ -1,6 +1,7 @@
 """Run selected strategy definitions through the website-owned backtest runtime."""
 import argparse
 import ast
+import base64
 import os
 import pickle
 from pathlib import Path
@@ -10,12 +11,15 @@ from contextlib import contextmanager
 from concurrent.futures import CancelledError
 import time
 import uuid
-from types import ModuleType
+from datetime import datetime, timezone
+from functools import partial
+from types import ModuleType, SimpleNamespace
 
 from data import DEFAULT_SNAPSHOT, ROOT, save_snapshot
 from workspace import read_workspace
 import engine_runtime
 from strategy_loader import strategy_tree, DEFAULT_STRATEGY
+from result_statistics import SUMMARY_KEYS, risk_counts
 
 
 def workspace_prefix(source, filename):
@@ -113,7 +117,7 @@ class WorkspaceSession:
         self.prepared_cache = prepared_cache
         self.persist_features = prepared_cache is not None or (not self.legacy_workspace and engine_factory is None)
 
-    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None, validation=None):
+    def execute(self, workspace, output=DEFAULT_SNAPSHOT, mode=None, fresh_data=False, progress=None, history_limit=5, cancel_requested=None, validation=None, preview_thresholds=None, defer_snapshot=None):
         def report(**event):
             if cancel_requested is not None and cancel_requested():
                 raise CancelledError('回測已停止，已完成的特徵快取保留')
@@ -223,20 +227,55 @@ class WorkspaceSession:
             if phases:
                 timings['trade_loop'] = phases['trade_loop']
                 timings['result_processing'] = max(0., timings['simulation_and_summary']-phases['trade_loop'])
+            results = namespace['results']
+            if preview_thresholds is not None and progress is not None:
+                preview = {key: results['Summary'][key] for key in SUMMARY_KEYS if key in results['Summary']}
+                # The progress protocol only needs six scalars, never the trade or KBar frames.
+                preview = {key: str(value) if value is not None else None for key, value in preview.items()}
+                preview.update(risk_counts(results['Records'], *preview_thresholds))
+                report(stage='result_ready', summary=preview)
+            else:
+                report(stage='saving')
             saving = time.perf_counter()
-            report(stage='saving')
-            path = save_snapshot(engine, namespace['results'], output,
-                                 mode=namespace.get('mode', 'short'), bars_key=self.bars_key, history_limit=history_limit,
-                                 metadata={'workspace': str(workspace), 'fresh_data': fresh_data,
-                                           'setup_workspace': str(setup_path),
-                                           'engine_settings': self.settings, 'strategy_version': version,
-                                           'effective_period': {key: str(getattr(engine, key, '') or '')
-                                                                for key in ('start_date', 'end_date')},
-                                           'reused_features': reuse, 'timings': dict(timings)})
-            timings['snapshot_save'] = time.perf_counter()-saving
+            created_at = datetime.now(timezone.utc).isoformat()
+            features = SimpleNamespace(KBars_long=engine.KBars_long, KBars_short=engine.KBars_short)
+            mode = namespace.get('mode', 'short')
+            metadata = {'workspace': str(workspace), 'fresh_data': fresh_data, 'setup_workspace': str(setup_path),
+                        'engine_settings': self.settings, 'strategy_version': version,
+                        'effective_period': {key: str(getattr(engine, key, '') or '') for key in ('start_date', 'end_date')},
+                        'reused_features': reuse, 'timings': dict(timings)}
+            if isinstance(results.get('PositionMetadata'), dict):
+                metadata['positions'] = results['PositionMetadata']
+            bars_file = Path(Path(output).stem+'.kbars') / (self.bars_key+'.pkl')
+            bars_archived = (Path(output).parent / bars_file).is_file()
+            save = partial(save_snapshot, features, results, output, created_at=created_at,
+                           mode=mode, bars_key=self.bars_key, history_limit=history_limit, metadata=metadata)
+            save_id = None
+            viewer_data = None
+            if defer_snapshot is None:
+                save()
+                timings['snapshot_save'] = time.perf_counter()-saving
+            else:
+                save_id = defer_snapshot(created_at, save)
+                live = {'created_at': created_at, 'mode': mode, 'Summary': results['Summary'], 'Records': results['Records'],
+                        'metadata': metadata, 'bars_file': str(bars_file)}
+                if not bars_archived:
+                    scale = metadata.get('positions', {}).get('primary_scale')
+                    key = self.bars_key, mode, scale
+                    if getattr(self, '_viewer_market_key', None) != key:
+                        from analytics import daily_catalog
+                        from exposure_ui import sessions_from_scales
+                        scales = getattr(features, 'KBars_'+mode)
+                        sessions = sessions_from_scales(scales, scale)
+                        sessions.attrs['file_identity'] = (str(bars_file), mode, scale)
+                        self._viewer_market = {'catalog': daily_catalog(scales), 'sessions': sessions}
+                        self._viewer_market_key = key
+                    live['_viewer_market'] = self._viewer_market
+                viewer_data = base64.b64encode(pickle.dumps(live, protocol=pickle.HIGHEST_PROTOCOL)).decode('ascii')
             timings['worker_total'] = time.perf_counter()-started
             self.engine, self.signature = engine, signature
-            return {'path': str(path), 'timings': timings, 'reused_features': reuse, 'restored_features': restored_features,
+            return {'path': str(output), 'save_id': save_id, 'viewer_data': viewer_data,
+                    'timings': timings, 'reused_features': reuse, 'restored_features': restored_features,
                     'cache_warning': cache_warning, 'progress_metrics': progress_stats,
                     'setup_workspace': str(setup_path)}
         except BaseException:

@@ -6,6 +6,7 @@ import unittest
 import subprocess
 import sys
 import json
+import time
 
 import pandas as pd
 
@@ -34,6 +35,55 @@ class FakeEngine:
 
 
 class FeatureCacheTests(unittest.TestCase):
+    def test_worker_runs_again_while_previous_snapshots_wait_to_write(self):
+        from data import load_snapshot
+        from worker import BacktestWorker
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            gate, snapshot, script = (folder/name for name in ('start-writes', 'runs.pkl', 'strategy.py'))
+            script.write_text(
+                'from pathlib import Path\nimport time\nimport pandas as pd\n'
+                'import runner\nfrom data import save_snapshot\n'
+                f'gate = Path({str(gate)!r})\n'
+                'def delayed(*args, **kwargs):\n'
+                '    deadline = time.monotonic() + 10\n'
+                '    while not gate.exists() and time.monotonic() < deadline: time.sleep(.02)\n'
+                '    return save_snapshot(*args, **kwargs)\n'
+                'runner.save_snapshot = delayed\n'
+                'class Tester:\n'
+                '    KBars_short = KBars_long = {}\n'
+                '    count = 0\n'
+                '    def run(self, mode="short"):\n'
+                '        self.count += 1\n'
+                '        return {"Summary": {"TotalProfit": self.count}, "Records": pd.DataFrame()}\n'
+                'fms = Tester()\nresults = fms.run()\n', encoding='utf-8')
+            worker = BacktestWorker(legacy_workspace=True)
+            try:
+                saves = [worker.execute(script, snapshot, 'short', folder/'run.log', background_save=True, timeout=5)
+                         for _ in range(3)]
+                ids = [item['save_id'] for item in saves]
+                self.assertTrue(all(worker.snapshot_save(key)['pending'] for key in ids))
+                self.assertFalse(snapshot.exists())
+                self.assertEqual([item['viewer_result']['Summary']['TotalProfit'] for item in saves], [1, 2, 3])
+                self.assertEqual([item['viewer_result']['created_at'] for item in saves], ids)
+                gate.touch()
+                deadline = time.monotonic()+5
+                while any(worker.snapshot_save(key)['pending'] for key in ids) and time.monotonic()<deadline:
+                    time.sleep(.02)
+                self.assertTrue(all(not worker.snapshot_save(key)['pending'] and
+                                    'error' not in worker.snapshot_save(key) for key in ids))
+                history = load_snapshot(snapshot, include_bars=False)['history']
+                self.assertEqual([item['created_at'] for item in history], ids[::-1])
+                self.assertEqual([item['Summary']['TotalProfit'] for item in history], [3, 2, 1])
+                receipts = [worker.snapshot_save(key)['receipt'] for key in ids]
+                self.assertIsNone(receipts[0]['before'])
+                self.assertEqual([receipt['after'] for receipt in receipts[:-1]],
+                                 [receipt['before'] for receipt in receipts[1:]])
+            finally:
+                gate.touch(exist_ok=True)
+                worker.close()
+
     def test_reopen_and_code_edits_restore_features_until_manual_initialization(self):
         FakeEngine.builds = FakeEngine.preparations = 0
         with TemporaryDirectory() as directory:
@@ -47,7 +97,15 @@ class FeatureCacheTests(unittest.TestCase):
             with patch('engine_runtime.load_settings', return_value=settings):
                 write(1)
                 first = WorkspaceSession(engine_factory=FakeEngine, prepared_cache=cache)
-                first.execute(script, folder/'result.pkl')
+                target = folder/'result.pkl'
+                previews = []
+                def progress(**event):
+                    if event['stage'] == 'result_ready':
+                        self.assertFalse(target.exists())
+                        previews.append(event['summary'])
+                first.execute(script, target, progress=progress, preview_thresholds=(1.5, -10.))
+                self.assertEqual(previews, [{'TotalProfit': '2', 'LossBelowThreshold': 0, 'DrawdownEpisodes': 0}])
+                self.assertTrue(target.is_file())
                 bars_key = first.bars_key
                 self.assertTrue(cache.path.is_file())
                 self.assertEqual((FakeEngine.builds, FakeEngine.preparations), (1, 1))

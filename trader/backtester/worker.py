@@ -1,6 +1,8 @@
 """A persistent worker with JSON requests and a reusable feature cache."""
 from contextlib import redirect_stdout, redirect_stderr
 import json
+import base64
+import pickle
 import os
 from pathlib import Path
 from queue import Queue, Empty
@@ -12,14 +14,17 @@ import weakref
 import time
 import tempfile
 import uuid
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 
 def stop_process(process):
     if process.poll() is None:
-        process.terminate()
         try:
-            process.wait(timeout=5)
+            process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=15)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
@@ -29,7 +34,7 @@ def stop_process(process):
 
 
 class BacktestWorker:
-    protocol_version = 13
+    protocol_version = 16
 
     def __init__(self, legacy_workspace=False):
         self.legacy_workspace = legacy_workspace
@@ -40,6 +45,12 @@ class BacktestWorker:
         self.control_directory = tempfile.TemporaryDirectory(prefix='backtest-control-')
         self.cancel_path = None
         self.pending_response = False
+        self.save_states = {}
+        self.save_lock = Lock()
+
+    def snapshot_save(self, save_id):
+        with self.save_lock:
+            return self.save_states.get(save_id, {'pending': False, 'error': '無法確認快照寫入結果'})
 
     def cancel(self):
         """Stop this request at a progress boundary, retaining the worker's features."""
@@ -89,23 +100,38 @@ class BacktestWorker:
             env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         process, responses = self.process, self.responses
+        save_states, save_lock = self.save_states, self.save_lock
         self.finalizer = weakref.finalize(self, stop_process, process)
 
         def read_responses():
             try:
                 for line in process.stdout:
                     try:
-                        responses.put(json.loads(line))
+                        message = json.loads(line)
+                        if message.get('event') == 'snapshot_status':
+                            with save_lock:
+                                message['pid'] = process.pid
+                                save_states[message['save_id']] = message
+                                if len(save_states) > 100:
+                                    stale = next((key for key, value in save_states.items() if not value['pending']), None)
+                                    if stale is not None and stale != message['save_id']:
+                                        del save_states[stale]
+                        else:
+                            responses.put(message)
                     except json.JSONDecodeError:
                         continue
             except (ValueError, OSError):
                 pass
             finally:
+                with save_lock:
+                    for key, value in save_states.items():
+                        if value['pending'] and value.get('pid') == process.pid:
+                            save_states[key] = {'pending': False, 'error': '回測程序已結束，快照未確認寫入'}
                 responses.put({'ok': False, 'error': '回測程序已結束，下一次會重新初始化'})
 
         Thread(target=read_responses, daemon=True).start()
 
-    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5, validation=None):
+    def execute(self, workspace, output, mode, log_path, fresh_data=False, timeout=1800, progress=None, history_limit=5, validation=None, preview_thresholds=None, background_save=None):
         with self.lock:
             self._drain_cancelled(timeout, progress)
             # A forced reload restarts imports too, rather than retaining stale modules.
@@ -118,6 +144,10 @@ class BacktestWorker:
                            legacy_workspace=self.legacy_workspace, cancel_path=str(self.cancel_path))
             if validation is not None:
                 request['validation'] = validation
+            if preview_thresholds is not None:
+                request['preview_thresholds'] = preview_thresholds
+            if background_save is not None:
+                request['background_save'] = background_save
             try:
                 self.process.stdin.write(json.dumps(request)+'\n')
                 self.process.stdin.flush()
@@ -154,27 +184,60 @@ class BacktestWorker:
                 raise CancelledError(response.get('error', '回測已停止'))
             if not response.get('ok'):
                 raise RuntimeError(response.get('error', '回測失敗'))
+            payload = response.pop('viewer_data', None)
+            if payload is not None:
+                # This is the lossless payload of our own local worker process.
+                response['viewer_result'] = pickle.loads(base64.b64decode(payload))
             return response
 
 
 def serve():
+    protocol = sys.stdout
+    output_lock = Lock()
+
+    def send(message):
+        with output_lock:
+            protocol.write(json.dumps(message)+'\n')
+            protocol.flush()
+
+    def progress(**event):
+        send({'event': 'progress', **event})
+
+    def defer(save_id, save):
+        send({'event': 'snapshot_status', 'save_id': save_id, 'pending': True})
+        def store():
+            started = time.perf_counter()
+            status = {'event': 'snapshot_status', 'save_id': save_id, 'pending': False}
+            try:
+                receipt = {}
+                save(receipt=receipt)
+                status['receipt'] = receipt
+            except Exception as error:
+                status['error'] = str(error)
+            send({**status, 'seconds': time.perf_counter()-started})
+        writer.submit(store)
+        return save_id
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='snapshot') as writer:
+        serve_requests(send, progress, defer)
+
+
+def serve_requests(send, progress, defer):
     from runner import WorkspaceSession
     session = WorkspaceSession()
-    protocol = sys.stdout
-    def progress(**event):
-        protocol.write(json.dumps({'event': 'progress', **event})+'\n')
-        protocol.flush()
     for line in sys.stdin:
         request = json.loads(line)
         cancel_path = Path(request.pop('cancel_path'))
         legacy = request.pop('legacy_workspace', False)
+        background = request.pop('background_save', request.get('preview_thresholds') is not None and not legacy)
         if session.legacy_workspace != legacy:
             session = WorkspaceSession(legacy_workspace=legacy)
         try:
             with open(request.pop('log_path'), 'w', encoding='utf-8') as log:
                 with redirect_stdout(log), redirect_stderr(log):
                     try:
-                        result = session.execute(**request, progress=progress, cancel_requested=cancel_path.exists)
+                        result = session.execute(**request, progress=progress, cancel_requested=cancel_path.exists,
+                                                 defer_snapshot=defer if background and request.get('validation') is None else None)
                     except CancelledError:
                         raise
                     except BaseException:
@@ -185,8 +248,7 @@ def serve():
             response = {'ok': False, 'cancelled': True, 'error': str(error)}
         except BaseException as error:
             response = {'ok': False, 'error': str(error)}
-        sys.stdout.write(json.dumps(response)+'\n')
-        sys.stdout.flush()
+        send(response)
 
 
 if __name__ == '__main__':

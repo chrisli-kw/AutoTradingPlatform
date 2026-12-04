@@ -230,6 +230,14 @@ STYLES = """<style>
 .st-key-performance_switches [data-testid="stColumn"]:has(.st-key-performance_chart_bulk){margin-left:auto}
 :is(.st-key-performance_chart_bulk,.st-key-kbar_chart_bulk) .stButton{display:flex;justify-content:flex-end}
 .st-key-performance_switches .stToggle label{margin-bottom:0}
+.st-key-duration_reason_controls [data-testid="stCheckbox"]{display:flex;flex-direction:row;align-items:center;min-height:40px;margin:0!important}
+.st-key-duration_reason_controls label[data-baseweb="checkbox"]{margin:0!important;align-items:center;white-space:nowrap}
+.st-key-duration_reason_controls [data-testid="stWidgetLabel"] p{font-size:0!important}
+.st-key-duration_reason_controls [data-testid="stWidgetLabel"] p::after{font-size:13px;color:var(--studio-foreground)}
+.st-key-duration_reason_add [data-testid="stWidgetLabel"] p::after{content:"建倉"}
+.st-key-duration_reason_add label:has(input:checked) [data-testid="stWidgetLabel"] p::after{content:"加碼"}
+.st-key-duration_reason_loss [data-testid="stWidgetLabel"] p::after{content:"獲利"}
+.st-key-duration_reason_loss label:has(input:checked) [data-testid="stWidgetLabel"] p::after{content:"虧損"}
 .st-key-roundness_control{gap:4px!important}
 .st-key-roundness_control .stMarkdown :is([data-testid="stMarkdownContainer"],p){margin:0!important}
 .st-key-roundness_control .stMarkdown p{min-height:24px;display:flex;align-items:center;font-size:14px}
@@ -468,6 +476,10 @@ button[role="tab"] p {color:inherit!important}
 [data-testid="stPlotlyChart"] .js-plotly-plot{width:100%!important;max-width:100%!important}
 .st-key-backtest_progress [role="progressbar"]>div>div>div,[data-editor-progress] [role="progressbar"]>div>div>div{background-color:#35956b!important}
 .st-key-backtest_progress{gap:3px!important}
+.st-key-backtest_progress [data-testid="stElementContainer"]:has([data-backtest-handoff]){display:none!important}
+:is(.st-key-backtest_progress_row,[data-editor-progress]){min-height:34px}
+:is(.st-key-backtest_progress_row,[data-editor-progress]) [data-testid="stProgress"]{height:34px;display:flex;flex-direction:column;justify-content:flex-end}
+:is(.st-key-backtest_progress_row,[data-editor-progress]) [data-testid="stProgress"]:not(:has(p)){visibility:hidden}
 .st-key-backtest_progress [data-testid="stProgress"] [data-testid="stMarkdownContainer"],[data-editor-progress] [data-testid="stMarkdownContainer"]{max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:thin}
 .st-key-backtest_progress [data-testid="stProgress"] p,[data-editor-progress] [data-testid="stProgress"] p{white-space:nowrap!important}
 .st-key-backtest_progress [data-testid="stCaptionContainer"] p{font-size:11px;margin:0}
@@ -511,7 +523,7 @@ button[role="tab"] p {color:inherit!important}
 .st-key-backtest_progress_row [data-testid="stProgress"]{padding-right:4px;box-sizing:border-box}
 .st-key-stop_backtest button{width:20.4px!important;height:20.4px!important;min-height:20.4px!important;padding:0!important;border-radius:5px!important;display:flex;align-items:center;justify-content:center;transform:translateY(6.2px)}
 .st-key-stop_backtest button p{font-size:12px!important;line-height:1!important}
-[data-editor-progress]{display:grid;grid-template-columns:minmax(0,1fr) 20.4px;align-items:end;gap:4px;width:100%;min-width:0}
+[data-editor-progress]{display:grid;grid-template-columns:minmax(0,1fr) 20.4px;align-items:end;gap:4px;width:100%;min-width:0;margin-top:8px}
 [data-editor-progress]>[data-testid="stProgress"]{grid-column:1;grid-row:1;min-width:0;width:100%!important;max-width:100%!important}
 [data-editor-stop]{grid-column:2;grid-row:1;transform:translateY(6.2px)}
 .studio-stop-backtest{flex:0 0 20.4px;width:20.4px;height:20.4px;padding:0;border:1px solid var(--studio-border);border-radius:5px;background:var(--studio-surface);color:var(--studio-foreground);font:12px/1 system-ui;cursor:pointer}

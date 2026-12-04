@@ -79,7 +79,7 @@ def render_reasons(frame, data):
         year, month = period
         status = f'目前統計月份：{year}/{month:02d}' if month is not None else f'目前統計年度：{year}'
     statistics_heading('statistics_reasons_heading', '進出場條件統計',
-                       '依進場、加碼及出場原因統計次數、損益與勝率。', status)
+                       '依進場、加碼及出場原因統計次數、損益與勝率。median_duration 為建倉／加碼明細的持倉時間中位數，單位為分鐘。', status)
     with st.container(key='reason_controls'):
         switch, choices, guidance = st.columns([1, 4, 4], gap='small', vertical_alignment='center')
         show_exit = remembered_widget(switch.toggle, '切換出場條件', key='reason_show_exit',
@@ -132,7 +132,7 @@ def render_reasons(frame, data):
         return True
 
     event = dataframe(table, hide_index=True, use_container_width=True, key=key,
-                      on_select='rerun', selection_mode='single-row', on_selection_change=choose_reason)
+                      sticky_header=True, on_select='rerun', selection_mode='single-row', on_selection_change=choose_reason)
     # Fallback for offline runners that inject component state without callbacks.
     if event.get('received') and choose_reason(event):
         st.rerun()

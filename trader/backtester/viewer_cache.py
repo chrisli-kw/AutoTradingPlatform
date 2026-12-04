@@ -103,11 +103,94 @@ def _files():
 
 
 def snapshot_header(path, refresh=False):
-    try:
-        identity = file_identity(path)
-    except FileNotFoundError:
-        return None
-    return _files()[0].get(identity, lambda filename: data.load_snapshot(filename, include_bars=False), refresh)
+    path = str(Path(path).resolve())
+    writes = snapshot_writes()
+    cache = _files()[0]
+    with writes.lock:
+        if not refresh and any(str(job['path']) == path for job in writes.jobs.values()):
+            with cache.lock:
+                current = cache.entries.get(path)
+            if current is not None:
+                return current
+        identity = data.snapshot_identity(path)
+    if identity is not None:
+        return cache.get(identity, lambda filename: data.load_snapshot(filename, include_bars=False), refresh)
+
+
+def advance_snapshot(path, result, limit, receipt):
+    if not receipt or not receipt.get('after'):
+        return
+    before = tuple(receipt['before']) if receipt.get('before') is not None else None
+    after = tuple(receipt['after'])
+    cache = _files()[0]
+    filename = str(path)
+    with cache.lock:
+        current = cache.entries.get(filename)
+        if (current[0] if current else None) != before:
+            return
+        cache.entries[filename] = after, data.project_snapshot(result, current[1] if current else None, limit)
+        cache.entries.move_to_end(filename)
+        if len(cache.entries) > cache.limit:
+            cache.entries.popitem(last=False)
+
+
+class SnapshotWrites:
+    def __init__(self):
+        self.jobs = {}
+        self.lock = Lock()
+
+    def register(self, save_id, job):
+        with self.lock:
+            self.jobs[save_id] = job
+
+    def for_path(self, path):
+        with self.lock:
+            return {key: job for key, job in self.jobs.items() if job['path'] == path}
+
+    def reconcile(self, path):
+        finished = {}
+        with self.lock:
+            for key, job in list(self.jobs.items()):
+                status = job['worker'].snapshot_save(key)
+                if not status['pending']:
+                    if job['result'] is not None:
+                        advance_snapshot(job['path'], job['result'], job['limit'], status.get('receipt'))
+                    if job['path'] == path:
+                        finished[key] = status
+                    del self.jobs[key]
+        return finished
+
+
+@st.cache_resource(show_spinner=False)
+def snapshot_writes():
+    return SnapshotWrites()
+
+
+@st.cache_resource(show_spinner=False)
+def _live_market():
+    return FileCache(4)
+
+
+def _market_key(snapshot_path, result):
+    path = (Path(snapshot_path).resolve().parent / result['bars_file']).resolve()
+    scale = (result['metadata'].get('positions') or {}).get('primary_scale')
+    return str(path), result['mode'], scale
+
+
+def remember_live_market(snapshot_path, result):
+    if '_viewer_market' in result:
+        _live_market().get((_market_key(snapshot_path, result),), lambda _: result['_viewer_market'])
+
+
+def live_market(snapshot_path, result):
+    if not snapshot_path or not result.get('bars_file'):
+        return {}
+    cache = _live_market()
+    with cache.lock:
+        current = cache.entries.get(_market_key(snapshot_path, result))
+        if current:
+            return current[1]
+    return {}
 
 
 def strategy_source(path, refresh=False):

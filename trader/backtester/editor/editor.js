@@ -11,7 +11,7 @@
     highlightActiveLine:true, fontSize:14, scrollPastEnd:.15, copyWithEmptySelection:true});
   editor.session.setFoldStyle('markbeginend');
   let revision = null, syncing = false, height = 500, chordUntil = 0;
-  let formulaMode=false, formulaSubmitted=null, formulaFrameHeight=null;
+  let formulaMode=false, formulaSubmitted=null, formulaFrameHeight=null, activeMode='short';
   let storageKey = null, persistQueued = false, resetToken='';
   let viewKey=null,lastVisibleView=null,pendingView=null,restoringView=false,changingFolds=false,lastFoldLevel=null;
   let persistTimer=0,cachedHash=null;
@@ -217,6 +217,10 @@
     const bar=doc.createElement('header');bar.style.cssText=scaleStyle('height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--studio-foreground,#182337);cursor:move;user-select:none;touch-action:none');
     const title=doc.createElement('span');title.dataset.editorWindowTitle='true';title.style.cssText=scaleStyle('flex:1');
     if(formulaMode)title.textContent='手動條件算式';
+    else{
+      title.dataset.editorRunQueue='true';title.setAttribute('role','status');
+      title.style.cssText=scaleStyle('flex:1;font:12px system-ui');
+    }
     bar.append(title);
     const modes=doc.createElement('div');modes.dataset.editorModes='true';modes.setAttribute('role','group');modes.setAttribute('aria-label','回測 mode');modes.style.cssText=scaleStyle('display:flex;align-items:center;gap:14px;flex-shrink:0');
     const modeSwitch=doc.createElement('button');modeSwitch.type='button';modeSwitch.dataset.editorModeSwitch='true';modeSwitch.setAttribute('role','switch');
@@ -257,7 +261,7 @@
       handle.onpointerdown=event=>startWindowResize(event,edge);floating.append(handle);
     }
     parent.__backtestFloatingEditor={frame:overlayFrame,close:collapseOverlay,select:selectFloatingTab,refresh:updateFloatingTabs,progress:queueFloatingProgress};
-    doc.body.append(floating);updateFloatingSummary(parent.__backtestLatestSummary);updateModeControls(parent.__backtestExecutionMode||'short');updateFloatingTabs();
+    doc.body.append(floating);updateFloatingSummary(parent.__backtestLatestSummary);updateModeControls(activeMode);updateFloatingTabs();
     floatingObserver=new parent.ResizeObserver(syncFloating);floatingObserver.observe(floating);if(floatingSummary)floatingObserver.observe(floatingSummary);
     parent.document.addEventListener('keydown',overlayEscape,true);parent.addEventListener('resize',syncFloating);
     document.getElementById('shell').style.height='100vh';syncFloating();
@@ -349,8 +353,8 @@
     if(stopButton){stopButton.hidden=!stopSource;stopButton.disabled=!!stopSource?.disabled;}
     const html=(source?.outerHTML||'')+String(!!stopSource);
     if(target.__progressHTML===html)return;target.__progressHTML=html;
-    if(!source){target.replaceChildren();target.style.marginTop='0';return;}
-    if(!target.querySelector('[data-testid="stProgress"]')){target.prepend(source.cloneNode(true));target.style.marginTop='8px';}
+    if(!source){target.replaceChildren();return;}
+    if(!target.querySelector('[data-testid="stProgress"]'))target.prepend(source.cloneNode(true));
     else mirrorProgress(source,target.firstElementChild);
     target.firstElementChild.querySelectorAll('[role="progressbar"]>div>div>div,[data-testid="stProgressBar"]').forEach(node=>{if(node.style.backgroundColor!=='rgb(53, 149, 107)')node.style.backgroundColor='#35956b';});
   }
@@ -373,6 +377,7 @@
   }
   function updateModeControls(mode){
     if(formulaMode)return;
+    activeMode=mode;
     const inline=document.getElementById('inline-mode-switch'),isLong=mode==='long';
     inline.setAttribute('aria-checked',String(isLong));
     inline.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(isLong?'short':'long'));
@@ -419,7 +424,7 @@
   }
   window.addEventListener('message', event => {
     if(['backtester:execution-mode','backtester:mode-complete'].includes(event.data.type)&&(event.source===parent||Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source&&frame.src.includes('backtest_layout_shell')))){
-      updateModeControls(parent.__backtestExecutionMode||'short');if(event.data.type==='backtester:mode-complete')parent.__backtestFloatingEditor?.frame?.contentWindow.__backtestEditorUI?.focus();return;
+      updateModeControls(event.data.mode||parent.__backtestExecutionMode||activeMode);if(event.data.type==='backtester:mode-complete')parent.__backtestFloatingEditor?.frame?.contentWindow.__backtestEditorUI?.focus();return;
     }
     if(event.data.type==='backtester:latest-summary'&&(event.source===parent||Array.from(parent.document.querySelectorAll('iframe')).some(frame=>frame.contentWindow===event.source&&frame.src.includes('backtest_layout_shell')))){
       updateFloatingSummary(event.data);return;
@@ -495,7 +500,7 @@
     if (!overlayFrame && !externalFloating && !document.fullscreenElement) document.getElementById('shell').style.height = height+'px';
     resize();
     applyPendingView();
-    updateModeControls(parent.__backtestExecutionMode||'short');
+    updateModeControls(args.execution_mode||parent.__backtestExecutionMode||activeMode);
   });
   editor.session.on('change', () => {cachedHash=null;if(!syncing)pendingView=null;if(!formulaMode)publish();queueHistory()});
   editor.session.on('changeFold',()=>{if(!syncing&&!restoringView&&!changingFolds)lastFoldLevel=null;queueHistory();});
@@ -539,8 +544,9 @@
     }
     if(modifier&&(key==='enter'||key==='s')){
       event.preventDefault();event.stopImmediatePropagation();
+      if(event.repeat)return;
       if(formulaMode){applyFormula();return;}
-      publish();saveHistory();
+      saveHistory();
       message('backtester:action',{action:key==='enter'?'run':'save'});return;
     }
     if (key==='escape') {

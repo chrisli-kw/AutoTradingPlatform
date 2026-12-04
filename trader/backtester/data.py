@@ -2,8 +2,11 @@
 import os
 import pickle
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
+from functools import wraps
+from inspect import signature
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +18,28 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SNAPSHOT = ROOT / 'runtime' / 'backtester' / 'latest.pkl'
 
 
+def serialized_snapshot_write(operation):
+    parameters = signature(operation)
+
+    @wraps(operation)
+    def write(*args, **kwargs):
+        bound = parameters.bind(*args, **kwargs)
+        bound.apply_defaults()
+        path = Path(bound.arguments['path']).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The sidecar stays in place so competing processes always lock the same file.
+        with path.with_name(path.name+'.lock').open('a+b') as lock:
+            lock.seek(0)
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            return operation(*args, **kwargs)
+    return write
+
+
 def _atomic_pickle(payload, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -23,91 +48,121 @@ def _atomic_pickle(payload, path):
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
             temporary = handle.name
             pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
-        os.replace(temporary, path)
+        for attempt in range(8):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError as error:
+                # A Windows reader may briefly hold the previous snapshot open.
+                if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 7:
+                    raise
+                time.sleep(.05 * (attempt+1))
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', metadata=None, bars_key=None, history_limit=5):
+def snapshot_history(new_result, history, history_limit):
+    """Project the next retained history for both preview and disk commit."""
+    current = dict(new_result)
+    mode = current['mode']
+    created_at = current['created_at']
+    counts = {'short': 0, 'long': 0}
+    retained = []
+    for item in [current, *history]:
+        item_mode = item.get('mode', 'short')
+        if item_mode in counts and counts[item_mode] < history_limit:
+            retained.append(dict(item))
+            counts[item_mode] += 1
+    # Compare before retention so pruning cannot silently lower the benchmark.
+    previous = record_baseline([item for item in history if item.get('mode', 'short') == mode])
+    if meets_benchmark(current['Summary'], previous):
+        candidate = retained[0]
+        if previous is not None:
+            comparison = {key: previous[key] for key in ('created_at', 'mode', 'Summary') if key in previous}
+            comparison['Summary'] = dict(previous.get('Summary', {}))
+            records = previous.get('Records')
+            if isinstance(records, pd.DataFrame):
+                columns = [key for key in ('entry_price', 'exit_price', 'drawdown', 'close_Time') if key in records]
+                comparison['Records'] = records[columns].copy()
+            candidate['previous_record'] = comparison
+        for item in retained:
+            if item.get('mode', 'short') == mode:
+                item['marked'] = item is candidate
+                item['new_record'] = item is candidate
+        candidate.update(marked_at=created_at, benchmark_at=created_at, benchmark_source='auto')
+    return retained
+
+
+def snapshot_history_entries(previous):
+    if not previous:
+        return []
+    history = previous.get('history', [{
+        'created_at': previous['created_at'], 'mode': previous['mode'],
+        'Summary': previous['Summary'], 'metadata': previous.get('metadata', {}),
+    }])
+    history = [dict(item) for item in history]
+    for item in history:
+        if item['created_at'] == previous['created_at']:
+            item.setdefault('Records', previous['Records'])
+            if previous.get('bars_file'):
+                item.setdefault('bars_file', previous['bars_file'])
+            elif previous.get('version') == 1:
+                for key in ('KBars_long', 'KBars_short'):
+                    item.setdefault(key, previous.get(key, {}))
+    return history
+
+
+def snapshot_identity(path):
+    path = Path(path).resolve()
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
+def project_snapshot(current, previous, history_limit):
+    current = {key: current[key] for key in ('created_at', 'mode', 'Summary', 'Records', 'metadata', 'bars_file')}
+    history = snapshot_history(current, snapshot_history_entries(previous), history_limit)
+    payload = {**current, 'version': 2, 'history': history, 'history_limit': history_limit,
+               'history_storage': 'per_mode', 'history_mark_scope': 'per_mode', 'marked': bool(history[0].get('marked'))}
+    if history[0].get('marked_at'):
+        payload['marked_at'] = history[0]['marked_at']
+    return payload
+
+
+@serialized_snapshot_write
+def save_snapshot(backtester, results, path=DEFAULT_SNAPSHOT, mode='short', metadata=None, bars_key=None, history_limit=5, *, created_at=None, receipt=None):
     """Persist only results and feature frames, never the strategy/account object."""
     if not isinstance(history_limit, int) or isinstance(history_limit, bool) or not 1 <= history_limit <= 100:
         raise ValueError('history_limit must be an integer between 1 and 100')
     if mode not in ('short', 'long'):
         raise ValueError('mode must be short or long')
-    payload = {
-        'version': 2, 'created_at': datetime.now(timezone.utc).isoformat(),
-        'mode': mode, 'Summary': results['Summary'], 'Records': results['Records'], 'history_limit': history_limit,
-    }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Retain the requested history; large feature frames are shared by reference.
-    history = []
-    previous = {}
-    if path.is_file():
-        previous = load_snapshot(path, include_bars=False)
-        history = previous.get('history', [{
-            'created_at': previous['created_at'], 'mode': previous['mode'],
-            'Summary': previous['Summary'], 'metadata': previous.get('metadata', {})}])
-        history = [dict(item) for item in history]
-        for item in history:
-            if item['created_at'] == previous['created_at']:
-                item.setdefault('Records', previous['Records'])
-                if previous.get('bars_file'):
-                    item.setdefault('bars_file', previous['bars_file'])
-                elif previous.get('version') == 1:
-                    for key in ('KBars_long', 'KBars_short'):
-                        item.setdefault(key, previous.get(key, {}))
-    payload['metadata'] = dict(metadata or {})
+    before = snapshot_identity(path)
+    previous = load_snapshot(path, include_bars=False) if before else {}
+    metadata = dict(metadata or {})
     if isinstance(results.get('PositionMetadata'), dict):
-        payload['metadata']['positions'] = results['PositionMetadata']
-    candidates = [{'created_at': payload['created_at'], 'mode': mode,
-                           'Summary': dict(results['Summary']), 'Records': results['Records'],
-                           'metadata': payload['metadata']}, *history]
-    payload['history'] = []
-    counts = {'short': 0, 'long': 0}
-    for item in candidates:
-        item_mode = item.get('mode', 'short')
-        if item_mode in counts and counts[item_mode] < history_limit:
-            payload['history'].append(item)
-            counts[item_mode] += 1
-    payload['history_storage'] = 'per_mode'
-    payload['history_mark_scope'] = 'per_mode'
-    # Manual and automatic designations share the same comparison baseline.
-    # Compare before retention so pruning cannot silently lower that baseline.
-    previous_record = record_baseline([item for item in history if item.get('mode', 'short') == mode])
-    if meets_benchmark(payload['Summary'], previous_record):
-        if previous_record is not None:
-            comparison = {key: previous_record[key] for key in ('created_at', 'mode', 'Summary') if key in previous_record}
-            comparison['Summary'] = dict(previous_record.get('Summary', {}))
-            previous_records = previous_record.get('Records')
-            if isinstance(previous_records, pd.DataFrame):
-                columns = [key for key in ('entry_price', 'exit_price', 'drawdown', 'close_Time') if key in previous_records]
-                comparison['Records'] = previous_records[columns].copy()
-            # Keep only the prior record's summary/risk inputs, without nesting
-            # its own lineage or retaining its large KBar feature snapshot.
-            payload['history'][0]['previous_record'] = comparison
-        for item in payload['history']:
-            if item.get('mode', 'short') == mode:
-                item['marked'] = item['created_at'] == payload['created_at']
-                item['new_record'] = item['created_at'] == payload['created_at']
-        payload['history'][0]['marked_at'] = payload['created_at']
-        payload['history'][0]['benchmark_at'] = payload['created_at']
-        payload['history'][0]['benchmark_source'] = 'auto'
-        payload['marked_at'] = payload['created_at']
-    payload['marked'] = bool(payload['history'][0].get('marked'))
+        metadata['positions'] = results['PositionMetadata']
     bars_key = bars_key or uuid.uuid4().hex
     if not bars_key.isalnum():
         raise ValueError('Invalid bars cache key')
     bars_path = path.parent / (path.stem+'.kbars') / (bars_key+'.pkl')
     if not bars_path.is_file():
         _atomic_pickle({'KBars_long': backtester.KBars_long, 'KBars_short': backtester.KBars_short}, bars_path)
-    payload['bars_file'] = str(bars_path.relative_to(path.parent))
-    payload['history'][0]['bars_file'] = payload['bars_file']
+    current = {'created_at': created_at or datetime.now(timezone.utc).isoformat(), 'mode': mode,
+               'Summary': dict(results['Summary']), 'Records': results['Records'], 'metadata': metadata,
+               'bars_file': str(bars_path.relative_to(path.parent))}
+    payload = project_snapshot(current, previous, history_limit)
     _atomic_pickle(payload, path)
+    if receipt is not None:
+        receipt.update(before=before, after=snapshot_identity(path))
     # Only prune feature files no longer referenced by any of the retained runs.
     retained = {item.get('bars_file') for item in payload['history']}
-    old_references = {previous.get('bars_file'), *(item.get('bars_file') for item in history)}
+    old_references = {previous.get('bars_file'), *(item.get('bars_file') for item in snapshot_history_entries(previous))}
     for old_reference in old_references - retained - {None}:
         old_path = (path.parent / old_reference).resolve()
         if old_path.parent == bars_path.parent.resolve():
@@ -138,6 +193,7 @@ def history_cards_for_mode(payload, mode, limit=None):
     return [{**item, 'display_new_record': item is record} for item in ordered]
 
 
+@serialized_snapshot_write
 def delete_history(path, created_at):
     """Remove one local result atomically; preserve bars referenced by other runs."""
     path = Path(path)
@@ -150,6 +206,7 @@ def delete_history(path, created_at):
     return True
 
 
+@serialized_snapshot_write
 def clear_history_except_best(path, mode):
     """Prune one mode atomically, retaining its designated Benchmark."""
     if mode not in ('short', 'long'):
@@ -208,6 +265,7 @@ def _retain_history(path, payload, history, remaining):
     return True
 
 
+@serialized_snapshot_write
 def set_history_record(path, created_at):
     """Designate one comparison record per mode, independent of the bookmark."""
     path = Path(path)
@@ -236,6 +294,7 @@ def set_history_record(path, created_at):
     return True
 
 
+@serialized_snapshot_write
 def set_history_mark(path, created_at, marked):
     """Persist one bookmark per mode without changing result ordering."""
     if not isinstance(marked, bool):

@@ -37,6 +37,17 @@ def widget(page, kind, label):
 
 
 class NavigationChecks(unittest.TestCase):
+    def test_entry_duration_median_supports_legacy_records(self):
+        from result_statistics import reason_statistics
+        records = pd.DataFrame({'open_reason': ['建倉 - c1', '建倉 - c1', '加碼 - c1', '加碼 - c1'],
+                                'close_reason': ['停利']*4, 'profit': [1, -1, 0, 2],
+                                'duration': [10, None, 0, -1], 'open_Time': ['2026-01-01 09:00']*4,
+                                'close_Time': ['2026-01-01 10:00', '2026-01-01 09:30',
+                                               '2026-01-01 09:02', '2026-01-01 08:00']})
+        entry = reason_statistics(records, 'open_reason').set_index('open_reason')
+        self.assertEqual(entry.median_duration.to_dict(), {'建倉 - c1': 20., '加碼 - c1': 0.})
+        self.assertNotIn('median_duration', reason_statistics(records, 'close_reason'))
+
     def test_reason_table_defaults_to_numeric_condition_order(self):
         page = self.app("""
 import pandas as pd

@@ -48,7 +48,10 @@ def cached_performance_specs(token, appearance, _records, _prices, color_scheme=
 @st.cache_data(max_entries=20, show_spinner=False)
 def cached_daily_catalog(filename, modified, size, mode, _loader, revision=None):
     """Load a large feature batch once, retain only its small daily-price view."""
-    scales = _loader(filename, modified, size).get('KBars_'+mode, {})
+    return daily_catalog(_loader(filename, modified, size).get('KBars_'+mode, {}))
+
+
+def daily_catalog(scales):
     scale = next(iter(scales), None)
     bars = scales.get(scale)
     if bars is None:

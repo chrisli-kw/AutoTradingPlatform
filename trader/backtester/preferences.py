@@ -13,24 +13,32 @@ from theme_options import COLOR_SCHEMES, UI_STYLES, normalize_profile
 PREFERENCES_PATH = ROOT/'runtime'/'backtester'/'preferences.json'
 FILTERS_PATH = ROOT/'runtime'/'backtester'/'filter_preferences.json'
 _LOCK = RLock()
-PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'positions', 'position_distribution', 'equity',
+DURATION_PANELS = ('duration_all', 'duration_reason')
+PERFORMANCE_PANELS = ('price', 'balance', 'drawdown', 'positions', 'position_distribution', *DURATION_PANELS, 'equity',
                       'returns', 'distribution', 'monthly', 'yearly')
 
 
 def upgrade_performance_order(order):
     if not isinstance(order, list) or not all(isinstance(item, str) for item in order):
         return None
-    old = set(PERFORMANCE_PANELS) - {'position_distribution'}
+    legacy = set(PERFORMANCE_PANELS) - set(DURATION_PANELS)
+    old = legacy - {'position_distribution'}
     keys = set(order)
     if len(keys) != len(order):
         return None
     order = list(order)
+    if keys == set(PERFORMANCE_PANELS) | {'duration_profit'}:
+        order.remove('duration_profit')
+        return order
     if keys == old - {'positions', 'equity'}:
         after = order.index('drawdown') + 1
         order[after:after] = ['positions', 'equity']
         keys = set(order)
     if keys == old:
         order.insert(order.index('positions') + 1, 'position_distribution')
+    if set(order) == legacy:
+        after = order.index('position_distribution') + 1
+        order[after:after] = DURATION_PANELS
     return order if set(order) == set(PERFORMANCE_PANELS) else None
 
 

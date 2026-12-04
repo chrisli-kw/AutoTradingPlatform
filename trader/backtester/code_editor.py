@@ -9,7 +9,7 @@ _editor = components.declare_component('backtest_strategy_editor', path=Path(__f
 
 
 def strategy_editor(name, source, revision, key, appearance=None, identity=None, saved_source=None, reset_token='',
-                    *, formula=False):
+                    *, formula=False, execution_mode=None):
     scale = ui_scale()
     colors = palette(appearance or 'light')
     editor_palette = {'bg': colors['surface'], 'panel': colors['soft'], 'fg': colors['foreground'],
@@ -17,7 +17,7 @@ def strategy_editor(name, source, revision, key, appearance=None, identity=None,
     style = st.session_state.get('studio_ui_style', 'floating')
     editor_palette.update({key: scale_css(value, scale) for key, value in geometry(style, st.session_state.get('studio_roundness', 50)).items()})
     result = _editor(code=source, revision=revision, label=name, height=round((160 if formula else 500)*scale),
-                     formula=formula, ui_scale=scale, key=key,
+                     formula=formula, execution_mode=execution_mode, ui_scale=scale, key=key,
                      font_size=st.session_state.get('studio_profile', {}).get('editor_font', 15),
                      appearance=appearance, ui_style=style, editor_palette=editor_palette if appearance else None,
                      editor_id=identity or key, saved_source=source if saved_source is None else saved_source, reset_token=reset_token, default=None)

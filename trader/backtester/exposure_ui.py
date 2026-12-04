@@ -9,7 +9,7 @@ import streamlit as st
 from exposure import daily_exposure, equity_at_marks, label_sessions, local_times, session_prices
 from filters import remembered_value, remembered_widget
 from ui import dataframe, palette, style_figure
-from viewer_cache import file_identity, read_bars, run_analysis
+from viewer_cache import file_identity, live_market, read_bars, run_analysis
 
 
 EXPOSURE_HELP = (
@@ -35,6 +35,9 @@ def sessions_from_scales(scales, scale):
 def load_sessions(data):
     metadata = data.get('metadata', {}).get('positions') or {}
     scale = metadata.get('primary_scale')
+    market = live_market(data.get('_snapshot_path'), data)
+    if 'sessions' in market:
+        return market['sessions']
     if data.get('bars_file') and data.get('_snapshot_path'):
         path = (Path(data['_snapshot_path']).parent / data['bars_file']).resolve()
         return market_sessions(file_identity(path), data['mode'], scale)

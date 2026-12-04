@@ -2,30 +2,41 @@
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import math
 
 from chart_controls import chart_controls
 from chart_disclosure import ChartDisclosure
 from data import format_candle_hover
 from filters import remembered_widget
 from preferences import load_performance_order, save_performance_order, upgrade_performance_order
-from result_statistics import prepare_records, daily_performance
+from result_statistics import prepare_records, daily_performance, holding_minutes
 from ui import pad_xaxes, palette, style_figure
 from theme_options import ui_scale, UI_SCALE
-from viewer_cache import file_identity, read_bars, run_analysis
+from viewer_cache import file_identity, live_market, read_bars, run_analysis
 from pathlib import Path
 
 LABELS = dict(price='日 K 與均線', balance='累積損益', drawdown='每日回撤（百分點）',
               returns='每日標準化損益（%）', distribution='交易損益分布', monthly='每月損益', yearly='每年損益',
-              positions='每日持倉量', position_distribution='全期間持倉口數分布', equity='成本情境與逐日權益')
+              positions='每日持倉量', position_distribution='全期間持倉口數分布', equity='成本情境與逐日權益',
+              duration_all='持倉期間分布',
+              duration_reason='依進場條件統計持倉期間')
 TIMELINES = {'price', 'balance', 'drawdown', 'returns', 'positions', 'equity'}
 PERFORMANCE_LAYOUT_VERSION = 3
 HOLDINGS = {'positions', 'position_distribution', 'equity'}
 RECORD_CHARTS = {'balance', 'drawdown', 'returns', 'distribution', 'monthly', 'yearly'}
+DURATION_STATISTICS = {'中位數': 'median', '平均數': 'mean', '最小值': 'min', '最大值': 'max'}
+DURATION_DISTRIBUTIONS = {'duration_all': '全部交易', 'duration_profit': '獲利／虧損交易'}
+DURATION_HELP = '持倉期間為每筆成交明細從進場到出場的經過分鐘，包含休市時間。'
+PANEL_HELP = {
+    'position_distribution': '左圖顯示各口數的日數，右圖累計持倉不超過各口數的日數。0 口也納入統計。百分比以該商品的全期間交易日數為分母。',
+    'duration_all': DURATION_HELP+'左圖為全部交易，右圖比較獲利與虧損。損益為零的交易計入左圖。',
+    'duration_reason': DURATION_HELP+'依所選的建倉／加碼和獲利／虧損分組，損益為零不計入。',
+}
 
 
-def _style(figure, appearance, color_scheme, height, colors=None, scale=UI_SCALE):
+def _style(figure, appearance, color_scheme, height, colors=None, scale=UI_SCALE, *, bottom=35):
     # Keep the data area tall while separating the modebar from the top axis.
-    figure.update_layout(height=height+46, margin=dict(l=55, r=35, t=64, b=35), hovermode='x unified')
+    figure.update_layout(height=height+46, margin=dict(l=55, r=35, t=64, b=bottom), hovermode='x unified')
     figure.update_xaxes(rangeslider_visible=False)
     return style_figure(figure, appearance, color_scheme=color_scheme, colors=colors, scale=scale).to_dict()
 
@@ -66,6 +77,52 @@ def benchmark_panels(panels, reference, colors):
     return overlays
 
 
+def duration_panel(key, records, minutes, statistic, appearance, color_scheme, colors, scale, *, add=False, loss=False):
+    valid = minutes.notna()
+    if not valid.any():
+        return None
+    figure = go.Figure()
+    if key == 'duration_reason':
+        if 'open_reason' not in records:
+            return None
+        reasons = records['open_reason'].astype('string').str.strip()
+        profit = pd.to_numeric(records['profit'], errors='coerce')
+        matches = valid & reasons.str.startswith('加碼' if add else '建倉', na=False)
+        matches &= profit.lt(0) if loss else profit.gt(0)
+        if not matches.any():
+            return None
+        grouped = minutes[matches].groupby(reasons[matches]).agg(DURATION_STATISTICS[statistic])
+        summary = grouped.rename('minutes').reset_index()
+        summary['condition'] = summary.open_reason.astype(str).str.extract(r'c(\d+)\s*$', expand=False).astype('Int64')
+        summary = summary.sort_values(['condition', 'open_reason'])
+        figure.add_bar(x=summary.open_reason, y=summary.minutes, marker_color=colors['accent'],
+                       hovertemplate='%{x}<br>'+statistic+' %{y:,.5~f} 分鐘<extra></extra>')
+        figure.update_layout(xaxis=dict(title='進場條件', automargin=True, tickangle=-35),
+                             yaxis=dict(title='持倉期間（分鐘）', automargin=True))
+    else:
+        if key == 'duration_all':
+            groups = [('全部交易', minutes[valid], colors['accent'])]
+        else:
+            profit = pd.to_numeric(records['profit'], errors='coerce')
+            groups = [('獲利', minutes[valid & profit.gt(0)], colors['up']),
+                      ('虧損', minutes[valid & profit.lt(0)], colors['down'])]
+        ranges = [(group.min(), group.max()) for _, group, _ in groups if not group.empty]
+        if not ranges:
+            return None
+        smallest, largest = min(low for low, _ in ranges), max(high for _, high in ranges)
+        size = max(1, math.ceil((largest-smallest)/40))
+        bins = dict(start=math.floor(smallest/size)*size, end=(math.floor(largest/size)+1)*size, size=size)
+        for name, group, color in groups:
+            figure.add_histogram(x=group, name=name, xbins=bins, opacity=.68,
+                                 marker_color=color, hovertemplate='%{x}<br>%{y:,.0f} 筆<extra>%{fullData.name}</extra>')
+        figure.update_layout(barmode='overlay', title=dict(text=DURATION_DISTRIBUTIONS[key], x=.5, xanchor='center'),
+                             legend=dict(orientation='h', x=.5, xanchor='center', y=-.25, yanchor='top'),
+                             xaxis=dict(title='持倉期間（分鐘）', automargin=True),
+                             yaxis=dict(title='交易筆數', automargin=True))
+    return _style(figure, appearance, color_scheme, 330, colors, scale,
+                  bottom=84 if key in DURATION_DISTRIBUTIONS else 35)
+
+
 @st.cache_data(max_entries=20, show_spinner=False)
 def price_panel(token, appearance, color_scheme, _prices, layout_version=PERFORMANCE_LAYOUT_VERSION, colors=None, scale=UI_SCALE):
     prices = _prices
@@ -86,6 +143,9 @@ def render_performance(records, data):
         return
     baseline = data.get('_benchmark')
     disclosure = ChartDisclosure('performance')
+    if 'duration_profit' in disclosure.opened:
+        disclosure.opened.remove('duration_profit')
+        disclosure.set_open(('duration_all',), True)
     with st.container(key='performance_switches'):
         compare_slot, bulk_slot = st.columns(2, vertical_alignment='center')
         compare = remembered_widget(compare_slot.toggle, '與 Benchmark 疊圖', key='performance_compare_benchmark',
@@ -102,6 +162,45 @@ def render_performance(records, data):
     st.session_state['performance_order'] = upgrade_performance_order(st.session_state.get('performance_order')) or load_performance_order()
     order = st.session_state['performance_order']
     opened = disclosure.opened
+
+    def apply_reorder(event, key):
+        source = 'performance_'+key
+        handled = st.session_state.setdefault('_chart_reorder_events', {})
+        if (not isinstance(event, dict) or event.get('action') != 'reorder' or event.get('source') != source
+                or not event.get('id') or event['id'] == handled.get(source)):
+            return
+        handled[source] = event['id']
+        target = str(event.get('target', '')).removeprefix('performance_')
+        if target in order and target != key:
+            updated = [item for item in order if item != key]
+            position = updated.index(target)+(0 if event.get('before') else 1)
+            updated.insert(position, key)
+            try:
+                save_performance_order(updated)
+            except OSError as error:
+                st.error(f'圖表順序未儲存：{error}')
+            else:
+                st.session_state['performance_order'] = updated
+                st.rerun()
+
+    def duration_figure(key, statistic=None, add=False, loss=False):
+        minutes = run_analysis(data, 'holding-minutes', lambda: holding_minutes(records))
+        return run_analysis(data, ('duration-panel', key, statistic, add, loss, style_key),
+                            lambda: duration_panel(key, records, minutes, statistic, appearance, color_scheme,
+                                                   colors, scale, add=add, loss=loss))
+
+    def render_duration_distributions():
+        for column, key in zip(st.columns(2, gap='small'), DURATION_DISTRIBUTIONS):
+            slot = column.container(key='performance_duration_profit') if key == 'duration_profit' else column
+            with slot:
+                figure = duration_figure(key)
+                if figure is None:
+                    st.caption(f'{DURATION_DISTRIBUTIONS[key]}沒有可繪製的持倉期間資料。')
+                else:
+                    st.plotly_chart(figure, theme=None, use_container_width=True, key='performance-chart-'+key)
+                    if key == 'duration_profit':
+                        chart_controls('performance_duration_profit', str(token), allow_expand=False)
+
     daily = (run_analysis(data, 'daily-performance', lambda: daily_performance(records))
              if opened.intersection(('balance', 'drawdown', 'returns')) and not records.empty else None)
     reference = None
@@ -120,9 +219,7 @@ def render_performance(records, data):
                     exposure = add_exposure_panels(data, baseline, appearance, opened, controls, settings)
         container_key = 'performance_'+key
         with st.container(key=container_key, border=True):
-            if not disclosure.heading(key, LABELS[key], help=(
-                '左圖顯示各口數的日數，右圖累計持倉不超過各口數的日數。0 口也納入統計。百分比以該商品的全期間交易日數為分母。'
-                if key == 'position_distribution' else None)):
+            if not disclosure.heading(key, LABELS[key], help=PANEL_HELP.get(key)):
                 continue
             if key in RECORD_CHARTS and not records.empty:
                 panel_key = ('record-panel', key, style_key)
@@ -133,13 +230,24 @@ def render_performance(records, data):
                                           lambda: benchmark_panels({key: figure}, reference, colors)[key])
             elif key == 'price':
                 figure = render_daily_price(data, appearance, color_scheme, colors, scale)
+            elif key == 'duration_all':
+                figure = render_duration_distributions
+            elif key == 'duration_reason':
+                with st.container(key='duration_reason_controls'):
+                    value_column, entry_column, outcome_column = st.columns([2, 1, 1], vertical_alignment='bottom')
+                statistic = remembered_widget(value_column.selectbox, '持倉期間統計值', list(DURATION_STATISTICS),
+                                              key='performance_duration_statistic')
+                add = remembered_widget(entry_column.toggle, '建倉／加碼（開啟選加碼）', key='duration_reason_add')
+                loss = remembered_widget(outcome_column.toggle, '獲利／虧損（開啟選虧損）', key='duration_reason_loss')
+                figure = duration_figure(key, statistic, add, loss)
             else:
                 if key in HOLDINGS and exposure is None:
                     controls = st.container(key='performance_exposure_controls')
                     exposure = add_exposure_panels(data, baseline, appearance, opened, controls, None)
                 figure = (exposure or {}).get(key)
             if figure is None:
-                st.caption('此紀錄沒有對應的圖表資料。')
+                st.caption('此紀錄沒有符合所選進場類型與損益結果的交易。' if key == 'duration_reason'
+                           else '此紀錄沒有對應的圖表資料。')
                 continue
             if callable(figure):
                 figure()
@@ -149,29 +257,20 @@ def render_performance(records, data):
                                    paired_hover=key == 'position_distribution',
                                    allow_expand=False,
                                    reorder_keys=['performance_'+item for item in order])
-            handled = st.session_state.setdefault('_chart_reorder_events', {})
-            if (isinstance(event, dict) and event.get('action') == 'reorder' and event.get('source') == container_key
-                    and event.get('id') and event['id'] != handled.get(container_key)):
-                handled[container_key] = event['id']
-                target = str(event.get('target', '')).removeprefix('performance_')
-                if target in order and target != key:
-                    updated = [item for item in st.session_state['performance_order'] if item != key]
-                    position = updated.index(target)+(0 if event.get('before') else 1)
-                    updated.insert(position, key)
-                    try:
-                        save_performance_order(updated)
-                    except OSError as error:
-                        st.error(f'圖表順序未儲存：{error}')
-                    else:
-                        st.session_state['performance_order'] = updated
-                        st.rerun()
+            apply_reorder(event, key)
 
 
 def render_daily_price(data, appearance, color_scheme, colors, ui_size):
     from analytics import cached_daily_catalog, cached_daily_prices
+    market = live_market(data.get('_snapshot_path'), data)
     if data.get('bars_file'):
-        identity = file_identity(Path(data['_snapshot_path']).parent / data['bars_file'])
-        catalog = cached_daily_catalog(*identity[:3], data['mode'], lambda *_: read_bars(*identity), revision=identity[3])
+        bars_path = Path(data['_snapshot_path']).parent / data['bars_file']
+        if 'catalog' in market:
+            catalog = market['catalog']
+            identity = (str(bars_path.resolve()),)
+        else:
+            identity = file_identity(bars_path)
+            catalog = cached_daily_catalog(*identity[:3], data['mode'], lambda *_: read_bars(*identity), revision=identity[3])
         names = catalog['names']
         name = remembered_widget(st.selectbox, '績效總覽價格商品', names, key='performance_price_product') if len(names) > 1 else None
         prices = catalog['prices'].get(name, pd.DataFrame())
