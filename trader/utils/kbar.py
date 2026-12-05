@@ -79,7 +79,10 @@ class KBarTool(TechnicalSignals):
     def _apply_feature_by_scale(self, df: pd.DataFrame, scale: str):
         for conf in StrategyList.Config.values():
             if scale in getattr(conf, 'kbarScales', []):
-                df = conf.add_features(df)
+                if getattr(conf, '_research_scale_aware', False):
+                    df = conf.add_features(df, scale=scale)
+                else:
+                    df = conf.add_features(df)
         return df
 
     def add_KDay_feature(self, df: pd.DataFrame):

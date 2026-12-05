@@ -145,17 +145,20 @@ def quantile_report(samples, bins=5):
         勝率_pct=('net_pct', lambda v: 100*v.gt(0).mean())).reset_index()
 
 
-def conditional_returns(bars, field, mask, conditions, match, horizons, end, side=1, cost_bps=0.):
+def conditional_returns(bars, field, mask, conditions, match, horizons, end, side=1, cost_bps=0., *, matches=None, forward=None):
     """Filter signal rows, never the timeline used to count forward bars."""
     from filters import apply_filters
-    selected = apply_filters(bars, conditions, match) if conditions else bars
-    matches = np.asarray(mask, dtype=bool) & bars.index.isin(selected.index)
+    if matches is None:
+        selected = apply_filters(bars, conditions, match) if conditions else bars
+        matches = bars.index.isin(selected.index)
+    matches = np.asarray(mask, dtype=bool) & matches
     rows, details = [], []
-    work = bars.copy(deep=False)
-    work['_condition_signal_'] = 1.
+    if forward is None:
+        work = bars.assign(_condition_signal_=1.)
+        def forward(horizon):
+            return forward_samples(work, '_condition_signal_', horizon, mask, end, side, cost_bps)
     for horizon in horizons:
-        samples = forward_samples(work, '_condition_signal_', horizon, mask, end, side, cost_bps)
-        samples['feature'] = bars.loc[samples.index, field]
+        samples = forward(horizon).assign(feature=lambda result: bars.loc[result.index, field])
         hit = samples.loc[samples.index.isin(bars.index[matches])]
         for label, group in [('母體基準', samples), ('符合組合條件', hit)]:
             values = group.net_pct
@@ -170,16 +173,18 @@ def conditional_returns(bars, field, mask, conditions, match, horizons, end, sid
     return pd.DataFrame(rows), pd.concat(details, ignore_index=True) if details else pd.DataFrame(), matches
 
 
+def period_labels(times, period):
+    if period == 'session':
+        minute = times.dt.hour*60+times.dt.minute
+        return '時段', np.where(minute.between(8*60+45, 13*60+45), '08:45–13:45', '其餘時段')
+    return '期間', times.dt.to_period('Y' if period == 'year' else 'M').astype(str)
+
+
 def time_stability(bars, field, mask, period='month'):
     frame = bars.loc[mask, ['Time', field]].copy()
     frame[field] = finite(frame[field])
-    if period == 'session':
-        minute = frame.Time.dt.hour*60+frame.Time.dt.minute
-        frame['時段'] = np.where(minute.between(8*60+45, 13*60+45), '08:45–13:45', '其餘時段')
-        key = '時段'
-    else:
-        key = '期間'
-        frame[key] = frame.Time.dt.to_period('Y' if period == 'year' else 'M').astype(str)
+    key, labels = period_labels(frame.Time, period)
+    frame[key] = labels
     return frame.groupby(key)[field].agg(樣本數='count', 平均='mean', 標準差='std',
         Q1=lambda v: v.quantile(.25), 中位數='median', Q3=lambda v: v.quantile(.75),
         P05=lambda v: v.quantile(.05), P95=lambda v: v.quantile(.95)).reset_index()
@@ -220,7 +225,29 @@ def excursions(bars, records):
         mae = min(0., (1-high/price if short else low/price-1)*100) if pd.notna(high if short else low) else np.nan
         rows.append({'交易編號': trade.get('交易編號', i), 'open_Time': opening, 'close_Time': closing,
                      '持倉分鐘': (closing-opening).total_seconds()/60, '完整K棒數': len(part),
-                     'MFE_pct': mfe, 'MAE_pct': mae, 'profit': trade.get('profit', np.nan)})
+                     'MFE_pct': mfe, 'MAE_pct': mae, 'profit': trade.get('profit', np.nan),
+                     **{key: trade[key] for key in ('name', 'trade_type', '_research_match') if key in trade}})
+    return pd.DataFrame(rows)
+
+
+def matched_excursions(report, minimum):
+    if report.empty or '_research_match' not in report or not report['_research_match'].any():
+        return pd.DataFrame()
+    complete = report.dropna(subset=['MAE_pct', 'MFE_pct'])
+    lengths = pd.cut(complete['持倉分鐘'], [-1, 30, 120, 480, 1440, np.inf])
+    keys = [complete[column] for column in ('name', 'trade_type') if column in complete]
+    rows = []
+    for group, part in complete.groupby([*keys, lengths], observed=True, dropna=False):
+        hit, base = (part.loc[part['_research_match'].eq(value)] for value in (True, False))
+        if hit.empty or len(base) < minimum:
+            continue
+        rows.append({'配對群': ' / '.join(map(str, group if isinstance(group, tuple) else (group,))),
+                     '條件筆數': len(hit), '基準筆數': len(base),
+                     '條件 MAE 中位數': hit.MAE_pct.median(), '基準 MAE 中位數': base.MAE_pct.median(),
+                     '條件 MFE 中位數': hit.MFE_pct.median(), '基準 MFE 中位數': base.MFE_pct.median(),
+                     'MAE 中位數改善': hit.MAE_pct.median()-base.MAE_pct.median(),
+                     'MAE 下尾改善': hit.MAE_pct.quantile(.25)-base.MAE_pct.quantile(.25),
+                     'MFE 中位數差': hit.MFE_pct.median()-base.MFE_pct.median()})
     return pd.DataFrame(rows)
 
 

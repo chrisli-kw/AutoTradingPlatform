@@ -37,6 +37,75 @@ def widget(page, kind, label):
 
 
 class NavigationChecks(unittest.TestCase):
+    def test_research_preview_confirmation_saves_configured_script(self):
+        from workspace import STRATEGY_CLASSES, read_workspace
+
+        script = self.folder/'strategy.py'
+        prefix = ''.join(f'class {name}:\n    value = 1\n\n' for name in STRATEGY_CLASSES[:-1])
+        original = prefix+"""class StrategyConfig:
+    Features = ['ATR']
+
+    @staticmethod
+    def add_features(df, scale='1T'):
+        return df
+"""
+        script.write_text(original, encoding='utf-8')
+        snapshot = self.folder/'research.pkl'
+        save_snapshot(SimpleNamespace(KBars_long={'1T': self.frame}, KBars_short={'1T': self.frame}),
+                      {'Summary': {}, 'Records': pd.DataFrame()}, snapshot, mode='short')
+        page = AppTest.from_file(str(Path(__file__).with_name('app.py')))
+        page.session_state['snapshot_path'] = str(snapshot)
+        page.session_state['workspace_path'] = str(script)
+        page.session_state['topic'] = '欄位研究'
+        def preview_and_save(previous_source):
+            widget(page, 'button', '套用區間並分析').click().run()
+            self.assertFalse(page.exception)
+            self.assertTrue(any(metric.label == '原始權重覆蓋' for metric in page.metric))
+            self.assertTrue(page.get('plotly_chart'))
+            with patch('research_ui.compute_batch', side_effect=AssertionError('switching tabs must reuse the batch')):
+                widget(page, 'radio', '分析結果分頁').set_value('欄位分布').run()
+                self.assertTrue(any(metric.label == '得分' for metric in page.metric))
+                widget(page, 'radio', '分析結果分頁').set_value('綜合評估結果').run()
+            widget(page, 'button', '加入交易策略').click().run()
+            self.assertEqual(script.read_text(encoding='utf-8'), previous_source)
+            editor = next(item for item in page.get('component_instance')
+                          if json.loads(item.proto.json_args).get('draft_preview'))
+            args = json.loads(editor.proto.json_args)
+            editor_state = json.dumps(dict(revision=args['revision'], value=args['code']))
+            # AppTest replays full runs; real dialog events rerun the dialog fragment.
+            widget(page, 'button', '加入交易策略').click()
+            states = page._tree.get_widget_states()
+            states.widgets.add(id=editor.proto.id, json_value=editor_state)
+            page._run(states)
+            widget(page, 'button', '確定加入並儲存策略腳本').click()
+            widget(page, 'button', '加入交易策略').click()
+            states = page._tree.get_widget_states()
+            states.widgets.add(id=editor.proto.id, json_value=editor_state)
+            page._run(states)
+            self.assertFalse(page.exception)
+            self.assertFalse(page.error)
+        with patch('workspace.ROOT', self.folder):
+            page.run()
+            widget(page, 'radio', '資料處理方式').set_value('自訂特徵／條件').run()
+            widget(page, 'text_area', '自訂共用函數（Python）').set_value(
+                'def twice(df: pd.DataFrame, column):\n    return df[column] * 2').run()
+            assignment = "df['atr_twice'] = twice(df, 'ATR')"
+            widget(page, 'text_area', '特徵指定式（Python）').set_value(assignment).run()
+            preview_and_save(original)
+            first_save = script.read_text(encoding='utf-8')
+            page.radio(key='topic').set_value('欄位研究').run()
+            widget(page, 'text_area', '自訂共用函數（Python）').set_value(
+                'def twice(df: pd.DataFrame, column):\n    return df[column] * 3').run()
+            preview_and_save(first_save)
+        self.assertEqual(page.session_state['topic'], '回測工作區與績效')
+        saved = script.read_text(encoding='utf-8')
+        self.assertTrue(saved.startswith(prefix))
+        self.assertIn(assignment, read_workspace(script)[3]['StrategyConfig'])
+        self.assertEqual(saved.count("Features += ['atr_twice']"), 1)
+        self.assertEqual(saved.count(assignment), 1)
+        self.assertIn('return df[column] * 3', saved)
+        self.assertNotIn('return df[column] * 2', saved)
+
     def test_entry_duration_median_supports_legacy_records(self):
         from result_statistics import reason_statistics
         records = pd.DataFrame({'open_reason': ['建倉 - c1', '建倉 - c1', '加碼 - c1', '加碼 - c1'],

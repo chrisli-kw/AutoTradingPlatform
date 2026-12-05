@@ -12,6 +12,7 @@
   editor.session.setFoldStyle('markbeginend');
   let revision = null, syncing = false, height = 500, chordUntil = 0;
   let formulaMode=false, formulaSubmitted=null, formulaFrameHeight=null, activeMode='short';
+  let draftPreview=false;
   let storageKey = null, persistQueued = false, resetToken='';
   let viewKey=null,lastVisibleView=null,pendingView=null,restoringView=false,changingFolds=false,lastFoldLevel=null;
   let persistTimer=0,cachedHash=null;
@@ -67,7 +68,7 @@
     queueHistory();
   }
   function saveHistory() {
-    if (syncing || restoringView || !storageKey) return;
+    if (draftPreview || syncing || restoringView || !storageKey) return;
     const manager=editor.session.getUndoManager();
     const view=captureView();
     const state={revision,resetToken,baseSource:window.__backtestEditorSavedCode,submittedFormula:formulaSubmitted,
@@ -137,13 +138,13 @@
     floating:()=>!!(document.fullscreenElement||overlayFrame||externalFloating),expand,scaleStyle,
     canReveal:()=>!syncing&&!restoringView});
   const message = (type, rest={}) => window.parent.postMessage({...(type.startsWith('streamlit:')?{isStreamlitMessage:true}:{}), type, ...rest}, '*');
-  const reportInteraction = () => {if(!formulaMode)message('backtester:editor-interaction');};
+  const reportInteraction = () => {if(!formulaMode&&!draftPreview)message('backtester:editor-interaction');};
   document.addEventListener('pointerdown', reportInteraction, true);
   editor.on('focus', reportInteraction);
   const publish = () => {
     if (!syncing && revision !== null) message('streamlit:setComponentValue', {
       value:{revision, value:editor.getValue()}, dataType:'json'});
-    message('backtester:dirty', {editor_id:storageKey, dirty:editor.getValue() !== window.__backtestEditorSavedCode});
+    if(!draftPreview)message('backtester:dirty', {editor_id:storageKey, dirty:editor.getValue() !== window.__backtestEditorSavedCode});
   };
   function applyFormula(){
     const value=editor.getValue(), hint=document.getElementById('hint');
@@ -385,7 +386,6 @@
     inline.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(isLong?'short':'long'));
     inline.title='切換回測資料集；目前為 '+mode;
     inline.style.background=isLong?'#35956b':'var(--modeoff,#536178)';
-    document.getElementById('inline-mode-thumb').style.transform=isLong?'translateX(16px)':'translateX(0)';
     document.getElementById('inline-mode-label').textContent=mode;
     if(!floating)return;
     const button=floating.querySelector('[data-editor-mode-switch]'),long=mode==='long';
@@ -439,6 +439,13 @@
     if (event.source !== window.parent || event.data.type !== 'streamlit:render') return;
     const {args, theme} = event.data;
     formulaMode=!!args.formula;
+    draftPreview=!!args.draft_preview;
+    editor.setReadOnly(draftPreview);
+    if(draftPreview){
+      for(const id of ['editor-tab-control','inline-mode-control','expand-top','expand','height-grip','hint']){
+        document.getElementById(id).style.display='none';
+      }
+    }
     if(formulaMode){
       document.body.classList.add('formula-editor');
       document.getElementById('shell').setAttribute('aria-label','手動條件算式編輯器');
@@ -452,7 +459,7 @@
     if(preferredHeight===null){try{preferredHeight=Number(parent.localStorage.getItem('backtester-height:'+args.editor_id)||parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}
     height = preferredHeight || args.height || 500;
     window.__backtestEditorSavedCode=args.saved_source ?? args.code ?? '';
-    if(!formulaMode)window.__backtestEditorId=args.editor_id;
+    if(!formulaMode&&!draftPreview)window.__backtestEditorId=args.editor_id;
     document.getElementById('label').textContent = args.label || 'Python';
     inlineTabs.querySelectorAll('button').forEach(button=>button.setAttribute('aria-selected',String(button.dataset.inlineEditorTab===args.label)));
     const dark = args.appearance ? args.appearance === 'oled'
@@ -547,6 +554,7 @@
     if(modifier&&(key==='enter'||key==='s')){
       event.preventDefault();event.stopImmediatePropagation();
       if(event.repeat)return;
+      if(draftPreview)return;
       if(formulaMode){applyFormula();return;}
       saveHistory();
       message('backtester:action',{action:key==='enter'?'run':'save'});return;

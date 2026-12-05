@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 * { box-sizing:border-box }
-body { margin:0; font:calc(14px * var(--scale,1.1)) system-ui,sans-serif; color:var(--foreground); background:var(--surface) }
+body { margin:0; font:calc(12px * var(--scale,1.265)) system-ui,"Microsoft JhengHei","Noto Sans TC",sans-serif; color:var(--foreground); background:var(--surface) }
 button,input,select { font:inherit; color:inherit }
-button,select,#hex { background:var(--surface); border:1px solid var(--border); border-radius:var(--button-radius); padding:.34em .66em }
+button,select,#hex,#scale-value { background:var(--surface); border:1px solid var(--border); border-radius:var(--button-radius); padding:.34em .66em }
 button { cursor:pointer }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-.layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:.75em; padding:3px }
+.layout { display:grid; grid-template-columns:minmax(0,39fr) minmax(0,61fr); gap:calc(12px * var(--scale,1.265)); padding:3px }
 .panel { min-width:0; border:1px solid var(--border); border-radius:var(--radius); padding:.8em }
 h2 { font-size:1.12em; margin:0 0 .65em }
 .modes { display:flex; gap:.35em; margin-bottom:.45em }
@@ -26,21 +26,25 @@ input[type=range] { display:block; width:100%; margin:.45em 0; accent-color:var(
 #hue { appearance:none; height:8px; border-radius:10px; background:linear-gradient(to right,red,#ff0,lime,cyan,blue,magenta,red); margin:.8em 0 }
 #hue::-webkit-slider-thumb { appearance:none; width:15px; height:15px; border-radius:50%; background:#fff; border:1px solid #555 }
 .hex-row,.actions,.sample-nav { display:flex; align-items:center; gap:.55em }
-#hex { width:100%; min-width:0; font-family:monospace }
+#hex { width:100%; min-width:0; font-family:monospace; text-align:center }
+#hex,#scale-value,.display select { height:calc(40px * var(--scale,1.265)); font-size:calc(12px * var(--scale,1.265)); line-height:1.4 }
 .sample { background:var(--background); border:1px solid var(--border); border-radius:var(--radius); padding:.7em }
 .sample-nav { justify-content:space-between; flex-wrap:wrap; margin-bottom:.6em }
 .sample-tab { padding:.35em .7em; background:var(--tint); border-radius:var(--button-radius) }
-.sample-input { color:var(--muted); background:var(--surface); padding:.35em .6em; border:1px solid var(--border); border-radius:var(--button-radius) }
+.sample-input { color:var(--muted); background:var(--surface); padding:.35em .6em; border:1px solid var(--border); border-radius:var(--button-radius); text-align:center }
 .plot { margin:.6em 0; width:100%; height:5em; display:block; background:var(--surface); color:var(--accent); border:1px solid var(--border); border-radius:var(--radius) }
 table { border-collapse:collapse; width:100%; background:var(--surface); font-variant-numeric:tabular-nums }
-th,td { text-align:left; padding:var(--row-pad) .5em; border-bottom:1px solid var(--border) }
+th,td { text-align:center; vertical-align:middle; padding:var(--row-pad) .5em; border-bottom:1px solid var(--border) }
 th { background:var(--tint) }
 .display { margin-top:.8em }
-.display label { display:grid; grid-template-columns:minmax(6.5em,auto) minmax(0,1fr) auto; gap:.5em; align-items:center; margin:.25em 0 }
-.display select { grid-column:2/-1; min-width:0 }
+.display>:is(.scale-row,label) { display:grid; grid-template-columns:minmax(6.5em,auto) minmax(0,1fr) auto; gap:.5em; align-items:center; margin:.25em 0 }
+.display select { grid-column:2/-1; min-width:0; text-align:center }
+.scale-entry { display:flex; align-items:center; gap:.3em }
+#scale-value { width:6em; min-width:0; text-align:center }
 .actions { justify-content:space-between; padding:.65em 3px 3px }
 #contrast { color:#251604; background:#ffe4b1; border-radius:6px; padding:.35em .55em; margin:.5em 0 0; font-size:.9em }
-@media(max-width:510px){ .layout { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:660px){ .layout { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:380px){ .display>.scale-row { grid-template-columns:minmax(0,1fr) auto } .scale-row>label { grid-column:1/-1 } }
 </style>
 </head>
 <body>
@@ -67,7 +71,7 @@ th { background:var(--tint) }
     </div>
     <div class="display">
       <h2>顯示設定</h2>
-      <label>介面縮放 <input type="range" id="scale" min="90" max="130" step="1"><output id="scale-value"></output></label>
+      <div class="scale-row"><label for="scale">介面縮放</label><input type="range" id="scale" min="75" max="125" step="0.1"><span class="scale-entry"><input id="scale-value" type="number" min="75" max="125" step="0.1" aria-label="手動輸入介面縮放百分比"><span aria-hidden="true">%</span></span></div>
       <label>表格密度 <select id="density"><option value="compact">緊湊</option><option value="standard">標準</option><option value="comfortable">寬鬆</option></select></label>
       <label>編輯器字級 <input type="range" id="editor_font" min="11" max="24" step="1"><output id="editor_font-value"></output></label>
       <pre id="code" style="margin:.45em 0 0;white-space:pre-wrap">strategy.run()</pre>

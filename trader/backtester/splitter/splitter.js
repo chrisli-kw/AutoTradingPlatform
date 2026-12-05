@@ -2,7 +2,7 @@
 (() => {
   // Initialize before the render message or the strategy/chart widgets arrive.
   const root=parent.document.documentElement;
-  for(const id of ['workspace','statistics','trades']){
+  for(const id of ['workspace','statistics','trades','research']){
     try{const saved=JSON.parse(parent.localStorage.getItem('backtester-panels-v2:'+id)||'{}');if(Number.isFinite(saved.ratio))root.style.setProperty('--studio-split-'+id,String(saved.ratio));}catch(_){}
   }
   root.dataset.studioSplitsReady='true';

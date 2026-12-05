@@ -14,7 +14,11 @@ COMPARISONS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
                ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
 
 
-def parse_expression(expression, columns):
+MATH_ARITY = {'min': (2, 12), 'max': (2, 12), 'sqrt': (1, 1), 'log': (1, 1),
+              'exp': (1, 1), 'rolling_zscore': (2, 2)}
+
+
+def parse_expression(expression, columns, functions=None):
     if len(expression) > 2000:
         raise ValueError('條件算式最多 2,000 個字元。')
     try:
@@ -24,8 +28,23 @@ def parse_expression(expression, columns):
     nodes = list(ast.walk(tree))
     if len(nodes) > 200:
         raise ValueError('條件算式太複雜，請縮短後再試。')
+    functions = MATH_ARITY if functions is None else functions
     allowed = (ast.Name, ast.Load, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Compare, ast.BoolOp,
-               ast.And, ast.Or, ast.Not, ast.UAdd, ast.USub, *ARITHMETIC, *COMPARISONS)
+               ast.Call, ast.And, ast.Or, ast.Not, ast.UAdd, ast.USub, *ARITHMETIC, *COMPARISONS)
+    callees = set()
+    for node in nodes:
+        if isinstance(node, ast.Call):
+            name = node.func.id if isinstance(node.func, ast.Name) else None
+            if name not in functions or node.keywords:
+                raise ValueError('算式只能呼叫已支援的函式，參數請依序輸入。')
+            minimum, maximum = functions[name]
+            if not minimum <= len(node.args) <= maximum:
+                raise ValueError(f'{name} 的參數數量不正確。')
+            if name == 'rolling_zscore':
+                window = node.args[1]
+                if not isinstance(window, ast.Constant) or type(window.value) is not int or window.value < 1:
+                    raise ValueError('rolling_zscore 的視窗須為正整數。')
+            callees.add(node.func)
     fields = {}
     exact = set(columns)
     folded = {}
@@ -39,7 +58,7 @@ def parse_expression(expression, columns):
             if type(value) not in (int, float, str, bool) or type(value) in (int, float) and (
                     abs(value) > 1e100 or not math.isfinite(value)):
                 raise ValueError('常數必須是有限數字、引號內文字或 True／False。')
-        if isinstance(node, ast.Name):
+        if isinstance(node, ast.Name) and node not in callees:
             name = node.id
             candidates = folded.get(name.casefold(), [])
             if name in exact:
@@ -51,6 +70,28 @@ def parse_expression(expression, columns):
             else:
                 raise ValueError(f'找不到唯一對應的欄位「{name}」。')
     return tree, fields
+
+
+def numeric_operation(name, *args):
+    """Apply the same numeric operations in research and exported strategy scripts."""
+    import numpy as np
+
+    with np.errstate(all='ignore'):
+        if name in ('min', 'max'):
+            result = args[0]
+            for value in args[1:]:
+                result = (np.minimum if name == 'min' else np.maximum)(result, value)
+        elif name == 'rolling_zscore':
+            values, window = args
+            history = values.shift(1).rolling(window, min_periods=window)
+            deviation = history.std(ddof=0)
+            result = (values - history.mean()) / deviation.where(deviation > 0)
+        else:
+            operation = {'sqrt': np.sqrt, 'log': np.log, 'exp': np.exp, 'Add': np.add,
+                         'Sub': np.subtract, 'Mult': np.multiply, 'Div': np.divide,
+                         'Mod': np.remainder, 'USub': np.negative, 'UAdd': np.positive}[name]
+            result = operation(*args)
+        return result.where(np.isfinite(result))
 
 
 def expression_mask(frame, parsed):
@@ -76,6 +117,11 @@ def expression_mask(frame, parsed):
             return frame[fields[node.id]]
         if isinstance(node, ast.Constant):
             return node.value
+        if isinstance(node, ast.Call):
+            args = [number(visit(arg)) for arg in node.args]
+            if node.func.id == 'rolling_zscore':
+                args[1] = node.args[1].value
+            return numeric_operation(node.func.id, *args)
         if isinstance(node, ast.BinOp):
             left, right = number(visit(node.left)), number(visit(node.right))
             with np.errstate(divide='ignore', invalid='ignore', over='ignore'):

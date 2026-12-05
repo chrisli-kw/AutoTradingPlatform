@@ -95,12 +95,16 @@ st.markdown(f'<span data-qa-runs="{st.session_state["_qa_runs"]}" hidden></span>
             controls=await cdp.evaluate('''(()=>{
               const start=document.querySelector('input[aria-label="起始時間"]'),end=document.querySelector('input[aria-label="結束時間"]'),
                 scope=Array.from(document.querySelectorAll('[data-testid=stSelectbox]')).find(e=>e.textContent.includes('統計母體')),
-                help=document.querySelector('[data-testid=stTooltipHoverTarget]:has(>svg)');
-              return {start:start.value,end:end.value,row:[start,end,scope].map(e=>e.getBoundingClientRect().bottom),
+                help=document.querySelector('[data-testid=stTooltipHoverTarget]:has(>svg)'),
+                boxes=[start,end].map(e=>e.closest('[data-testid=stTextInputRootElement]')).concat(scope.querySelector('[data-baseweb=select]>div')),
+                values=[start,end,scope.querySelector('[data-baseweb=select] div[value]')];
+              return {start:start.value,end:end.value,row:boxes.map(e=>e.getBoundingClientRect().bottom),
+                ratios:values.map((e,i)=>parseFloat(getComputedStyle(e).fontSize)/boxes[i].getBoundingClientRect().height),
                 help:help?getComputedStyle(help,'::after').content:'missing',dates:document.querySelectorAll('[data-testid=stDateInput],[data-testid=stTimeInput]').length};
             })()''')
             assert controls['dates']==0 and len(controls['start'])==19 and len(controls['end'])==19,controls
             assert max(controls['row'])-min(controls['row'])<3 and controls['help']=='"?"',controls
+            assert all(abs(ratio-.3)<.01 for ratio in controls['ratios']),controls
             await cdp.evaluate('(()=>{const picker=document.querySelector("[class*=st-key-datetime_study_] input[type=datetime-local]");picker.value="2026-01-01T09:12:34";picker.dispatchEvent(new Event("change",{bubbles:true}))})()')
             await cdp.wait_for('document.querySelector("input[aria-label=起始時間]").value==="2026/01/01 09:12:34"')
             await apply()

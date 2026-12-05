@@ -233,8 +233,8 @@ async def check_ui_presentation_memory(cdp):
 
 
 async def check_independent_kbar_panels(cdp, output):
-    await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-top_navigation label")).some(e=>e.textContent.trim()==="交易與 KBar 分析") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
-    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="交易與 KBar 分析").click()')
+    await cdp.wait_for('Array.from(document.querySelectorAll(".st-key-top_navigation label")).some(e=>e.textContent.trim()==="回測交易分析") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="回測交易分析").click()')
     root='document.querySelector(".st-key-kbar_panel")'
     price='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
     await cdp.wait_for('!!document.querySelector(".st-key-kbar_line_indicators [data-baseweb=select]") && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
@@ -394,7 +394,7 @@ async def check_background_save(cdp, snapshot):
                                     '.find(e=>e.textContent.trim()==='+json.dumps(label)+')')
             await cdp.wait_for('new URLSearchParams(location.search).get("view")==='+json.dumps(view))
 
-        await navigate('交易與 KBar 分析', 'trades')
+        await navigate('回測交易分析', 'trades')
         table = 'document.querySelector(".st-key-trade_panel iframe")?.contentDocument'
         rows = table+'?.querySelectorAll("tbody tr")'
         selected = table+'?.querySelectorAll("tbody tr[aria-selected=true]")'
@@ -464,7 +464,7 @@ async def check_result_preview(cdp, snapshot):
                   ' && document.querySelector(".stApp")?.getAttribute("data-test-script-state")!=="running"'
                   ' && !document.querySelector(".st-key-preview_metric_TotalProfit")')
     await cdp.wait_for(idle_ready)
-    for name, view in [('交易與 KBar 分析', 'trades'), ('回測工作區與績效', 'workspace')]:
+    for name, view in [('回測交易分析', 'trades'), ('回測工作區與績效', 'workspace')]:
         await cdp.click_element('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==='+json.dumps(name)+')')
         await cdp.wait_for('location.search.includes("view='+view+'") && '+idle_ready)
     await cdp.call('Page.reload')
@@ -798,7 +798,7 @@ async def check_formula_resize(cdp):
         await cdp.wait_for('!!('+expression+')')
         await cdp.click_element(expression)
 
-    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="交易與 KBar 分析")')
+    await cdp.click_element('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="回測交易分析")')
     await click_when_ready('Array.from(document.querySelectorAll(".st-key-kbar_view label")).find(e=>e.textContent.includes("欄位研究"))')
     await click_when_ready('Array.from(document.querySelectorAll(".st-key-kbar_panel .stSelectbox")).find(e=>e.textContent.includes("分析工具"))?.querySelector("[data-baseweb=select]")')
     await click_when_ready('Array.from(document.querySelectorAll("[role=option]")).find(e=>e.textContent.trim()==="多欄位條件與後續報酬")')
@@ -904,8 +904,9 @@ async def check_custom_appearance(cdp, output):
     await change('hex', '#eeddcc')
     await cdp.wait_for('getComputedStyle(document.documentElement).getPropertyValue("--studio-surface").trim()==="#eeddcc"')
     await cdp.wait_for('!!'+frame+'?.contentDocument.querySelector("[data-role=surface]")')
+    initial_scale = await cdp.evaluate('Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))')
     await change('scale', '120')
-    await cdp.wait_for('getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale").trim()==="1.2"')
+    await cdp.wait_for('Math.abs(Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))-'+str(initial_scale*1.2)+')<.00001')
     await cdp.wait_for('!!('+lookup+')("density")')
     await change('density', 'compact')
     await cdp.wait_for('('+lookup+')("density")?.value==="compact" && document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"')
@@ -1221,7 +1222,7 @@ async def check_indicator_persistence(cdp, output):
     graph='document.querySelector(".st-key-kbar_figure .js-plotly-plot")'
     async def selected():
         await cdp.wait_for(field+'?.textContent.includes("ATR") && Array.from(document.querySelectorAll(".st-key-kbar_panel .js-plotly-plot")).some(g=>g._fullData?.some(t=>t.name==="ATR"))')
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await cdp.wait_for(graph+'?._fullData?.length>=2')
     assert await cdp.evaluate('!'+graph+'._fullData.some(t=>t.name==="ATR")')
     assert await cdp.evaluate('(()=>{const g='+graph+';return g._fullData[0].xaxis===g._fullData[1].xaxis&&g._fullLayout.yaxis2.overlaying==="y"})()')
@@ -1244,7 +1245,7 @@ async def check_indicator_persistence(cdp, output):
     await selected()
     await navigate('回測工作區與績效')
     await cdp.wait_for('!!document.querySelector(".st-key-workspace_left")')
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await selected()
     await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
     await cdp.wait_for(table+'.querySelectorAll("tbody tr[aria-selected=true]").length===1')
@@ -1448,7 +1449,7 @@ async def check_trade_selection_persistence(cdp):
         await cdp.wait_for(graph+'?._fullData?.filter(t=>t.name.includes("進場")).length==='+str(len(rows)))
         assert await cdp.evaluate(profit+'==="476,501"')
 
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await cdp.wait_for('document.querySelectorAll("[data-history-card]").length===5')
     await cdp.evaluate('Array.from(document.querySelectorAll("[data-history-card]")).find(e=>e.textContent.startsWith("No. 03")).click()')
     await cdp.wait_for(profit+'==="476,501"')
@@ -1458,11 +1459,11 @@ async def check_trade_selection_persistence(cdp):
     await cdp.evaluate('(()=>{'+table+'.querySelector("tbody tr[data-row=\\"1\\"]").click();Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="回測工作區與績效").click();})()')
     await cdp.wait_for('new URLSearchParams(location.search).get("view")==="workspace"')
     await cdp.wait_for('!document.querySelector(".st-key-trade_panel")')
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await verify([1])
     for name in ['年度／月份與條件統計','回測工作區與績效']:
         await navigate(name)
-        await navigate('交易與 KBar 分析')
+        await navigate('回測交易分析')
         await verify([1])
     await cdp.evaluate('(()=>{const d='+table+';d.querySelector("tbody tr[data-row=\\"0\\"]").click();d.querySelector("tbody tr[data-row=\\"2\\"]").click();})()')
     await verify([0,1,2])
@@ -1536,7 +1537,7 @@ async def check_chart_settings(cdp):
         assert await cdp.evaluate('Array.from('+root+'.querySelectorAll("input[type=radio]:checked")).some(e=>e.closest("label").textContent.trim()==="近3個月")')
         await cdp.wait_for(control('stTextInput','條件值')+'?.querySelector("input").value==="2"')
 
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await cdp.wait_for(table+'.querySelectorAll("tbody tr").length>1')
     runs=await cdp.evaluate('Number(document.querySelector("[data-qa-runs]").dataset.qaRuns)')
     await cdp.evaluate(table+'.querySelectorAll("tbody tr")[1].click()')
@@ -1557,7 +1558,7 @@ async def check_chart_settings(cdp):
     await fill(control('stTextInput','條件值')+'.querySelector("input")','2')
     await assert_settings()
     await navigate('回測工作區與績效')
-    await navigate('交易與 KBar 分析')
+    await navigate('回測交易分析')
     await open_settings()
     await assert_settings()
     await cdp.evaluate('window.__chartReloadGuard=true')
@@ -1643,17 +1644,17 @@ async def check_settings_dialog(cdp, output):
         await cdp.click('.st-key-open_settings_dialog button')
         await cdp.wait_for('!!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
         box='document.querySelector("[role=dialog]:has(.st-key-settings_dialog_content)")'
-        await cdp.wait_for('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.width/innerWidth-.5)<.01&&Math.abs(r.height/innerHeight-.5)<.01})()')
-        assert await cdp.evaluate('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.x-innerWidth*.25)<3&&Math.abs(r.y-innerHeight*.25)<3})()')
+        await cdp.wait_for('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.width/innerWidth-.94)<.01&&Math.abs(r.height/innerHeight-.92)<.01})()')
+        assert await cdp.evaluate('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.x-innerWidth*.03)<3&&Math.abs(r.y-innerHeight*.04)<3})()')
         await cdp.wait_for('getComputedStyle('+box+').opacity==="1"')
         await cdp.wait_for('document.querySelectorAll("[data-settings-resize-edge]").length===8')
-        for edge, dx, dy in [('w', -35, 0), ('e', 35, 0), ('n', 0, -25), ('s', 0, 25), ('nw', -20, -20), ('ne', 20, -20), ('sw', -20, 20), ('se', 20, 20)]:
+        for edge, dx, dy in [('w', 35, 0), ('e', -35, 0), ('n', 0, 25), ('s', 0, -25), ('nw', 20, 20), ('ne', -20, 20), ('sw', 20, -20), ('se', -20, -20)]:
             before = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
             await cdp.resize_edge('[data-settings-resize-edge='+edge+']', dx, dy)
             after = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
-            assert after['width' if dx else 'height'] > before['width' if dx else 'height'] + 15, (edge, before, after)
+            assert after['width' if dx else 'height'] < before['width' if dx else 'height'] - 15, (edge, before, after)
             if len(edge)==2:
-                assert after['height'] > before['height']+15, (edge, before, after)
+                assert after['height'] < before['height']-15, (edge, before, after)
         before = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
         await cdp.resize_edge('[data-settings-move]', 25, 20)
         after = await cdp.evaluate(box+'.getBoundingClientRect().toJSON()')
@@ -1690,7 +1691,7 @@ async def check_settings_dialog(cdp, output):
     await cdp.wait_for('!!document.querySelector(".st-key-open_settings_dialog button")')
     await cdp.click('.st-key-open_settings_dialog button')
     await cdp.wait_for('document.querySelector(".st-key-history_limit_draft input")?.value==="50"')
-    print('Settings dialog: centered 50%, four-edge/four-corner resizing, title dragging; light/OLED, Escape and persistence passed')
+    print('Settings dialog: centered viewport layout, four-edge/four-corner resizing, title dragging; light/OLED, Escape and persistence passed')
 
 
 async def check_performance_panels(cdp, output):
@@ -1759,7 +1760,7 @@ async def check_performance_panels(cdp, output):
     screenshot=await cdp.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
     (output/'performance-rounded-oled.png').write_bytes(base64.b64decode(screenshot['data']))
     print('OLED chart frame: rounded clipping and pointer-transparent border overlay passed:',rounded)
-    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="交易與 KBar 分析").click()')
+    await cdp.evaluate('Array.from(document.querySelectorAll(".st-key-top_navigation label")).find(e=>e.textContent.trim()==="回測交易分析").click()')
     await cdp.wait_for('!!document.querySelector(".st-key-kbar_figure [data-chart-reorder]")')
     assert await cdp.evaluate('!document.querySelector(".st-key-kbar_panel [data-chart-expand]")')
     print('Performance panels: repeated physical drag reorder, single controls per chart, hover icons, saved order, linked dates and fullscreen/Escape passed')
@@ -2059,7 +2060,7 @@ async def check_floating_progress(cdp):
     sizes=await cdp.evaluate('(()=>{const d='+frame+'.contentDocument,ids=["inline-mode-switch","fold-level","expand-top"],theme=document.querySelector(".st-key-appearance_control [data-baseweb=select]>div").getBoundingClientRect(),settings=document.querySelector(".st-key-open_settings_dialog button").getBoundingClientRect();return {heights:ids.map(id=>d.getElementById(id).getBoundingClientRect().height),options:Array.from(d.getElementById("fold-level").options).map(o=>o.text),theme:{width:theme.width,height:theme.height},settings:{width:settings.width,height:settings.height}}})()')
     from theme_options import UI_SCALE
     assert max(sizes['heights'])-min(sizes['heights'])<.5, sizes
-    assert abs(sizes['heights'][0]-22*UI_SCALE)<.5, sizes
+    assert abs(sizes['heights'][0]-30*UI_SCALE)<.5, sizes
     assert sizes['options']==['L1','L2','L3','L4','全部展開'], sizes
     assert abs(sizes['theme']['height']-30*UI_SCALE)<1 and abs(sizes['settings']['height']-30*UI_SCALE)<1, sizes
     assert abs(sizes['theme']['width']-112.5*UI_SCALE)<1 and abs(sizes['settings']['width']-30*UI_SCALE)<1, sizes

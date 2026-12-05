@@ -1,7 +1,9 @@
 """Stable identifiers for independently saved color and geometry choices."""
 import re
 
-UI_SCALE = 1.1
+DEFAULT_SCALE_PERCENT = 100
+SCALE_BASE_PERCENT = 126.5
+UI_SCALE = SCALE_BASE_PERCENT / 100
 
 
 def scale_css(css, scale=UI_SCALE):
@@ -29,9 +31,20 @@ def normalize_profile(value):
             if isinstance(entries, dict) and isinstance(entries.get(key), str)
             and re.fullmatch(r'#[0-9a-fA-F]{6}', entries[key])
         }
-    for field, default, lower, upper in [('scale', 110, 90, 130), ('editor_font', 15, 11, 24)]:
-        number = value.get(field)
-        profile[field] = number if type(number) is int and lower <= number <= upper else default
+    scale = value.get('scale')
+    version = value.get('scale_version')
+    # Earlier profiles stored absolute sizing. Keep that size as the new 100% reference.
+    if version == 3:
+        base = value.get('scale_base')
+    else:
+        base = scale if version == 2 else (
+            round(scale * 1.15, 2) if type(scale) is int and 90 <= scale <= 130 else None)
+        scale = DEFAULT_SCALE_PERCENT
+    profile['scale_base'] = base if type(base) in (int, float) and 90 <= base <= 150 else SCALE_BASE_PERCENT
+    profile['scale'] = scale if type(scale) in (int, float) and 75 <= scale <= 125 else DEFAULT_SCALE_PERCENT
+    profile['scale_version'] = 3
+    editor_font = value.get('editor_font')
+    profile['editor_font'] = editor_font if type(editor_font) is int and 11 <= editor_font <= 24 else 15
     density = value.get('density')
     profile['density'] = density if density in DENSITIES else 'standard'
     return profile
@@ -39,7 +52,8 @@ def normalize_profile(value):
 
 def ui_scale():
     import streamlit as st
-    return st.session_state.get('studio_profile', {}).get('scale', 110) / 100
+    profile = st.session_state.get('studio_profile', {})
+    return round(profile.get('scale_base', SCALE_BASE_PERCENT) * profile.get('scale', DEFAULT_SCALE_PERCENT) / 10000, 6)
 
 
 def color_mix(first, second, fraction):

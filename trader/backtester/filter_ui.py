@@ -27,13 +27,15 @@ def _model(key):
         st.session_state[state_key] = dict(rows=rows, match=saved.get('match', 'AND'), revision=uuid.uuid4().hex,
                                            formula=formula if isinstance(formula, str) else '',
                                            formula_revision=saved.get('formula_revision', ''),
-                                           show_rows=saved.get('show_rows', True) is not False)
+                                           show_rows=saved.get('show_rows', True) is not False,
+                                           show_formula=saved.get('show_formula', True) is not False)
     return scope, st.session_state[state_key]
 
 
 def _save(scope, model):
     try:
-        save_filter_preferences(scope, {key: model[key] for key in ('rows', 'match', 'formula', 'formula_revision', 'show_rows')})
+        keys = ('rows', 'match', 'formula', 'formula_revision', 'show_rows', 'show_formula')
+        save_filter_preferences(scope, {key: model[key] for key in keys if key in model})
     except OSError as error:
         st.error(f'篩選條件仍保留於本次工作階段，但本機保存失敗：{error}')
 
@@ -65,7 +67,7 @@ def _datetime_value(label, row, attribute, row_key, scope, model):
                              placeholder='YYYY-MM-DD HH:mm:ss', on_change=from_text)
 
 
-def render_filters(frame, key, preview_only=False, allow_formula=False):
+def render_filters(frame, key, preview_only=False, allow_formula=False, expanded=False, compact_formula=False):
     scope, model = _model(key)
     if not model['rows']:
         model['rows'] = [dict(id=uuid.uuid4().hex)]
@@ -94,16 +96,21 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
         model.update(rows=[], match='AND', formula='', revision=uuid.uuid4().hex, formula_revision=uuid.uuid4().hex)
         _save(scope, model)
 
-    formula = model['formula'].strip() if allow_formula else ''
+    show_formula = allow_formula and model.get('show_formula', True)
+    formula = model['formula'].strip() if show_formula else ''
     show_rows = not allow_formula or model['show_rows']
     rows = model['rows'] if show_rows else []
     active = bool(formula) or any(row.get('value') or row.get('choice') or row.get('op') in (*NULL_OPS, '為空字串', '非空字串') for row in rows)
-    with st.expander('欄位條件篩選', expanded=active):
+    with st.expander('欄位條件篩選', expanded=expanded or active):
         if allow_formula:
             widget_key = prefix+':show_rows'
             st.toggle('使用下拉條件', value=show_rows, key=widget_key,
                       on_change=lambda: (model.update(show_rows=st.session_state[widget_key]), _save(scope, model)),
                       help='關閉後只套用手動算式。先前設定的下拉條件會保留，重新開啟即可繼續使用。')
+            formula_key = prefix+':show_formula'
+            st.toggle('使用手動條件算式', value=show_formula, key=formula_key,
+                      on_change=lambda: (model.update(show_formula=st.session_state[formula_key]), _save(scope, model)),
+                      help='關閉後保留現有算式，暫停使用這條條件。')
         if show_rows and (len(rows) > 1 or formula):
             match_key = prefix+':match'
             st.radio('條件組合', ['AND', 'OR'], index=0 if model['match'] == 'AND' else 1,
@@ -121,11 +128,17 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
             if row.get('field') not in fields:
                 if row.get('field'):
                     st.warning(f"欄位 {row['field']} 不存在於目前資料，請重新選擇。")
-                    return frame.iloc[:0], 'missing-field'
-                row['field'] = fields[0]
+                    if not preview_only:
+                        return frame.iloc[:0], 'missing-field'
+                else:
+                    row['field'] = fields[0]
             with columns[0]:
-                field = st.selectbox(f'條件 {index+1} 欄位', fields, index=fields.index(row['field']), key=row_key+':field',
+                field = st.selectbox(f'條件 {index+1} 欄位', fields, index=fields.index(row['field']) if row['field'] in fields else None,
+                                     key=row_key+':field',
                                      on_change=update, args=(row, 'field', row_key+':field'))
+            if field is None:
+                conditions.append(dict(field=row['field'], op=row.get('op', '等於')))
+                continue
             kind = field_kind(frame[field])
             ops = operators(kind)
             op = row.get('op') if row.get('op') in ops else ops[0]
@@ -188,16 +201,16 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
                     op == '介於' and not str(condition.get('upper', '')).strip()):
                 continue
             conditions.append(condition)
-        if allow_formula:
+        if show_formula:
             from code_editor import strategy_editor
             with st.container(key='research_filter_formula_'+scope):
-                st.markdown('手動條件算式', help='可用欄位名、差值、四則運算、比較、括號和 and／or／not。'
+                st.markdown('手動條件算式', help='支援欄位、四則運算、比較、and／or／not，以及 min、max、sqrt、log、exp、rolling_zscore。'
                             '算式視為一條條件，可與上方下拉條件一起使用。欄位優先採用完全相同的名稱，'
                             '找不到 price 時會使用當根 K 棒的 close。')
                 identity = 'formula:'+scope
                 draft = strategy_editor('手動條件算式', model['formula'], identity+':'+str(model['formula_revision']),
                                         key=identity, appearance=st.session_state.get('studio_appearance', 'light'),
-                                        formula=True)
+                                        formula=True, compact_formula=compact_formula)
                 if len(draft) <= 2000 and draft != model['formula']:
                     model['formula'] = draft
                     _save(scope, model)
@@ -215,6 +228,9 @@ def render_filters(frame, key, preview_only=False, allow_formula=False):
     try:
         if preview_only:
             fields = [condition['field'] for condition in conditions if 'field' in condition]
+            missing = [field for field in fields if field not in frame]
+            if missing:
+                raise ValueError('請重新選擇不存在的篩選欄位：'+', '.join(map(str, missing)))
             if formula:
                 from filter_expression import parse_expression
                 _, referenced = parse_expression(formula, frame.columns)

@@ -419,6 +419,13 @@
       for(const [key,value] of Object.entries(bounds))modal.style.setProperty(key,value+'px','important');
       position();
     }
+    function fitViewport(){
+      if(!modal.style.left){position();return;}
+      const r=modal.getBoundingClientRect(),width=Math.min(r.width,win.innerWidth-24),height=Math.min(r.height,win.innerHeight-24);
+      const left=Math.max(12,Math.min(r.left,win.innerWidth-width-12));
+      const top=Math.max(12,Math.min(r.top,win.innerHeight-height-12));
+      setBounds({left,top,width,height});
+    }
     const cursor=edge=>edge==='move'?'move':edge.length===2?(edge==='nw'||edge==='se'?'nwse-resize':'nesw-resize'):(['n','s'].includes(edge)?'ns-resize':'ew-resize');
     function startDrag(event,edge){
         if(event.button!==0)return;event.preventDefault();event.stopPropagation();finish();
@@ -454,8 +461,8 @@
     if(title){title.dataset.settingsMove='true';title.style.cursor='move';title.style.touchAction='none';title.addEventListener('pointerdown',move);}
     const sizeObserver=new ResizeObserver(position);sizeObserver.observe(modal);
     const escape=event=>{if(event.key==='Escape'&&shield){event.preventDefault();event.stopPropagation();finish();}};
-    doc.addEventListener('scroll',position,true);doc.addEventListener('keydown',escape,true);win.addEventListener('resize',position);win.addEventListener('blur',finish);position();
-    settingsResize={modal,handles,cleanup(){finish();sizeObserver.disconnect();handles.forEach(handle=>handle.remove());if(title){title.removeEventListener('pointerdown',move);delete title.dataset.settingsMove;if(titleStyle===null)title.removeAttribute('style');else title.setAttribute('style',titleStyle);}doc.removeEventListener('scroll',position,true);doc.removeEventListener('keydown',escape,true);win.removeEventListener('resize',position);win.removeEventListener('blur',finish);}};
+    doc.addEventListener('scroll',position,true);doc.addEventListener('keydown',escape,true);win.addEventListener('resize',fitViewport);win.addEventListener('blur',finish);position();
+    settingsResize={modal,handles,cleanup(){finish();sizeObserver.disconnect();handles.forEach(handle=>handle.remove());if(title){title.removeEventListener('pointerdown',move);delete title.dataset.settingsMove;if(titleStyle===null)title.removeAttribute('style');else title.setAttribute('style',titleStyle);}doc.removeEventListener('scroll',position,true);doc.removeEventListener('keydown',escape,true);win.removeEventListener('resize',fitViewport);win.removeEventListener('blur',finish);}};
   }
   function installRoundnessRepeat(){
     const selector='.st-key-roundness_less button,.st-key-roundness_more button';

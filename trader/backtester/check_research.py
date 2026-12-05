@@ -14,6 +14,8 @@ from research import (research_frame, entry_samples, selection_mask, describe, d
                       forward_samples, quantile_report, time_stability, lag_relationship,
                       excursions, walk_forward, conditional_returns)
 from research_ui import compute, TOOLS
+from research_features import (calculate_features, calculate_python_features, feature_program,
+                               python_features, strategy_feature_preview)
 
 
 def apply_formula(page, value):
@@ -248,13 +250,17 @@ from research_ui import render_research
 times=pd.date_range('2026-01-01 09:00',periods=300,freq='min')
 bars=pd.DataFrame({'Time':times,'tTime':times+pd.Timedelta(minutes=1),
     'close':100+np.arange(300)*.1,'high':102+np.arange(300)*.1,
-    'low':98+np.arange(300)*.1,'ATR':10+np.sin(np.arange(300)/10),'other':np.arange(300)})
+    'low':98+np.arange(300)*.1,'ATR':10+np.sin(np.arange(300)/10),'other':np.arange(300),
+    'diff_atr30':np.sin(np.arange(300)/10)})
 records=pd.DataFrame({'open_Time':times[[3,50,100]],'close_Time':times[[15,65,120]],
     'entry_price':[100.]*3,'profit':[1.,-1.,0.],'trade_type':['long']*3})
-render_research(bars,['close','high','low','ATR','other'],{'created_at':'fixture','Records':records},None,'KBars_short','1T','TX')
+render_research(bars,['close','high','low','ATR','other','diff_atr30'],{'created_at':'fixture','Records':records},None,'KBars_short','1T','TX',
+                lambda names, program, scale: st.caption('Preview: '+', '.join(names)))
 '''
         page = AppTest.from_string(code).run(timeout=20)
         self.assertFalse(page.exception)
+        self.assertEqual(next(w for w in page.radio if w.label == '資料處理方式').value, '直接分析原始欄位')
+        self.assertTrue(next(w for w in page.button if w.label == '加入交易策略').proto.disabled)
         for tool in TOOLS[1:]:
             next(w for w in page.selectbox if w.label == '分析工具').set_value(tool).run()
             self.assertFalse(page.exception, tool)
@@ -263,6 +269,278 @@ render_research(bars,['close','high','low','ATR','other'],{'created_at':'fixture
             next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
             self.assertFalse(page.exception, tool)
             self.assertFalse(page.error, tool)
+        helpers = '''def rolling_zscore(df: pd.DataFrame, target_col):
+    values = df[target_col]
+    history = values.shift().rolling(10)
+    return (values - history.mean()) / history.std()
+'''
+        next(w for w in page.text_area if w.label == '自訂共用函數（Python）').set_value(helpers).run()
+        assignment = "df['z_diff_atr30'] = rolling_zscore(df, 'diff_atr30')"
+        next(w for w in page.text_area if w.label == '特徵指定式（Python）').set_value(assignment).run()
+        self.assertEqual(next(w for w in page.selectbox if w.label == '研究欄位').value, 'z_diff_atr30')
+        next(w for w in page.selectbox if w.label == '分析工具').set_value(TOOLS[0]).run()
+        next(w for w in page.radio if w.label == '分析樣本').set_value('只分析研究欄位').run()
+        self.assertTrue(next(w for w in page.button if w.label == '加入交易策略').proto.disabled)
+        self.assertNotIn('_research_python_values', page.session_state)
+        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
+        export = next(w for w in page.button if w.label == '加入交易策略')
+        self.assertFalse(export.proto.disabled)
+        export.click().run(timeout=20)
+        self.assertTrue(any(item.value == 'Preview: z_diff_atr30' for item in page.caption))
+        next(w for w in page.button if w.label == '關閉預覽').click().run()
+        self.assertFalse(any(item.value == 'Preview: z_diff_atr30' for item in page.caption))
+        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
+        self.assertFalse(page.exception)
+        self.assertFalse(page.error)
+        _, result = page.session_state['_research_result']
+        self.assertEqual(result['timeline'].data[0].name, 'z_diff_atr30')
+        expected = pd.Series(np.sin(np.arange(300)/10))
+        history = expected.shift().rolling(10)
+        expected = (expected-history.mean())/history.std()
+        np.testing.assert_allclose(result['timeline'].data[0].y, expected, equal_nan=True)
+        next(w for w in page.radio if w.label == '分析樣本').set_value('加上條件篩選').run()
+        apply_formula(page, 'z_diff_atr30 > 0')
+        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
+        self.assertEqual(page.session_state['_research_result'][1]['quality']['有效'], expected.gt(0).sum())
+        next(w for w in page.selectbox if w.label == '研究欄位').set_value('ATR').run()
+        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
+        self.assertEqual(page.session_state['_research_result'][1]['timeline'].data[0].name, 'ATR')
+
+    def test_export_preserves_python_source_and_matches_research(self):
+        from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
+
+        function = """def rolling_zscore(df: pd.DataFrame, target_col):
+    mean = df[target_col].shift().rolling(120).mean()
+    std = df[target_col].shift().rolling(120).std()
+    return (df[target_col] - mean) / std"""
+        assignment = "df['z_atr'] = rolling_zscore(df, 'ATR')"
+        program = python_features(function, assignment)
+        expected = calculate_python_features(self.bars, program, '1T')
+        self.assertNotIn('z_atr', self.bars)
+        draft = """class StrategyConfig:
+    Features = ['ATR']
+
+    @staticmethod
+    def add_features(df, scale='1T'):
+        return df
+"""
+        updated, diff = strategy_feature_preview(draft, program.names, program, '1T')
+        self.assertIn(function.splitlines()[0], diff)
+        self.assertIn(assignment, diff)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'configured_strategy.py'
+            prefix = ''.join(f'class {name}:\n    pass\n\n' for name in STRATEGY_CLASSES[:-1])
+            path.write_text(prefix+draft, encoding='utf-8')
+            _, _, digest, blocks = read_workspace(path)
+            with patch('workspace.ROOT', Path(folder)):
+                save_workspace(path, {**blocks, 'StrategyConfig': updated}, digest)
+            saved = path.read_text(encoding='utf-8')
+        self.assertTrue(saved.startswith(prefix))
+        namespace = {}
+        exec(saved, namespace)
+        config = namespace['StrategyConfig']
+        self.assertEqual(config.Features, ['ATR', 'z_atr'])
+        pd.testing.assert_frame_equal(config.add_features(self.bars.copy())[['z_atr']], expected)
+        self.assertTrue(config.add_features(self.bars.copy(), scale='5T').z_atr.isna().all())
+
+
+    def test_custom_functions_round_trip_to_strategy(self):
+        from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
+
+        bars = self.bars.assign(name=np.where(np.arange(len(self.bars)) % 2, 'TX', 'MTX')).iloc[::-1]
+        definitions = [('spread', 'max(ATR, sqrt(other))'), ('z_spread', 'normalize(spread)'), ('unused', 'ATR')]
+        program, names = feature_program(bars.columns, definitions, 'normalize(x) = rolling_zscore(x, 5)', target='z_spread')
+        research_values = calculate_features(bars, program)
+        draft = """class StrategyConfig:
+    Features = ['ATR']
+
+    @staticmethod
+    def add_features(df, scale='1T'):
+        return df
+"""
+        updated, diff = strategy_feature_preview(draft, names, program, '1T')
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'configured_strategy.py'
+            prefix = ''.join(f'class {name}:\n    pass\n\n' for name in STRATEGY_CLASSES[:-1])
+            path.write_text(prefix+draft, encoding='utf-8')
+            _, _, digest, blocks = read_workspace(path)
+            with patch('workspace.ROOT', Path(folder)):
+                save_workspace(path, {**blocks, 'StrategyConfig': updated}, digest)
+            saved = path.read_text(encoding='utf-8')
+        self.assertTrue(saved.startswith(prefix))
+        namespace = {}
+        exec(saved, namespace)
+        strategy_config = namespace['StrategyConfig']
+        self.assertEqual(strategy_config.Features, ['ATR', 'spread', 'z_spread'])
+        self.assertIn('def custom_normalize', diff)
+        actual = strategy_config.add_features(bars.copy())
+        pd.testing.assert_frame_equal(actual[['spread', 'z_spread']], research_values)
+        for _, group in actual.sort_values('Time').groupby('name'):
+            past = group.spread.shift(1).rolling(5)
+            expected = (group.spread - past.mean()) / past.std(ddof=0).replace(0, np.nan)
+            pd.testing.assert_series_equal(group.z_spread, expected, check_names=False)
+        self.assertTrue(strategy_config.add_features(bars.copy(), scale='5T').z_spread.isna().all())
+        repeated, _ = strategy_feature_preview(updated, names, program, '1T')
+        exec(repeated, namespace)
+        self.assertEqual(namespace['StrategyConfig'].Features, ['ATR', 'spread', 'z_spread'])
+        self.assertEqual(repeated.count('def _research_z_spread('), 1)
+        self.assertEqual(repeated.count("df['z_spread'] = _research_z_spread_values['z_spread']"), 1)
+
+    def test_update_python_feature_keeps_sibling_and_replaces_only_matching_assignments(self):
+        draft = """class StrategyConfig:
+    Features = ['ATR', 'early']
+
+    @staticmethod
+    def add_features(df, scale='1T'):
+        if scale == '1T':
+            df['early'] = df.ATR - 100
+        df['unchanged'] = df.ATR + 1
+        return df
+"""
+        original = python_features('def transform(df):\n    return df.ATR * 2',
+                                   "df['derived'] = transform(df)\ndf['sibling'] = df['derived'] + 5")
+        first, _ = strategy_feature_preview(draft, original.names, original, '1T')
+        latest = python_features('def transform(df):\n    return df.ATR * 3',
+                                 "df['derived'] = transform(df)")
+        updated, diff = strategy_feature_preview(first, latest.names, latest, '1T')
+        self.assertIn("-                df['derived'] = transform(df)", diff)
+        manual = python_features('', "df['early'] = df.ATR * 4")
+        updated, _ = strategy_feature_preview(updated, manual.names, manual, '1T')
+        namespace = {}
+        exec(updated, namespace)
+        config = namespace['StrategyConfig']
+        self.assertEqual(config.Features, ['ATR', 'early', 'derived', 'sibling'])
+        result = config.add_features(self.bars.copy())
+        np.testing.assert_allclose(result.derived, result.ATR * 3)
+        np.testing.assert_allclose(result.sibling, result.ATR * 3 + 5)
+        np.testing.assert_allclose(result.early, result.ATR * 4)
+        np.testing.assert_allclose(result.unchanged, result.ATR + 1)
+
+    def test_update_rapid_formula_dependency_used_by_unmodified_feature(self):
+        draft = """class StrategyConfig:
+    Features = ['ATR']
+
+    @staticmethod
+    def add_features(df, scale='1T'):
+        return df
+"""
+        program, names = feature_program(self.bars.columns, [('first', 'ATR * 2'), ('second', 'first + 1')], '')
+        original, _ = strategy_feature_preview(draft, names, program, '1T')
+        latest, names = feature_program(self.bars.columns, [('first', 'ATR * 3')], '')
+        updated, _ = strategy_feature_preview(original, names, latest, '1T')
+        namespace = {}
+        exec(updated, namespace)
+        config = namespace['StrategyConfig']
+        self.assertEqual(config.Features, ['ATR', 'first', 'second'])
+        result = config.add_features(self.bars.copy())
+        np.testing.assert_allclose(result['first'], result.ATR * 3)
+        np.testing.assert_allclose(result['second'], result.ATR * 3 + 1)
+
+    def test_conditions_also_filter_distribution(self):
+        bars = research_frame(self.bars, ['ATR', 'other'])
+        config = self.config(TOOLS[0])
+        config['conditions'] = [{'expression': 'max(ATR * 2, sqrt(other)) < 22 and log(ATR) > 2'}]
+        result = compute(bars, self.records, pd.DataFrame(), config)
+        expected = (np.maximum(bars.ATR*2, np.sqrt(bars.other)).lt(22) & np.log(bars.ATR).gt(2)).sum()
+        self.assertEqual(result['quality']['有效'], expected)
+
+    def test_batch_reuses_forward_data_and_radar_explains_scores(self):
+        from research_ui import compute_batch
+        from research_results import radar_figure
+        from research_scores import DEFAULT_WEIGHTS, aggregate_scores
+
+        bars = research_frame(self.bars, ['ATR', 'other', 'high', 'low'])
+        config = self.config(TOOLS[0])
+        config.update(horizons=[5, 20], horizon=20, score_minimum=5, score_reference=.2,
+                      conditions=[{'expression': 'ATR > 10'}], match='AND')
+        with patch('research_ui.forward_samples', wraps=forward_samples) as forward:
+            with patch('research_ui.matching_mask', wraps=__import__('research_ui').matching_mask) as mask:
+                results, scores, _, _ = compute_batch(bars, pd.DataFrame(), pd.DataFrame(), config)
+        self.assertEqual([call.args[2] for call in forward.call_args_list], [5, 20])
+        self.assertEqual(mask.call_count, 1)
+        self.assertEqual(len(results), 8)
+        self.assertIsNotNone(scores[0]['value'])
+        self.assertIsNone(scores[2]['value'])
+        self.assertIsNone(scores[5]['value'])
+        value, coverage, normalized = aggregate_scores(scores, DEFAULT_WEIGHTS)
+        self.assertIsNotNone(value)
+        self.assertLessEqual(coverage, 80.)
+        np.testing.assert_allclose(normalized, DEFAULT_WEIGHTS)
+        self.assertEqual(aggregate_scores(scores, [1, 0, 0, 0, 0, 0, 0, 0])[:2], (scores[0]['value'], 100.))
+        figure = radar_figure(scores, 'light')
+        self.assertIn('N/A', figure.data[-1].customdata[2])
+        self.assertIn(scores[0]['evidence'], figure.data[-1].customdata[0])
+
+    def test_radar_crosses_missing_axes_with_dashed_lines_and_no_filled_area(self):
+        from research_results import radar_figure
+
+        scores = [dict(value=70, evidence='fixture', parts=()) for _ in range(8)]
+        complete = radar_figure(scores, 'light')
+        self.assertEqual(complete.data[4].fill, 'toself')
+        scores[1]['value'] = None
+        scores[6]['value'] = None
+        partial = radar_figure(scores, 'light')
+        self.assertEqual(partial.data[4].fill, 'none')
+        bridge = next(trace for trace in partial.data if trace.line.dash == 'dash')
+        self.assertEqual(sum(x is None for x in bridge.x), 2)
+        self.assertIn('N/A', partial.data[-1].text[1])
+        self.assertIn('fixture', partial.data[-1].customdata[6])
+        for score in scores[2:]:
+            score['value'] = None
+        single = radar_figure(scores, 'light')
+        self.assertFalse(any(trace.line.dash == 'dash' for trace in single.data))
+        self.assertEqual(np.count_nonzero(np.isfinite(single.data[4].x[:-1])), 1)
+
+    def test_score_weights_update_and_save_without_recalculating_scores(self):
+        from streamlit.testing.v1 import AppTest
+
+        fixture = """
+import streamlit as st
+from research_results import render_aggregate
+scores = [{'value': 50 + i*5, 'evidence': 'fixture', 'parts': ()} for i in range(8)]
+scores[2] = {'value': None, 'evidence': 'No trade records', 'parts': ()}
+with st.columns([39, 61])[1]:
+    render_aggregate(scores, 'oled')
+"""
+        page = AppTest.from_string(fixture).run()
+        self.assertFalse(page.exception)
+        initial = page.metric[0].value
+        self.assertEqual(page.metric[1].value, '90.0%')
+        self.assertEqual(len(page.get('plotly_chart')), 1)
+        next(widget for widget in page.number_input if widget.label == '樣本外驗證').set_value(50.).run()
+        changed = page.metric[0].value
+        self.assertNotEqual(initial, changed)
+        self.assertEqual(sum(round(widget.value*100) for widget in page.number_input), 10_000)
+        self.assertEqual(next(widget for widget in page.number_input if widget.label == '分位報酬').value, 10.)
+        slider = next(widget for widget in page.slider if widget.label == '樣本外驗證權重滑桿')
+        self.assertEqual(slider.value, 50.)
+        slider.set_value(62.5).run()
+        self.assertEqual(next(widget for widget in page.number_input if widget.label == '樣本外驗證').value, 62.5)
+        next(widget for widget in page.button if widget.key and widget.key.endswith(':more:6')).click().run()
+        self.assertEqual(next(widget for widget in page.slider if widget.label == '樣本外驗證權重滑桿').value, 63.5)
+        next(widget for widget in page.button if widget.key and widget.key.endswith(':less:6')).click().run()
+        self.assertEqual(next(widget for widget in page.number_input if widget.label == '樣本外驗證').value, 62.5)
+        self.assertEqual(sum(round(widget.value*100) for widget in page.number_input), 10_000)
+        changed = page.metric[0].value
+        next(widget for widget in page.button if widget.label == '儲存權重').click().run()
+        reopened = AppTest.from_string(fixture).run()
+        self.assertEqual(reopened.metric[0].value, changed)
+        next(widget for widget in reopened.button if widget.label == '恢復預設').click().run()
+        self.assertEqual(reopened.metric[0].value, initial)
+
+    def test_balance_weights_preserves_requested_value_and_exact_total(self):
+        from research_scores import DEFAULT_WEIGHTS, balance_weights
+
+        raised = balance_weights(DEFAULT_WEIGHTS, 6, 40)
+        self.assertEqual(raised, [4., 12., 8., 12., 4., 8., 40., 12.])
+        concentrated = balance_weights(raised, 6, 100)
+        self.assertEqual(concentrated[6], 100.)
+        self.assertTrue(all(value == 0 for index, value in enumerate(concentrated) if index != 6))
+        redistributed = balance_weights(concentrated, 6, 99.99)
+        self.assertEqual(redistributed[6], 99.99)
+        self.assertEqual(sum(round(value*100) for value in redistributed), 10_000)
+        self.assertEqual(balance_weights([100]*8), [12.5]*8)
+        self.assertEqual(balance_weights([0]*8), list(DEFAULT_WEIGHTS))
 
 
 if __name__ == '__main__':

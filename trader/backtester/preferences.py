@@ -74,11 +74,11 @@ def load_source_paths():
 
 def load_topic():
     topic = _load_preferences().get('topic')
-    return topic if topic in ('workspace', 'statistics', 'trades') else 'workspace'
+    return topic if topic in ('workspace', 'statistics', 'trades', 'research') else 'workspace'
 
 
 def save_topic(topic):
-    if topic not in ('workspace', 'statistics', 'trades'):
+    if topic not in ('workspace', 'statistics', 'trades', 'research'):
         raise ValueError('無效的功能分頁')
     _update_preferences(topic=topic)
 

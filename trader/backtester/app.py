@@ -9,7 +9,7 @@ from code_editor import strategy_editor
 from worker import BacktestWorker
 from simulation_queue import BacktestQueue
 from workspace import STRATEGY_CLASSES, save_workspace
-from views import render_transactions, render_kbars
+from views import render_transactions, render_kbars, persisted_trade_rows
 from analytics import render_analytics
 from preferences import load_topic, save_topic
 from preferences import load_result_selections, save_result_selection
@@ -30,6 +30,7 @@ import uuid
 from html import escape
 import math
 import json
+import hashlib
 
 import pandas as pd
 import streamlit as st
@@ -247,6 +248,55 @@ def load_historical_draft(classes):
     st.session_state['_historical_strategy_draft'] = dict(classes)
 
 
+def render_research_export(workspace, appearance, names, program, scale):
+    from research_features import strategy_feature_preview
+    from difflib import unified_diff
+
+    identity = str(Path(workspace).resolve())
+    st.caption(f'新增或更新 {scale} 的特徵 {", ".join(names)}。目標腳本為 {identity}。')
+    try:
+        digest, classes = strategy_source(identity)
+        bundle = st.session_state.get('editor_bundle')
+        same_workspace = bundle and bundle['path'] == identity
+        base = classes['StrategyConfig']
+        source = st.session_state.get('strategy_StrategyConfig', base) if same_workspace else base
+        revision = bundle.get('feature_revision', bundle['editor_revision']) if same_workspace else digest
+        with st.expander('目前的 StrategyConfig 草稿（唯讀）'):
+            source = strategy_editor('StrategyConfig', source, revision, key='research_export_editor',
+                                     identity=identity+':StrategyConfig', appearance=appearance, saved_source=base,
+                                     draft_preview=True)
+        if source is None:
+            st.caption('正在讀取目前的 StrategyConfig 草稿。')
+            return False
+        updated, diff = strategy_feature_preview(source, names, program, scale)
+        if source != base:
+            st.caption('此預覽也包含 StrategyConfig 裡尚未儲存的變更。')
+            diff = ''.join(unified_diff(base.splitlines(True), updated.splitlines(True),
+                                        fromfile='已儲存的 StrategyConfig', tofile='將儲存的 StrategyConfig'))
+    except (OSError, SyntaxError, ValueError) as error:
+        st.error(f'無法產生策略預覽：{error}')
+        return False
+    st.code(diff, language='diff')
+    preview_id = hashlib.sha256((digest+updated).encode()).hexdigest()
+    _, confirm = st.columns([2, 1])
+    if confirm.button('確定加入並儲存策略腳本', key='research_export_confirm_'+preview_id, type='primary'):
+        replacements = {**classes, 'StrategyConfig': updated}
+        try:
+            saved_hash = save_workspace(identity, replacements, digest)
+        except (OSError, SyntaxError, ValueError) as error:
+            st.error(f'策略腳本未儲存：{error}')
+            return False
+        if same_workspace and bundle['hash'] == digest:
+            bundle['hash'] = saved_hash
+            bundle['classes'] = replacements
+            bundle['feature_revision'] = bundle['feature_reset'] = uuid.uuid4().hex
+            st.session_state['strategy_StrategyConfig'] = updated
+        st.session_state['_research_strategy_saved'] = identity
+        st.session_state['_requested_topic'] = TOPICS[0]
+        return True
+    return False
+
+
 def render_workspace_editor(workspace, snapshot_path, appearance):
     st.subheader('策略編輯器', help='回測由 backtester 統一執行；資料、帳號與期間使用右上角的「回測初始化設定」。所選腳本只載入策略與相關 helper。\n\n五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。\n\nCtrl+Enter 執行回測，Ctrl+S 儲存。Ctrl+K 後按 Ctrl+1～4 折疊；⤢ 放大，Esc 退出。')
     reload_source = st.session_state.pop('_reload_strategy_source', False)
@@ -271,18 +321,25 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
     if draft is not None and set(draft) == set(STRATEGY_CLASSES):
         bundle['editor_revision'] = uuid.uuid4().hex
         bundle['reset_token'] = uuid.uuid4().hex
+        bundle.pop('feature_revision', None)
+        bundle.pop('feature_reset', None)
         for name, code in draft.items():
             st.session_state['strategy_'+name] = code
+    if st.session_state.pop('_research_strategy_saved', None) == identity:
+        st.toast('特徵已儲存至策略腳本。可使用「重新初始化並回測」。')
     bundle.setdefault('editor_revision', bundle['hash'])
     with st.form('strategy_editor', enter_to_submit=False):
         replacements = {}
         with st.container(key='strategy_tabs'):
             for tab, name in zip(st.tabs(list(STRATEGY_CLASSES)), STRATEGY_CLASSES):
                 with tab:
+                    feature_config = name == 'StrategyConfig'
+                    revision = bundle.get('feature_revision', bundle['editor_revision']) if feature_config else bundle['editor_revision']
+                    reset_token = bundle.get('feature_reset', bundle.get('reset_token', '')) if feature_config else bundle.get('reset_token', '')
                     replacements[name] = strategy_editor(name, st.session_state['strategy_'+name],
-                                                         bundle['editor_revision'], key='_ace_'+name,
+                                                         revision, key='_ace_'+name,
                                                          appearance=appearance, identity=identity+':'+name,
-                                                         reset_token=bundle.get('reset_token', ''),
+                                                         reset_token=reset_token,
                                                          saved_source=bundle['classes'][name],
                                                          execution_mode=st.session_state['history_mode'])
                     st.session_state['strategy_'+name] = replacements[name]
@@ -445,8 +502,9 @@ def render_diagnostics():
                 st.caption(f"進度傳送：{metrics['events']:,} 次，工作程序耗時 {metrics['report_seconds']:.4f} 秒（已包含在模擬時間內）。")
 
 
-TOPICS = ['回測工作區與績效', '交易與 KBar 分析']
-TOPIC_IDS = ['workspace', 'trades']
+TOPICS = ['回測工作區與績效', '交易與 KBar 分析', '欄位研究']
+TOPIC_IDS = ['workspace', 'trades', 'research']
+PANE_WEIGHTS = (39, 61)
 for setting, value in load_design_preferences().items():
     st.session_state.setdefault('studio_'+setting, value)
 if 'studio_profile' not in st.session_state:
@@ -661,6 +719,12 @@ def settings_dialog():
                                 slot.lock.release()
                     if released:
                         release_viewer_data(st.session_state['snapshot_path'])
+                        from research_ui import prepared, prepared_features
+                        prepared.clear()
+                        prepared_features.clear()
+                        for key in ('_research_python_values', '_research_result', '_research_batch_result',
+                                    '_research_csv', '_research_batch_csv', '_research_table_csv'):
+                            st.session_state.pop(key, None)
                         st.success('已釋放記憶體快取；下次按需載入。更新資料請手動初始化。')
                     else:
                         st.warning('回測執行中，結束後即可釋放快取。')
@@ -698,12 +762,14 @@ def settings_dialog():
 
 
 layout_names = {TOPICS[0]: ('workspace', 'workspace_left', 'workspace_right'),
-                TOPICS[1]: ('trades', 'trade_panel', 'kbar_panel')}
+                TOPICS[1]: ('trades', 'trade_panel', 'kbar_panel'),
+                TOPICS[2]: ('research', 'research_left', 'research_right')}
 # Apply theme and history dimensions before streaming any visible widgets.
 appearance = 'oled' if st.session_state['appearance'] == APPEARANCES['oled'] else 'light'
 st.session_state['studio_appearance'] = appearance
 inject_theme(appearance)
-resizable_panels(*layout_names[st.session_state['topic']], ratio=1/3, min_left=240, min_right=300)
+resizable_panels(*layout_names[st.session_state['topic']],
+                 ratio=PANE_WEIGHTS[0]/sum(PANE_WEIGHTS), min_left=240, min_right=300)
 
 with st.container(key='global_header'):
     with st.container(key='topbar'):
@@ -713,7 +779,8 @@ with st.container(key='global_header'):
             st.markdown(
                 f'<div class="studio-brand-inline">策略回測工作區 <span>{escape(Path(st.session_state["workspace_path"]).name)}</span></div>', unsafe_allow_html=True)
         with navigation, st.container(key='top_navigation'):
-            topic = st.radio('檢視主題', TOPICS, key='topic',
+            topic = st.radio('檢視主題', [TOPICS[2], *TOPICS[:2]], key='topic',
+                             format_func=lambda name: '回測交易分析' if name == TOPICS[1] else name,
                              horizontal=True, label_visibility='collapsed', on_change=remember_topic)
         with theme_control, st.container(key='appearance_control'):
             theme_choice = st.selectbox(
@@ -727,6 +794,17 @@ with st.container(key='global_header'):
         summary_slot = st.container()
         progress_slot = st.container(key='backtest_progress')
     shell_slot = st.container()
+    with st.container(key=TOPIC_IDS[TOPICS.index(topic)]+'_context'):
+        market_controls = None
+        if topic == TOPICS[0]:
+            st.subheader(topic)
+        else:
+            titles = {TOPICS[1]: '回測交易分析', TOPICS[2]: '欄位研究'}
+            columns = st.columns([1.1, 1.5, 1.4, 1.25, 3] if topic == TOPICS[2] else
+                                 [1.1, 1.5, 1.4, 1.25], gap='small', vertical_alignment='center')
+            columns[0].subheader(titles[topic])
+            market_controls = columns[1:4]
+            research_reference_slot = columns[4] if topic == TOPICS[2] else None
 appearance = 'oled' if theme_choice == 'OLED 深色' else 'light'
 workspace = st.session_state['workspace_path']
 snapshot_path = st.session_state['snapshot_path']
@@ -747,11 +825,12 @@ if 'history_mode' not in st.session_state:
 
 workspace_left = workspace_right = None
 if topic == TOPICS[0]:
-    left, right = st.columns([1, 2], gap='large')
+    left, right = st.columns(PANE_WEIGHTS, gap='large')
     workspace_left = left.container(key='workspace_left')
     workspace_right = right.container(key='workspace_right')
     with workspace_left:
-        render_workspace_editor(workspace, snapshot_path, appearance)
+        with st.container(key='workspace_strategy_card', border=True):
+            render_workspace_editor(workspace, snapshot_path, appearance)
         from strategy_review import show_validation
         show_validation(workspace, snapshot_path, st.session_state.get('execution_mode', st.session_state.get('history_mode', 'short')))
 
@@ -804,18 +883,42 @@ if analysis_header:
                 st.session_state['history_selection'] = None
     data = select_result(analysis_header, st.session_state.get('history_selection'), mode=st.session_state['history_mode'])
 
+if topic == TOPICS[2]:
+    from filters import remembered_widget
+    with research_reference_slot:
+        versions = {item['created_at']: item['mode'] for mode in ('short', 'long')
+                    for item in history_for_mode(analysis_header, mode)}
 
-with summary_slot:
-    display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
-                    previous_latest_result(analysis_header, data), history_for_mode(analysis_header, st.session_state['history_mode']),
-                    created_at=data['created_at'] if data else None)
+        def reference_label(created_at):
+            try:
+                time = pd.Timestamp(created_at)
+                stamp = (time.tz_convert('Asia/Taipei') if time.tzinfo else time).strftime('%m/%d %H:%M:%S')
+            except (TypeError, ValueError):
+                stamp = created_at
+            return f'{stamp} · {versions[created_at]}'
+
+        if versions:
+            choices = list(versions)
+            current = data['created_at'] if data else None
+            reference = remembered_widget(st.selectbox, '回測紀錄', choices,
+                index=choices.index(current) if current in versions else 0,
+                format_func=reference_label, key='research_reference_record')
+            if reference != current:
+                data = select_result(analysis_header, reference, mode=versions[reference])
+
+if topic != TOPICS[2]:
+    with summary_slot:
+        display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
+                        previous_latest_result(analysis_header, data), history_for_mode(analysis_header, st.session_state['history_mode']),
+                        created_at=data['created_at'] if data else None)
 with progress_slot:
     if run_state[0] or run_state[1] or pending or clearing:
         monitor_backtests(path, outcome, tuple(pending), analysis_header, clearing, clear_result)
-    else:
+    elif topic != TOPICS[2]:
         render_backtest_progress(path, run_state, analysis_header, clearing)
-with history_slot:
-    render_history(analysis_header, path, clearing, work_pending=bool(run_state[0] or run_state[1] or pending))
+if topic != TOPICS[2]:
+    with history_slot:
+        render_history(analysis_header, path, clearing, work_pending=bool(run_state[0] or run_state[1] or pending))
 with shell_slot:
     bundle = st.session_state.get('editor_bundle', {})
     mode_history = history_for_mode(analysis_header, st.session_state['history_mode'])
@@ -892,9 +995,9 @@ else:
                 st.markdown('<span data-analysis-jump="statistics_right" hidden></span>', unsafe_allow_html=True)
             if st.session_state.pop('_return_to_condition_origin', False):
                 st.markdown('<span data-analysis-return="true" hidden></span>', unsafe_allow_html=True)
-            with st.container(key='statistics_left'):
+            with st.container(key='statistics_left', border=True):
                 selected_period = render_analytics(records, data, 'period')
-            with st.container(key='statistics_right'):
+            with st.container(key='statistics_right', border=True):
                 condition_records = records
                 if selected_period is not None:
                     year, month = selected_period
@@ -904,15 +1007,23 @@ else:
                         mask &= closed.dt.month == month
                     condition_records = records.loc[mask]
                 render_analytics(condition_records, data, 'reason')
-            with st.container(key='performance_section'):
+            with st.container(key='performance_section', border=True):
                 st.subheader('績效圖表', help='展開圖表才會繪製。累積損益、每日回撤與月年損益按進場日期歸屬。')
                 show_strategy_version(data, baseline, load_historical_draft)
                 render_analytics(records, data, 'performance')
-    elif topic == TOPICS[1]:
-        transactions, charts = st.columns([1, 2], gap='large')
-        with transactions, st.container(key='trade_panel'):
-            selected = render_transactions(data, path)
-        with charts, st.container(key='kbar_panel'):
+    elif topic in TOPICS[1:]:
+        research = topic == TOPICS[2]
+        expected = None
+        _, left_key, right_key = layout_names[topic]
+        left, right = st.columns(PANE_WEIGHTS, gap='large')
+        left_pane, right_pane = left.container(key=left_key), right.container(key=right_key)
+        if research:
+            _, _, _, ids = persisted_trade_rows(data, path)
+            selected = records.iloc[ids] if ids else None
+        else:
+            with left_pane, st.container(key='trade_details_card', border=True):
+                selected = render_transactions(data, path)
+        with left_pane if research else right_pane:
             try:
                 if data.get('bars_file'):
                     bars_identity = file_identity(path.parent / data['bars_file'])
@@ -920,4 +1031,14 @@ else:
             except FileNotFoundError:
                 st.info('交易明細已更新，這批原始 KBar 正在準備供查閱。')
             else:
-                render_kbars(data, selected)
+                if research:
+                    expected = render_kbars(data, selected, lambda names, program, scale:
+                                            render_research_export(workspace, appearance, names, program, scale),
+                                            batch_research=True, allow_research=False, market_controls=market_controls)
+                else:
+                    with st.container(key='trade_kbar_card', border=True):
+                        render_kbars(data, selected, allow_research=False, market_controls=market_controls)
+        if research:
+            from research_results import render_batch_results
+            with right_pane:
+                render_batch_results(expected)

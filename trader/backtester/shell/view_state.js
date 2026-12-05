@@ -27,7 +27,7 @@ window.createBacktestViewState=()=>{
   }
   win.addEventListener('message',captureCondition,true);
   function identify(node){
-    const container=node.closest('[class*="st-key-"]');
+    const container=node.closest('[class*="st-key-"]:not(.st-key-trade_details_card,.st-key-trade_kbar_card)');
     const key=Array.from(container?.classList||[]).find(c=>c.startsWith('st-key-'))||'';
     return key+':'+(node.querySelector('summary')?.textContent.trim()||'');
   }

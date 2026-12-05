@@ -2,6 +2,7 @@
   const element = id => document.getElementById(id);
   const css = document.documentElement.style;
   const plane = element('plane'), hue = element('hue'), hex = element('hex');
+  const scaleEntry = element('scale-value'), saveButton = element('save');
   let args, profile, mode, field, hsv, pointer, sequence = 0;
   let renderedProfile;
   const clamp = value => Math.min(1, Math.max(0, value));
@@ -42,7 +43,7 @@
     colors.tint = customized ? mix(colors.surface, colors.accent, .12) : colors.tint;
     if (customized) colors.on_accent = ratio(colors.accent, '#ffffff') > ratio(colors.accent, '#000000') ? '#ffffff' : '#000000';
     Object.entries({...colors, ...args.geometry}).forEach(([key, val]) => css.setProperty('--'+key.replaceAll('_','-'), val));
-    css.setProperty('--scale', profile.scale / 100);
+    css.setProperty('--scale', profile.scale_base * profile.scale / 10000);
     css.setProperty('--row-pad', {compact:'.2em', standard:'.4em', comfortable:'.7em'}[profile.density]);
     css.colorScheme = mode === 'oled' ? 'dark' : 'light';
     document.querySelectorAll('[data-role]').forEach(button => {
@@ -61,7 +62,7 @@
     warning.hidden = !weak;
     warning.textContent = weak ? '部分文字與背景對比偏低，建議調亮或調暗文字。' : '';
     element('scale').value = profile.scale;
-    element('scale-value').value = profile.scale + '%';
+    if (document.activeElement !== scaleEntry) scaleEntry.value = profile.scale;
     element('density').value = profile.density;
     element('editor_font').value = profile.editor_font;
     element('editor_font-value').value = profile.editor_font + ' px';
@@ -123,9 +124,30 @@
     control.addEventListener('input', () => { profile[id] = Number(control.value); paint(); });
     control.addEventListener('change', () => commit());
   }
+  function applyScaleEntry() {
+    const previous = profile.scale;
+    const value = scaleEntry.valueAsNumber;
+    if (Number.isFinite(value)) {
+      profile.scale = Math.max(Number(scaleEntry.min), Math.min(Number(scaleEntry.max), Math.round(value * 10) / 10));
+    }
+    scaleEntry.value = profile.scale;
+    paint();
+    return profile.scale !== previous;
+  }
+  scaleEntry.addEventListener('blur', event => {
+    if (applyScaleEntry() && event.relatedTarget !== saveButton) commit();
+  });
+  scaleEntry.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const changed = applyScaleEntry();
+      scaleEntry.blur();
+      if (changed) commit();
+    }
+  });
   element('density').addEventListener('change', event => { profile.density = event.target.value; paint(); commit(); });
   element('reset').addEventListener('click', () => { profile.colors[mode] = {}; resetPicker(); commit(); });
-  element('save').addEventListener('click', () => commit(true));
+  saveButton.addEventListener('click', () => commit(true));
   document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => {
     mode = button.dataset.mode;
     resetPicker();

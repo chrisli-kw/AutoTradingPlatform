@@ -9,9 +9,8 @@ from filters import render_filters, remembered_widget
 from preferences import load_filter_preferences, save_filter_preferences, save_result_selection
 
 
-def render_transactions(data, path):
-    records = data['Records'].reset_index(drop=True)
-    selected = None
+def persisted_trade_rows(data, path):
+    records = data['Records']
     selection_identity = hashlib.sha256((str(st.session_state.get('workspace_path', ''))+'\0'+str(path.resolve())+'\0'+str(data['created_at'])).encode()).hexdigest()
     selection_state = '_trade_selected_ids:'+selection_identity
     selection_scope = 'trade-selection:'+selection_identity
@@ -19,7 +18,13 @@ def render_transactions(data, path):
         saved = load_filter_preferences(selection_scope).get('rows', [])
         st.session_state[selection_state] = list(dict.fromkeys(
             value for value in saved if type(value) is int and 0 <= value < len(records))) if isinstance(saved, list) else []
-    saved_ids = st.session_state[selection_state]
+    return selection_identity, selection_state, selection_scope, st.session_state[selection_state]
+
+
+def render_transactions(data, path):
+    records = data['Records'].reset_index(drop=True)
+    selected = None
+    selection_identity, selection_state, selection_scope, saved_ids = persisted_trade_rows(data, path)
 
     def persist_selection(identifiers, force=False):
         changed = identifiers != st.session_state[selection_state]
@@ -69,8 +74,11 @@ def render_transactions(data, path):
             for key in list(st.session_state):
                 if key.startswith('dates-'):
                     del st.session_state[key]
-        st.button('顯示全部 K 線／清除選取', on_click=clear_trade, use_container_width=True)
-        profit_filter = remembered_widget(st.radio, '交易篩選', ['全部', '獲利', '虧損'], horizontal=True, key='trade_profit_filter')
+        with st.container(key='trade_action_row'):
+            filter_slot, clear_slot = st.columns([1.4, 1], gap='small', vertical_alignment='center')
+            profit_filter = remembered_widget(filter_slot.radio, '交易篩選', ['全部', '獲利', '虧損'],
+                                               horizontal=True, key='trade_profit_filter')
+            clear_slot.button('顯示全部 K 線／清除選取', on_click=clear_trade)
         filtered = records.copy()
         filtered.insert(0, '交易編號', range(len(records)))
         if profit_filter != '全部' and 'profit' in filtered:
@@ -149,27 +157,32 @@ def cached_overview(token, source, scale, name, indicators, limit, _frame, sma_p
     return overview_bars(_frame, indicators, limit, sma_periods, _sma_source)
 
 
-def render_kbars(data, selected):
+def render_kbars(data, selected, strategy_export=None, *, batch_research=False, allow_research=True, market_controls=None):
     selected_frame = pd.DataFrame(trade_records(selected))
     selected = selected_frame if not selected_frame.empty else None
     sources = [key for key in ['KBars_short', 'KBars_long'] if data.get(key)]
     if not sources:
         st.warning('快照沒有 KBar 資料')
         return
-    st.subheader('KBar 與技術指標', help='選擇資料集、週期、商品與技術指標；交易選取會同步標示進出場。\n\n走勢圖支援同步游標、縮放與放大檢視。原始資料與欄位統計可依選定時間區間分析。')
-    source_column, scale_column, product_column = st.columns(3, vertical_alignment='bottom')
+    if not batch_research:
+        st.subheader('KBar 與技術指標', help='選擇資料集、週期、商品與技術指標；交易選取會同步標示進出場。\n\n走勢圖支援同步游標、縮放與放大檢視。原始資料可依選定時間區間分析。')
+    prefix = 'research_' if batch_research else ''
+    if market_controls is not None:
+        source_column, scale_column, product_column = market_controls
+    else:
+        source_column, scale_column, product_column = st.columns(3, vertical_alignment='bottom')
     with source_column:
-        source = remembered_widget(st.selectbox, '資料集', sources, key='kbar_source', index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
-    if selected is not None and source != 'KBars_'+data['mode']:
+        source = remembered_widget(st.selectbox, '資料集', sources, key=prefix+'kbar_source', index=sources.index('KBars_'+data['mode']) if 'KBars_'+data['mode'] in sources else 0)
+    if not batch_research and selected is not None and source != 'KBars_'+data['mode']:
         st.info('目前檢視另一資料集；交易標記來自原回測，該資料集可能不包含成交期間。')
     scales = data[source]
     with scale_column:
-        scale = remembered_widget(st.selectbox, 'K 線週期', list(scales), key=f'kbar_scale-{source}')
+        scale = remembered_widget(st.selectbox, 'K 線週期', list(scales), key=f'{prefix}kbar_scale-{source}')
     frame = scales[scale]
     name = None
     if 'name' in frame:
         names = frame.name.dropna().unique().tolist()
-        if selected is not None and 'name' in selected:
+        if not batch_research and selected is not None and 'name' in selected:
             selected_names = selected['name'].dropna().unique().tolist()
             with product_column:
                 name = remembered_widget(st.selectbox, '商品', selected_names, key=f'kbar_trade_product-{source}-{scale}')
@@ -179,9 +192,11 @@ def render_kbars(data, selected):
             st.caption(f"交易商品：{name} ｜ 疊加 {len(selected)} 筆交易")
         elif names:
             with product_column:
-                name = remembered_widget(st.selectbox, '商品', names, key=f'kbar_product-{source}-{scale}')
+                name = remembered_widget(st.selectbox, '商品', names, key=f'{prefix}kbar_product-{source}-{scale}')
             if len(names) > 1:
                 frame = frame.loc[frame.name == name]
+            if batch_research and selected is not None and 'name' in selected:
+                selected = selected.loc[selected.name == name]
     if frame.empty:
         st.info('此資料集沒有對應商品資料。')
         return
@@ -196,13 +211,14 @@ def render_kbars(data, selected):
         st.error(str(error))
         return
 
-    topic = remembered_widget(st.radio, 'KBar 檢視', ['走勢與進出場', '欄位研究'], horizontal=True, key='kbar_view')
-    if topic == '欄位研究':
+    topic = (remembered_widget(st.radio, 'KBar 檢視', ['走勢與進出場', '欄位研究'],
+                              horizontal=True, key='kbar_view') if allow_research and not batch_research else None)
+    if batch_research or topic == '欄位研究':
         from research_ui import render_research
         research_fields = [c for c in schema if c not in ('Time', 'tTime', 'name')
                            and pd.api.types.is_numeric_dtype(schema[c])]
-        render_research(frame, research_fields, data, selected, source, scale, name)
-        return
+        return render_research(frame, research_fields, data, selected, source, scale, name,
+                               strategy_export, batch=batch_research)
 
     # Keep row identity through filtering so an SMA can use every source bar,
     # including earlier bars hidden by the date range or the field conditions.
