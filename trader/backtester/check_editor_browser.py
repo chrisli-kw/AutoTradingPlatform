@@ -1,4 +1,4 @@
-"""Headless Edge checks for the actual editor bridge and the design preview."""
+"""Headless Edge checks for the live workbench and editor bridge."""
 import asyncio
 import base64
 import json
@@ -1644,8 +1644,8 @@ async def check_settings_dialog(cdp, output):
         await cdp.click('.st-key-open_settings_dialog button')
         await cdp.wait_for('!!document.querySelector("[role=dialog] .st-key-settings_dialog_content")')
         box='document.querySelector("[role=dialog]:has(.st-key-settings_dialog_content)")'
-        await cdp.wait_for('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.width/innerWidth-.94)<.01&&Math.abs(r.height/innerHeight-.92)<.01})()')
-        assert await cdp.evaluate('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.x-innerWidth*.03)<3&&Math.abs(r.y-innerHeight*.04)<3})()')
+        await cdp.wait_for('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.width/innerWidth-.50)<.01&&Math.abs(r.height/innerHeight-.92)<.01})()')
+        assert await cdp.evaluate('(()=>{const r='+box+'.getBoundingClientRect();return Math.abs(r.x-innerWidth*.25)<3&&Math.abs(r.y-innerHeight*.04)<3})()')
         await cdp.wait_for('getComputedStyle('+box+').opacity==="1"')
         await cdp.wait_for('document.querySelectorAll("[data-settings-resize-edge]").length===8')
         for edge, dx, dy in [('w', 35, 0), ('e', -35, 0), ('n', 0, 25), ('s', 0, -25), ('nw', 20, 20), ('ne', -20, 20), ('sw', 20, -20), ('se', -20, -20)]:
@@ -2059,12 +2059,11 @@ async def check_floating_progress(cdp):
     await cdp.wait_for('!!'+frame)
     sizes=await cdp.evaluate('(()=>{const d='+frame+'.contentDocument,ids=["inline-mode-switch","fold-level","expand-top"],theme=document.querySelector(".st-key-appearance_control [data-baseweb=select]>div").getBoundingClientRect(),settings=document.querySelector(".st-key-open_settings_dialog button").getBoundingClientRect();return {heights:ids.map(id=>d.getElementById(id).getBoundingClientRect().height),options:Array.from(d.getElementById("fold-level").options).map(o=>o.text),theme:{width:theme.width,height:theme.height},settings:{width:settings.width,height:settings.height}}})()')
     from theme_options import UI_SCALE
-    assert max(sizes['heights'])-min(sizes['heights'])<.5, sizes
-    assert abs(sizes['heights'][0]-30*UI_SCALE)<.5, sizes
+    assert all(abs(height-target*UI_SCALE)<.5 for height,target in zip(sizes['heights'], [17.6,30,30])), sizes
     assert sizes['options']==['L1','L2','L3','L4','全部展開'], sizes
     assert abs(sizes['theme']['height']-30*UI_SCALE)<1 and abs(sizes['settings']['height']-30*UI_SCALE)<1, sizes
     assert abs(sizes['theme']['width']-112.5*UI_SCALE)<1 and abs(sizes['settings']['width']-30*UI_SCALE)<1, sizes
-    print('Toolbar sizing: appearance/settings at 75%, mode/fold/expand equal heights; five fold dropdown options passed:',sizes)
+    print('Toolbar sizing: compact appearance/settings, mode switch at 80%; five fold dropdown options passed:',sizes)
     await cdp.evaluate(frame+'.contentDocument.getElementById("expand").click()')
     await cdp.wait_for('!!document.querySelector("[data-editor-window]")')
     await cdp.wait_for('document.querySelector(".stApp").getAttribute("data-test-script-state")!=="running"&&!!document.querySelector("[data-qa-executions]")&&!window.__backtestModeChanging')
@@ -2720,7 +2719,7 @@ async def check():
                 return
             await cdp.wait_for('!!document.querySelector("[data-history-delete]")')
             assert await cdp.evaluate('getComputedStyle(document.querySelector(".st-key-metric_TotalProfit [data-testid=stMetricValue]")).color==="rgb(214, 166, 109)" && getComputedStyle(document.querySelector(".st-key-metric_WinRate [data-testid=stMetricValue]")).color==="rgb(48, 44, 38)"')
-            assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p"),scale=Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))||1;return Math.abs(t.getBoundingClientRect().width-38*scale)<.1 && Math.abs(t.getBoundingClientRect().height-22*scale)<.1 && getComputedStyle(p,"::after").content===\'"short"\'})()')
+            assert await cdp.evaluate('(()=>{const c=document.querySelector(".st-key-execution_mode label[data-baseweb=checkbox]"),t=c.firstElementChild,p=c.querySelector("[data-testid=stWidgetLabel] p"),scale=Number(getComputedStyle(document.documentElement).getPropertyValue("--studio-ui-scale"))||1;return Math.abs(t.getBoundingClientRect().width-30.4*scale)<.1 && Math.abs(t.getBoundingClientRect().height-17.6*scale)<.1 && getComputedStyle(p,"::after").content===\'"short"\'})()')
             await cdp.call('Input.dispatchMouseEvent',type='mouseMoved',x=5,y=5)
             await cdp.evaluate('document.activeElement?.blur()')
             await cdp.wait_for('getComputedStyle(document.querySelector("[data-history-delete]")).opacity==="0"')
@@ -3201,21 +3200,6 @@ async def check():
                         await cdp.wait_for(full_height_check)
             print('Tables: 201 total rows expand; 202 / 2,127 total rows paginate; 50 / 100 / last 27 rows fully expand without vertical scrollbars')
             await self_check_editor_persistence(cdp,alternate_strategy)
-            # Inspect both fixed product themes at desktop and mobile widths.
-            fragment = Path(__file__).with_name('design').joinpath('backtest-studio.html').read_text(encoding='utf-8')
-            preview = temporary/'preview.html'
-            preview.write_text('<!doctype html><html><meta charset="utf-8"><body style="margin:0;padding:20px;">'+fragment+'</body></html>', encoding='utf-8')
-            await cdp.call('Page.navigate', url=preview.as_uri())
-            await cdp.wait_for('!!document.getElementById("futures-studio-design")')
-            await cdp.call('Emulation.setDeviceMetricsOverride', width=1064, height=1000, deviceScaleFactor=1, mobile=False)
-            for appearance in ['light', 'oled']:
-                await cdp.evaluate(f'document.querySelector("[data-theme=\\"{appearance}\\"]").click()')
-                assert await cdp.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                image = await cdp.call('Page.captureScreenshot', format='png', captureBeyondViewport=True)
-                (output/f'design-{appearance}.png').write_bytes(base64.b64decode(image['data']))
-            await cdp.call('Emulation.setDeviceMetricsOverride', width=360, height=1000, deviceScaleFactor=1, mobile=False)
-            assert await cdp.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            print('Design: light / OLED switching, desktop and 360px overflow checks passed')
         except BaseException:
             if cdp:
                 try:

@@ -21,7 +21,7 @@ LABELS = dict(price='日 K 與均線', balance='累積損益', drawdown='每日�
               duration_all='持倉期間分布',
               duration_reason='依進場條件統計持倉期間')
 TIMELINES = {'price', 'balance', 'drawdown', 'returns', 'positions', 'equity'}
-PERFORMANCE_LAYOUT_VERSION = 3
+PERFORMANCE_LAYOUT_VERSION = 4
 HOLDINGS = {'positions', 'position_distribution', 'equity'}
 RECORD_CHARTS = {'balance', 'drawdown', 'returns', 'distribution', 'monthly', 'yearly'}
 DURATION_STATISTICS = {'中位數': 'median', '平均數': 'mean', '最小值': 'min', '最大值': 'max'}
@@ -158,7 +158,7 @@ def render_performance(records, data):
     color_scheme = st.session_state.get('studio_color_scheme', 'warm')
     colors, scale = palette(appearance), ui_scale()
     token = (data.get('created_at'), data.get('bars_file'), data.get('mode'))
-    style_key = appearance, color_scheme, tuple(sorted(colors.items())), scale
+    style_key = PERFORMANCE_LAYOUT_VERSION, appearance, color_scheme, tuple(sorted(colors.items())), scale
     st.session_state['performance_order'] = upgrade_performance_order(st.session_state.get('performance_order')) or load_performance_order()
     order = st.session_state['performance_order']
     opened = disclosure.opened

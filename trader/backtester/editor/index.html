@@ -2,7 +2,7 @@
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark;--bg:#0d0c09;--panel:#1b1813;--fg:#f4efe6;--muted:#d0c5b4;--line:#756b5b;--accent:#c9b393}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}button{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:5px;padding:5px 10px;cursor:pointer}button:hover{background:var(--line)}button:focus-visible{outline:2px solid var(--accent)}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px var(--studio-ui-font, system-ui, sans-serif)}button{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:5px;padding:5px 10px;cursor:pointer}button:hover{background:var(--line)}button:focus-visible{outline:2px solid var(--accent)}
 #shell{border:1px solid var(--line);border-radius:var(--radius,18px);box-shadow:var(--shadow,none);overflow:hidden;height:500px;display:flex;flex-direction:column}
 button:not([role="switch"]){border-radius:var(--button-radius,22px)}
 html[data-ui-style="floating"] #shell{border-color:color-mix(in srgb,var(--line) 50%,var(--bg))}
@@ -14,27 +14,27 @@ header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:6px;background:
 @media(max-width:560px){header>.fold-caption{display:none}header strong{width:100%}#hint{display:none}}
 #height-grip{cursor:ns-resize;touch-action:none;padding:4px 10px;color:var(--muted);font-size:18px;user-select:none}body.expanded #height-grip{display:none}
 .expand-icon{display:inline-flex;align-items:center;justify-content:center;width:22px;height:30px;min-height:30px;padding:1px;font-size:18px;line-height:1;flex-shrink:0}
-#fold-level{height:30px;min-height:30px;max-height:30px;min-width:88px;padding:0 6px;border:1px solid var(--line);border-radius:var(--button-radius,5px);background:var(--panel);color:var(--fg);font:9px/1.4 system-ui;cursor:pointer}
+#fold-level{height:30px;min-height:30px;max-height:30px;min-width:88px;padding:0 6px;border:1px solid var(--line);border-radius:var(--button-radius,5px);background:var(--panel);color:var(--fg);font:9px/1.4 var(--studio-ui-font, system-ui, sans-serif);text-align:left;cursor:pointer}
 #fold-level:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .editor-view-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 #editor-tab-control{display:flex;align-items:center;gap:3px;flex:1;min-width:min(100%,420px);overflow-x:auto;scrollbar-width:thin}
-#editor-tab-control button{flex:none;height:22px;padding:1px 6px;font:10px/18px Consolas,monospace;white-space:nowrap;border-color:transparent}
+#editor-tab-control button{flex:none;height:22px;padding:1px 6px;font:10px/18px var(--studio-ui-font, system-ui, sans-serif);white-space:nowrap;border-color:transparent}
 #editor-tab-control button[aria-selected="true"]{background:#d6a66d;color:#21190f;border-color:#d6a66d;font-weight:600}
 body.expanded #editor-tab-control{display:none}
 @media(max-width:560px){header strong{width:auto}}
 #inline-mode-control{display:flex;align-items:center;gap:14px;flex-shrink:0;margin-right:10px}
-#inline-mode-switch{position:relative;display:block;width:38px;min-width:38px;height:30px;min-height:30px;padding:0;border:0;border-radius:15px;cursor:pointer;background:var(--modeoff,#536178)}
-#inline-mode-thumb{position:absolute;left:3px;top:50%;transform:translateY(-50%);width:16px;height:16px;border-radius:50%;background:#fff;pointer-events:none}
-#inline-mode-switch[aria-checked="true"] #inline-mode-thumb{left:auto;right:3px}
-#inline-mode-label{font:12px system-ui;color:var(--fg);min-width:31px}
+#inline-mode-switch{position:relative;display:block;width:30.4px;min-width:30.4px;height:17.6px;min-height:17.6px;padding:0;border:0;border-radius:999px;cursor:pointer;background:var(--modeoff,#536178)}
+#inline-mode-thumb{position:absolute;left:2.4px;top:50%;transform:translateY(-50%);width:12.8px;height:12.8px;border-radius:50%;background:#fff;pointer-events:none}
+#inline-mode-switch[aria-checked="true"] #inline-mode-thumb{left:auto;right:2.4px}
+#inline-mode-label{font:12px var(--studio-ui-font, system-ui, sans-serif);color:var(--fg);min-width:31px}
 body.expanded #inline-mode-control{display:none}
-#editor .ace_search{background:var(--panel)!important;color:var(--fg)!important;border:1px solid var(--line)!important;border-radius:0 0 7px 7px;box-shadow:0 4px 14px #0004;padding:8px 30px 8px 8px;max-width:100%;font:13px system-ui}
+#editor .ace_search{background:var(--panel)!important;color:var(--fg)!important;border:1px solid var(--line)!important;border-radius:0 0 7px 7px;box-shadow:0 4px 14px #0004;padding:8px 30px 8px 8px;max-width:100%;font:13px var(--studio-ui-font, system-ui, sans-serif)}
 #editor .ace_search_form{display:flex;border:1px solid var(--line)!important;background:var(--bg)!important;max-width:100%}
-#editor .ace_search_field{box-sizing:border-box;height:30px;min-width:0;flex:1;background:var(--bg)!important;color:var(--fg)!important;font:9px/1.4 system-ui;padding:5px 7px}
+#editor .ace_search_field{box-sizing:border-box;height:30px;min-width:0;flex:1;border:0;background:var(--bg)!important;color:var(--fg)!important;font:9px/1.4 var(--studio-ui-font, system-ui, sans-serif);padding:5px 7px}
 #editor .ace_searchbtn,#editor .ace_button{background:var(--panel)!important;color:var(--fg)!important;border-color:var(--line)!important;opacity:1}
 #editor .ace_button.checked{background:var(--line)!important;outline:1px solid var(--muted)}
 #editor .ace_search_counter{color:var(--fg)!important}
-#editor .ace_searchbtn_close{background:none!important;color:var(--fg)!important;font:20px/22px system-ui;text-align:center;width:22px;height:22px;right:4px;top:6px}
+#editor .ace_searchbtn_close{background:none!important;color:var(--fg)!important;font:20px/22px var(--studio-ui-font, system-ui, sans-serif);text-align:center;width:22px;height:22px;right:4px;top:6px}
 #editor .ace_nomatch .ace_search_field{outline:1px solid #c24955}
 body.unified-scroll{overflow:hidden}
 body.unified-scroll #editor .ace_scrollbar-v{display:none!important}

@@ -222,21 +222,21 @@
     if(formulaMode)title.textContent='手動條件算式';
     else{
       title.dataset.editorRunQueue='true';title.setAttribute('role','status');
-      title.style.cssText=scaleStyle('flex:1;font:12px system-ui');
+      title.style.cssText=scaleStyle('flex:1;font:12px var(--studio-ui-font)');
     }
     bar.append(title);
     const modes=doc.createElement('div');modes.dataset.editorModes='true';modes.setAttribute('role','group');modes.setAttribute('aria-label','回測 mode');modes.style.cssText=scaleStyle('display:flex;align-items:center;gap:14px;flex-shrink:0');
     const modeSwitch=doc.createElement('button');modeSwitch.type='button';modeSwitch.dataset.editorModeSwitch='true';modeSwitch.setAttribute('role','switch');
-    modeSwitch.style.cssText=scaleStyle('position:relative;display:block;width:38px;min-width:38px;height:22px;min-height:22px;padding:0;border:0;border-radius:11px;cursor:pointer;flex-shrink:0');
-    const thumb=doc.createElement('span');thumb.dataset.editorModeThumb='true';thumb.setAttribute('aria-hidden','true');thumb.style.cssText=scaleStyle('position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;pointer-events:none');modeSwitch.append(thumb);
-    const modeLabel=doc.createElement('span');modeLabel.dataset.editorModeLabel='true';modeLabel.style.cssText=scaleStyle('font:12px system-ui;color:var(--studio-foreground);min-width:31px');
+    modeSwitch.style.cssText=scaleStyle('position:relative;display:block;width:30.4px;min-width:30.4px;height:17.6px;min-height:17.6px;padding:0;border:0;border-radius:999px;cursor:pointer;flex-shrink:0');
+    const thumb=doc.createElement('span');thumb.dataset.editorModeThumb='true';thumb.setAttribute('aria-hidden','true');thumb.style.cssText=scaleStyle('position:absolute;top:50%;transform:translateY(-50%);width:12.8px;height:12.8px;border-radius:50%;background:#fff;pointer-events:none');modeSwitch.append(thumb);
+    const modeLabel=doc.createElement('span');modeLabel.dataset.editorModeLabel='true';modeLabel.style.cssText=scaleStyle('font:12px var(--studio-ui-font);color:var(--studio-foreground);min-width:31px');
     modeSwitch.onclick=()=>message('backtester:set-execution-mode',{mode:modeSwitch.getAttribute('aria-checked')==='true'?'short':'long'});modes.append(modeSwitch,modeLabel);
     if(!formulaMode)bar.append(modes);
     let restored=null;
     for(const [text,action] of [['最大化／還原',()=>{
       if(restored){floating.style.cssText=restored;restored=null;}else{restored=floating.style.cssText;Object.assign(floating.style,{left:'6px',top:'6px',width:'calc(100vw - 12px)',height:'calc(100dvh - 12px)'});}syncFloating();
     }],['關閉 · Esc',collapseOverlay]]){
-      const button=doc.createElement('button');button.type='button';button.textContent=text;button.style.cssText=scaleStyle('font:12px system-ui;padding:3px 8px;border:1px solid var(--studio-border);border-radius:5px;background:var(--studio-surface);color:var(--studio-foreground);cursor:pointer');button.onclick=action;bar.append(button);
+      const button=doc.createElement('button');button.type='button';button.textContent=text;button.style.cssText=scaleStyle('font:12px var(--studio-ui-font);padding:3px 8px;border:1px solid var(--studio-border);border-radius:5px;background:var(--studio-surface);color:var(--studio-foreground);cursor:pointer');button.onclick=action;bar.append(button);
     }
     bar.onpointerdown=e=>{
       if(e.target.closest('button'))return;
@@ -252,7 +252,7 @@
     floatingTabs=doc.createElement('nav');floatingTabs.dataset.floatingEditorTabs='true';floatingTabs.setAttribute('role','tablist');floatingTabs.setAttribute('aria-label','放大策略編輯分頁');
     floatingTabs.style.cssText=scaleStyle('display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;padding:6px 9px;border-bottom:1px solid var(--studio-border)');
     for(const name of ['ExamineOpen','RaisePosition','StopLoss','StopProfit','StrategyConfig']){
-      const tab=doc.createElement('button');tab.type='button';tab.dataset.floatingEditorTab=name;tab.setAttribute('role','tab');tab.textContent=name;tab.style.cssText=scaleStyle('font:12px system-ui;white-space:nowrap;flex-shrink:0;padding:5px 9px;border:1px solid var(--studio-border);border-radius:5px;cursor:pointer');tab.onclick=()=>selectFloatingTab(name);floatingTabs.append(tab);
+      const tab=doc.createElement('button');tab.type='button';tab.dataset.floatingEditorTab=name;tab.setAttribute('role','tab');tab.textContent=name;tab.style.cssText=scaleStyle('font:12px var(--studio-ui-font);white-space:nowrap;flex-shrink:0;padding:5px 9px;border:1px solid var(--studio-border);border-radius:5px;cursor:pointer');tab.onclick=()=>selectFloatingTab(name);floatingTabs.append(tab);
     }
     if(formulaMode){
       floatingSummary=null;floatingTabs=null;
@@ -324,11 +324,11 @@
   function updateFloatingSummary(payload){
     if(!floatingSummary)return;
     floatingSummary.replaceChildren();
-    const title=parent.document.createElement('div');let label=payload?.label||'';const [timestamp,mode]=label.split(' · ');if(timestamp&&Number.isFinite(Date.parse(timestamp)))label=new Date(timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+' · '+(mode||'');title.textContent='最新一次回測'+(label?' · '+label:'');title.style.cssText=scaleStyle('font:11px system-ui;color:var(--studio-muted);margin-bottom:6px');floatingSummary.append(title);
+    const title=parent.document.createElement('div');let label=payload?.label||'';const [timestamp,mode]=label.split(' · ');if(timestamp&&Number.isFinite(Date.parse(timestamp)))label=new Date(timestamp).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+' · '+(mode||'');title.textContent='最新一次回測'+(label?' · '+label:'');title.style.cssText=scaleStyle('font:11px var(--studio-ui-font);color:var(--studio-muted);margin-bottom:6px');floatingSummary.append(title);
     const grid=parent.document.createElement('div');grid.style.cssText=scaleStyle('display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px 12px');
     for(const item of payload?.items||[]){
       const cell=parent.document.createElement('div'),label=parent.document.createElement('span'),value=parent.document.createElement('strong');
-      cell.dataset.editorMetric=item.key;cell.style.cssText=scaleStyle('display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font:12px system-ui');label.textContent=item.label;label.style.color='var(--studio-muted)';value.textContent=item.value;value.style.cssText=scaleStyle('font-size:16px;font-weight:500;font-variant-numeric:tabular-nums');value.dataset.summaryChange=String(item.change||0);value.dataset.recordHigh=String(!!item.record_high);value.style.color=item.record_high?'#d6a66d':item.change>0?'var(--studio-down)':item.change<0?'var(--studio-up)':'var(--studio-foreground)';
+      cell.dataset.editorMetric=item.key;cell.style.cssText=scaleStyle('display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font:12px var(--studio-ui-font)');label.textContent=item.label;label.style.color='var(--studio-muted)';value.textContent=item.value;value.style.cssText=scaleStyle('font-size:16px;font-weight:500;font-variant-numeric:tabular-nums');value.dataset.summaryChange=String(item.change||0);value.dataset.recordHigh=String(!!item.record_high);value.style.color=item.record_high?'#d6a66d':item.change>0?'var(--studio-down)':item.change<0?'var(--studio-up)':'var(--studio-foreground)';
       cell.append(label,value);
       if(item.delta){const delta=parent.document.createElement('span');delta.dataset.editorDelta=item.key;delta.textContent=item.delta;delta.style.cssText=scaleStyle('font-size:13.6px;font-variant-numeric:tabular-nums;white-space:nowrap');delta.style.color=item.key==='TotalProfit'&&item.record_high?'#d6a66d':item.delta_change>0?'var(--studio-down)':item.delta_change<0?'var(--studio-up)':'var(--studio-foreground)';cell.append(delta);}
       grid.append(cell);
@@ -391,7 +391,9 @@
     const button=floating.querySelector('[data-editor-mode-switch]'),long=mode==='long';
     button.setAttribute('aria-checked',String(long));button.setAttribute('aria-label','回測 mode：'+mode+'；切換為 '+(long?'short':'long'));button.title='切換回測資料集；目前為 '+mode;
     button.style.background=long?'#35956b':'var(--studio-border)';
-    floating.querySelector('[data-editor-mode-thumb]').style.transform=long?'translateX(16px)':'translateX(0)';
+    const thumb=floating.querySelector('[data-editor-mode-thumb]');
+    thumb.style.left=long?'auto':scaleStyle('2.4px');
+    thumb.style.right=long?scaleStyle('2.4px'):'auto';
     floating.querySelector('[data-editor-mode-label]').textContent=mode;
   }
   function syncFloating(){
@@ -454,6 +456,7 @@
       document.getElementById('hint').textContent='Ctrl+Enter 套用算式';
     }
     const scale=args.ui_scale || 1;
+    document.documentElement.style.setProperty('--studio-ui-font',parent.getComputedStyle(parent.document.documentElement).getPropertyValue('--studio-ui-font'));
     baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');
     editor.setFontSize(args.font_size || 14*scale);
     if(preferredHeight===null){try{preferredHeight=Number(parent.localStorage.getItem('backtester-height:'+args.editor_id)||parent.sessionStorage.getItem('backtester-height:'+args.editor_id))||null;}catch(_){}}

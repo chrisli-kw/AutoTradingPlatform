@@ -17,6 +17,7 @@ from viewer_cache import run_analysis
 SMA_DEFAULTS = (120, 360, 7200)
 SMA_COLORS = ('#d49338', '#4a91df', '#ad70dc')
 SMA_FIELDS = tuple(f'__studio_price_sma_{slot}' for slot in range(1, 4))
+KBAR_LAYOUT_VERSION = 3
 INTRADAY_HOVER = '%Y %b %d %H:%M'
 DATE_TICKS = [
     dict(dtickrange=[None, 60_000], value='%H:%M:%S<br>%Y-%m-%d'),
@@ -99,7 +100,7 @@ def render_kbar_panels(load_window, indicators, selected, padding, compress_gaps
         if frame is not None and not frame.empty:
             build = lambda: build_kbar_panels(frame, indicators, selected, padding, compress_gaps, appearance,
                                              opened, sma_periods=periods)
-            key = ('kbar-panels', result.get('_bars_identity', (result['created_at'],)), window_key, tuple(indicators),
+            key = ('kbar-panels', KBAR_LAYOUT_VERSION, result.get('_bars_identity', (result['created_at'],)), window_key, tuple(indicators),
                    tuple(sorted(opened)), periods, padding, compress_gaps, appearance,
                    tuple(sorted(palette(appearance).items())), ui_scale())
             if len(frame)*(len(opened)+5+len(periods)) > 150_000:

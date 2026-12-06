@@ -157,7 +157,8 @@ def cached_overview(token, source, scale, name, indicators, limit, _frame, sma_p
     return overview_bars(_frame, indicators, limit, sma_periods, _sma_source)
 
 
-def render_kbars(data, selected, strategy_export=None, *, batch_research=False, allow_research=True, market_controls=None):
+def render_kbars(data, selected, strategy_export=None, *, batch_research=False, allow_research=True,
+                 market_controls=None, report_research=None):
     selected_frame = pd.DataFrame(trade_records(selected))
     selected = selected_frame if not selected_frame.empty else None
     sources = [key for key in ['KBars_short', 'KBars_long'] if data.get(key)]
@@ -218,7 +219,7 @@ def render_kbars(data, selected, strategy_export=None, *, batch_research=False, 
         research_fields = [c for c in schema if c not in ('Time', 'tTime', 'name')
                            and pd.api.types.is_numeric_dtype(schema[c])]
         return render_research(frame, research_fields, data, selected, source, scale, name,
-                               strategy_export, batch=batch_research)
+                               strategy_export, batch=batch_research, report=report_research)
 
     # Keep row identity through filtering so an SMA can use every source bar,
     # including earlier bars hidden by the date range or the field conditions.

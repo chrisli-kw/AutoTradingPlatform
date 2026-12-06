@@ -248,30 +248,16 @@ def add_exposure_panels(data, baseline, appearance, opened, controls, settings):
             end_title = '日終持倉' if scope == '整日' else '時段末持倉'
             fields = {'end': ('end_qty',), 'peak': ('peak_qty',), 'either': ('end_qty', 'peak_qty')}
             labels = {'end': end_title, 'peak': '最高持倉', 'either': '任一符合'}
-            with st.container(key='position_qty_adjust'):
-                target, less, track, more = st.columns([3, 1, 5, 1], gap='small', vertical_alignment='bottom')
-            matching = remembered_widget(target.selectbox, '篩選依據', list(fields), key='position_filter_field',
+            matching = remembered_widget(st.selectbox, '篩選依據', list(fields), key='position_filter_field',
                                           index=2, format_func=labels.get)
             observed = active[list(fields[matching])].stack().dropna()
             minimum = min(0, int(observed.min())) if not observed.empty else 0
             maximum = max(0, int(observed.max())) if not observed.empty else 0
             options = ['全部', *range(minimum, maximum+1)]
-            slider_key = 'position_filter_qty'
-
-            def step(amount):
-                current = st.session_state.get(slider_key, '全部')
-                index = options.index(current) if current in options else 0
-                value = options[max(0, min(len(options)-1, index+amount))]
-                st.session_state[slider_key] = value
-                st.session_state.setdefault('_filter_widget_drafts', {})[slider_key] = value
-
-            amount = remembered_widget(track.select_slider, '持倉口數', options, key=slider_key,
-                                       format_func=str,
-                                       help='滑到「全部」可清除篩選，選定口數後顯示符合的交易日。')
-            less.button('−', key='position_qty_less', on_click=step, args=(-1,),
-                        help='減少一格', disabled=amount == options[0])
-            more.button(r'\+', key='position_qty_more', on_click=step, args=(1,),
-                        help='增加一格', disabled=amount == options[-1])
+            from slider_ui import position_slider
+            with st.container(key='position_qty_adjust'):
+                amount = position_slider('持倉口數', options, key='position_filter_qty',
+                                         help='輸入或滑到「全部」可清除篩選，選定口數後顯示符合的交易日。')
             lots = [] if amount == '全部' else [amount]
             monthly = granularity == '月概覽' and not lots
             chart = go.Figure()

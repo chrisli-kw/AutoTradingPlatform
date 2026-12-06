@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 * { box-sizing:border-box }
-body { margin:0; font:calc(12px * var(--scale,1.265)) system-ui,"Microsoft JhengHei","Noto Sans TC",sans-serif; color:var(--foreground); background:var(--surface) }
+body { margin:0; font:calc(12px * var(--scale,1.265)) var(--studio-ui-font, system-ui, sans-serif); color:var(--foreground); background:var(--surface) }
 button,input,select { font:inherit; color:inherit }
-button,select,#hex,#scale-value { background:var(--surface); border:1px solid var(--border); border-radius:var(--button-radius); padding:.34em .66em }
+button,select,#hex,.range-controls input[type=number] { background:var(--surface); border:1px solid var(--border); border-radius:var(--button-radius); padding:.34em .66em }
 button { cursor:pointer }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 .layout { display:grid; grid-template-columns:minmax(0,39fr) minmax(0,61fr); gap:calc(12px * var(--scale,1.265)); padding:3px }
@@ -26,8 +26,8 @@ input[type=range] { display:block; width:100%; margin:.45em 0; accent-color:var(
 #hue { appearance:none; height:8px; border-radius:10px; background:linear-gradient(to right,red,#ff0,lime,cyan,blue,magenta,red); margin:.8em 0 }
 #hue::-webkit-slider-thumb { appearance:none; width:15px; height:15px; border-radius:50%; background:#fff; border:1px solid #555 }
 .hex-row,.actions,.sample-nav { display:flex; align-items:center; gap:.55em }
-#hex { width:100%; min-width:0; font-family:monospace; text-align:center }
-#hex,#scale-value,.display select { height:calc(40px * var(--scale,1.265)); font-size:calc(12px * var(--scale,1.265)); line-height:1.4 }
+#hex { width:100%; min-width:0; font-family:monospace; text-align:left }
+#hex,.range-controls input[type=number],.display select { height:calc(40px * var(--scale,1.265)); font-size:calc(12px * var(--scale,1.265)); line-height:1.4 }
 .sample { background:var(--background); border:1px solid var(--border); border-radius:var(--radius); padding:.7em }
 .sample-nav { justify-content:space-between; flex-wrap:wrap; margin-bottom:.6em }
 .sample-tab { padding:.35em .7em; background:var(--tint); border-radius:var(--button-radius) }
@@ -37,14 +37,16 @@ table { border-collapse:collapse; width:100%; background:var(--surface); font-va
 th,td { text-align:center; vertical-align:middle; padding:var(--row-pad) .5em; border-bottom:1px solid var(--border) }
 th { background:var(--tint) }
 .display { margin-top:.8em }
-.display>:is(.scale-row,label) { display:grid; grid-template-columns:minmax(6.5em,auto) minmax(0,1fr) auto; gap:.5em; align-items:center; margin:.25em 0 }
-.display select { grid-column:2/-1; min-width:0; text-align:center }
-.scale-entry { display:flex; align-items:center; gap:.3em }
-#scale-value { width:6em; min-width:0; text-align:center }
+.display>label { display:grid; grid-template-columns:minmax(6.5em,auto) minmax(0,1fr) auto; gap:.5em; align-items:center; margin:.25em 0 }
+.display select { grid-column:2/-1; min-width:0; text-align:left }
+.range-row { display:grid; gap:.2em; margin:.45em 0; }
+.range-controls { display:grid; grid-template-columns:1.25em minmax(0,1fr) 1.25em minmax(3.5em,5em); gap:.35em; align-items:center; }
+.range-controls button { padding:0; border:0; background:transparent; }
+.range-controls input[type=number] { width:100%; min-width:0; padding-inline:.35em; appearance:textfield; }
+.range-controls input[type=number]::-webkit-inner-spin-button { appearance:none; }
 .actions { justify-content:space-between; padding:.65em 3px 3px }
 #contrast { color:#251604; background:#ffe4b1; border-radius:6px; padding:.35em .55em; margin:.5em 0 0; font-size:.9em }
 @media(max-width:660px){ .layout { grid-template-columns:minmax(0,1fr) } }
-@media(max-width:380px){ .display>.scale-row { grid-template-columns:minmax(0,1fr) auto } .scale-row>label { grid-column:1/-1 } }
 </style>
 </head>
 <body>
@@ -54,7 +56,12 @@ th { background:var(--tint) }
     <div class="modes" aria-label="編輯配色模式"><button type="button" data-mode="light">淺色</button><button type="button" data-mode="oled">OLED 深色</button></div>
     <div id="swatches"></div>
     <div id="plane" aria-label="飽和度與明度" tabindex="0"><span id="dot"></span></div>
-    <input id="hue" type="range" min="0" max="359" aria-label="色相">
+    <div class="range-row"><label for="hue">色相</label><div class="range-controls">
+      <button type="button" data-step="-1" aria-label="降低色相">−</button>
+      <input id="hue" type="range" min="0" max="359">
+      <button type="button" data-step="1" aria-label="提高色相">+</button>
+      <input id="hue-value" type="number" min="0" max="359" aria-label="手動輸入色相">
+    </div></div>
     <label class="hex-row">HEX <input id="hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" spellcheck="false"></label>
     <p id="contrast" role="status" hidden></p>
   </section>
@@ -71,9 +78,19 @@ th { background:var(--tint) }
     </div>
     <div class="display">
       <h2>顯示設定</h2>
-      <div class="scale-row"><label for="scale">介面縮放</label><input type="range" id="scale" min="75" max="125" step="0.1"><span class="scale-entry"><input id="scale-value" type="number" min="75" max="125" step="0.1" aria-label="手動輸入介面縮放百分比"><span aria-hidden="true">%</span></span></div>
+      <div class="range-row"><label for="scale">介面縮放（%）</label><div class="range-controls">
+        <button type="button" data-step="-1" aria-label="縮小介面">−</button>
+        <input type="range" id="scale" min="75" max="125" step="0.1">
+        <button type="button" data-step="1" aria-label="放大介面">+</button>
+        <input id="scale-value" type="number" min="75" max="125" step="0.1" aria-label="手動輸入介面縮放百分比">
+      </div></div>
       <label>表格密度 <select id="density"><option value="compact">緊湊</option><option value="standard">標準</option><option value="comfortable">寬鬆</option></select></label>
-      <label>編輯器字級 <input type="range" id="editor_font" min="11" max="24" step="1"><output id="editor_font-value"></output></label>
+      <div class="range-row"><label for="editor_font">編輯器字級（px）</label><div class="range-controls">
+        <button type="button" data-step="-1" aria-label="縮小編輯器字級">−</button>
+        <input type="range" id="editor_font" min="11" max="24" step="1">
+        <button type="button" data-step="1" aria-label="放大編輯器字級">+</button>
+        <input id="editor_font-value" type="number" min="11" max="24" aria-label="手動輸入編輯器字級">
+      </div></div>
       <pre id="code" style="margin:.45em 0 0;white-space:pre-wrap">strategy.run()</pre>
     </div>
   </section>

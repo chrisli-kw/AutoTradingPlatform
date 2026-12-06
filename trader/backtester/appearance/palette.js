@@ -2,7 +2,7 @@
   const element = id => document.getElementById(id);
   const css = document.documentElement.style;
   const plane = element('plane'), hue = element('hue'), hex = element('hex');
-  const scaleEntry = element('scale-value'), saveButton = element('save');
+  const saveButton = element('save');
   let args, profile, mode, field, hsv, pointer, sequence = 0;
   let renderedProfile;
   const clamp = value => Math.min(1, Math.max(0, value));
@@ -62,10 +62,12 @@
     warning.hidden = !weak;
     warning.textContent = weak ? '部分文字與背景對比偏低，建議調亮或調暗文字。' : '';
     element('scale').value = profile.scale;
-    if (document.activeElement !== scaleEntry) scaleEntry.value = profile.scale;
-    element('density').value = profile.density;
     element('editor_font').value = profile.editor_font;
-    element('editor_font-value').value = profile.editor_font + ' px';
+    for (const id of ['hue', 'scale', 'editor_font']) {
+      const entry = element(id+'-value');
+      if (document.activeElement !== entry) entry.value = element(id).value;
+    }
+    element('density').value = profile.density;
     element('code').style.fontSize = profile.editor_font + 'px';
   }
   function resetPicker() {
@@ -105,12 +107,6 @@
     previewColor();
   });
   plane.addEventListener('keyup', event => { if (event.key.startsWith('Arrow')) commit(); });
-  hue.addEventListener('input', () => {
-    hsv.h = Number(hue.value);
-    if (hsv.s === 0 || hsv.v === 0) { hsv.s = .65; hsv.v = .8; }
-    previewColor();
-  });
-  hue.addEventListener('change', () => commit());
   hex.addEventListener('input', () => {
     if (!hex.validity.valid || !hex.value) return;
     profile.colors[mode][field] = hex.value.toLowerCase();
@@ -119,32 +115,48 @@
   });
   hex.addEventListener('change', () => { if (hex.validity.valid && hex.value) commit(); else resetPicker(); });
   hex.addEventListener('keydown', event => { if (event.key === 'Enter') hex.blur(); });
-  for (const id of ['scale', 'editor_font']) {
-    const control = element(id);
-    control.addEventListener('input', () => { profile[id] = Number(control.value); paint(); });
-    control.addEventListener('change', () => commit());
-  }
-  function applyScaleEntry() {
-    const previous = profile.scale;
-    const value = scaleEntry.valueAsNumber;
-    if (Number.isFinite(value)) {
-      profile.scale = Math.max(Number(scaleEntry.min), Math.min(Number(scaleEntry.max), Math.round(value * 10) / 10));
+  for (const id of ['hue', 'scale', 'editor_font']) {
+    const range = element(id), entry = element(id+'-value');
+    function previewRange() {
+      if (id === 'hue') {
+        hsv.h = Number(range.value);
+        if (hsv.s === 0 || hsv.v === 0) { hsv.s = .65; hsv.v = .8; }
+        previewColor();
+      } else {
+        profile[id] = Number(range.value);
+        paint();
+      }
     }
-    scaleEntry.value = profile.scale;
-    paint();
-    return profile.scale !== previous;
-  }
-  scaleEntry.addEventListener('blur', event => {
-    if (applyScaleEntry() && event.relatedTarget !== saveButton) commit();
-  });
-  scaleEntry.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
+    function applyEntry() {
+      const previous = range.value;
+      if (Number.isFinite(entry.valueAsNumber)) range.value = entry.value;
+      entry.value = range.value;
+      if (range.value === previous) return false;
+      previewRange();
+      return true;
+    }
+    range.addEventListener('input', previewRange);
+    range.addEventListener('change', () => commit());
+    for (const button of range.parentElement.querySelectorAll('[data-step]')) {
+      button.addEventListener('click', () => {
+        const previous = range.value;
+        range.stepUp(Number(button.dataset.step));
+        if (range.value === previous) return;
+        previewRange();
+        commit();
+      });
+    }
+    entry.addEventListener('blur', event => {
+      if (applyEntry() && event.relatedTarget !== saveButton) commit();
+    });
+    entry.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
       event.preventDefault();
-      const changed = applyScaleEntry();
-      scaleEntry.blur();
+      const changed = applyEntry();
+      entry.blur();
       if (changed) commit();
-    }
-  });
+    });
+  }
   element('density').addEventListener('change', event => { profile.density = event.target.value; paint(); commit(); });
   element('reset').addEventListener('click', () => { profile.colors[mode] = {}; resetPicker(); commit(); });
   saveButton.addEventListener('click', () => commit(true));
@@ -155,6 +167,7 @@
   window.addEventListener('message', event => {
     if (event.source !== parent || event.data.type !== 'streamlit:render') return;
     args = event.data.args;
+    css.setProperty('--studio-ui-font', parent.getComputedStyle(parent.document.documentElement).getPropertyValue('--studio-ui-font'));
     const incoming = JSON.stringify(args.profile);
     if (incoming !== renderedProfile && pointer === undefined) {
       profile = structuredClone(args.profile);
@@ -170,6 +183,7 @@
         button.type = 'button';
         button.dataset.role = key;
         button.textContent = label;
+        if (key === 'border') button.title = '調整目前配色模式的卡片、表格與控制項邊框。';
         button.append(document.createElement('span'));
         button.addEventListener('click', () => { field = key; resetPicker(); });
         element('swatches').append(button);

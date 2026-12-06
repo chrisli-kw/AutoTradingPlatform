@@ -368,12 +368,14 @@ def compute(bars, records, selected, config, shared=None):
     return result
 
 
-def compute_batch(bars, records, selected, config):
+def compute_batch(bars, records, selected, config, report=None):
     from research_scores import score_tool
 
     shared = shared_analysis(bars, records, selected, config, reuse_forward=True)
     results, scores = [], []
     for index, tool in enumerate(TOOLS):
+        if report is not None:
+            report(index+1, tool)
         current = dict(config, tool=tool)
         reason = None
         if index in (2, 5) and records.empty:
@@ -402,7 +404,7 @@ def _step(container, number, label):
                        unsafe_allow_html=True)
 
 
-def render_research(frame, numeric, data, selected, source, scale, name, strategy_export=None, *, batch=False):
+def render_research(frame, numeric, data, selected, source, scale, name, strategy_export=None, *, batch=False, report=None):
     if not numeric:
         st.info('此資料集沒有數值欄位。')
         return
@@ -410,6 +412,10 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
     from filters import remembered_value, remembered_widget
     def control(widget, label, *args, name, **kwargs):
         return remembered_widget(widget, label, *args, key='study-'+name+'-'+key, **kwargs)
+    from slider_ui import adjustable_slider
+    def study_slider(container, label, *args, name, **kwargs):
+        return adjustable_slider(container, label, *args, key='study-'+name+'-'+key, **kwargs)
+
     preparation = st.container(key='research_preparation', border=True)
     _step(preparation, 1, '準備資料')
     modes = ['直接分析原始欄位', '自訂特徵／條件']
@@ -423,6 +429,8 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
     conditions, match = [], 'AND'
     apply_key = '_study_apply:'+key
     apply_requested = st.session_state.pop(apply_key, False)
+    if apply_requested and report is not None:
+        report(1, TOOLS[0])
     if not custom:
         preparation.caption('在下一步選擇要分析的原始欄位。')
     if custom:
@@ -481,7 +489,7 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
                     if apply_requested:
                         from research_features import calculate_python_features
                         try:
-                            with preparation, st.spinner('執行自訂特徵…'):
+                            with preparation, (nullcontext() if report is not None else st.spinner('執行自訂特徵…')):
                                 values = calculate_python_features(input_frame, program, scale)
                             stored = st.session_state['_research_python_values'] = (revision, values, uuid4().hex)
                         except Exception as error:
@@ -590,9 +598,9 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
         others, lags, period, selected_only = [], [0, 1, 5, 20], 'month', False
         with st.expander('欄位分布、describe 與進場比較', expanded=False) if batch else nullcontext():
             if batch or tool in (TOOLS[0], TOOLS[2]):
-                p, q = st.columns(2, vertical_alignment='bottom')
-                bins = control(p.slider, '直方圖分箱數', 5, 100, 30, name='bins', help='分箱越多越細，樣本較少時容易顯得鋸齒；此設定只影響直方圖顯示，不改變 describe。')
-                bandwidth = control(q.slider, 'KDE 頻寬倍率（Scott）', .25, 3., 1., .05, name='bandwidth', help='以 Scott 頻寬乘上此倍率；小於 1 顯示更多局部起伏，大於 1 更平滑，不代表統計顯著性。')
+                with st.container(key='research_distribution_sliders'):
+                    bins = study_slider(st.container(), '直方圖分箱數', 5, 100, 30, name='bins', help='分箱越多越細，樣本較少時容易顯得鋸齒；此設定只影響直方圖顯示，不改變 describe。')
+                    bandwidth = study_slider(st.container(), 'KDE 頻寬倍率（Scott）', .25, 3., 1., .05, name='bandwidth', help='以 Scott 頻寬乘上此倍率；小於 1 顯示更多局部起伏，大於 1 更平滑，不代表統計顯著性。')
                 if batch or tool == TOOLS[0]:
                     threshold = control(st.number_input, 'ECDF 查詢門檻', value=35., format='%.5f', name='threshold', help='計算所選母體中，欄位值小於等於此門檻的比例。')
         with st.expander('後續報酬、分位數與樣本外驗證', expanded=True) if batch else nullcontext():
@@ -607,9 +615,9 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
                 if batch or tool in (TOOLS[3], TOOLS[6]):
                     horizon = int(control(st.number_input, '穩定性與樣本外後續棒數' if batch else '後續 K 棒數', 1, 10000, 20, name='horizon', help='以原始 K 棒順序計算，目標棒完成時間不可超過結束時間。'))
                 if batch or tool in (TOOLS[1], TOOLS[6]):
-                    quantiles = control(st.slider, '分位組數', 2, 10, 5, name='quantiles', help='依欄位數值把樣本近似等量分組；重複值多時實際組數可能減少。')
+                    quantiles = study_slider(st.container(), '分位組數', 2, 10, 5, name='quantiles', help='依欄位數值把樣本近似等量分組；重複值多時實際組數可能減少。')
                 if batch or tool == TOOLS[6]:
-                    folds = control(st.slider, '樣本外驗證輪數', 2, 8, 4, name='folds', help='逐步擴大訓練窗，每輪驗證下一段資料；輪數多時每輪測試樣本較少。')
+                    folds = study_slider(st.container(), '樣本外驗證輪數', 2, 8, 4, name='folds', help='逐步擴大訓練窗，每輪驗證下一段資料；輪數多時每輪測試樣本較少。')
         with st.expander('時間穩定性、相關性與落後分析', expanded=False) if batch else nullcontext():
             if batch or tool == TOOLS[3]:
                 period = {'每月': 'month', '每年': 'year', '盤中時段': 'session'}[control(st.selectbox, '時間分組', ['每月', '每年', '盤中時段'], name='period', help='比較不同期間的分位數；盤中分為 08:45–13:45 與其餘時段。')]
@@ -737,8 +745,7 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
         records = records.loc[records.name == name]
     if batch:
         try:
-            with st.spinner('共用特徵與前瞻報酬，分析八項工具…'):
-                results, scores, included, timeline = compute_batch(bars, records, chosen, config)
+            results, scores, included, timeline = compute_batch(bars, records, chosen, config, report=report)
             st.session_state['_research_batch_result'] = dict(identity=identity, config=config, results=results,
                 scores=scores, included=included, timeline=timeline, bars=bars, key=key)
         except (ValueError, KeyError, TypeError) as error:

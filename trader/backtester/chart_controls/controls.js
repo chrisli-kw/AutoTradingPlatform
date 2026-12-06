@@ -255,7 +255,7 @@ function install(key,revision,syncGroup,reorderKeys=[],workspace='',allowExpand=
     card.dataset.chartCustomExpand=String(allowExpand);
     card.dataset.chartReorderable=String(reorderKeys.includes(key));
     toolbar=doc.createElement('div');toolbar.className='studio-chart-toolbar';toolbar.style.cssText=scaleStyle('display:flex;align-items:center;gap:8px;justify-content:flex-end;min-height:34px;padding:2px 8px;touch-action:none;');
-    windowTitle=doc.createElement('span');windowTitle.textContent='拖曳移動／四邊或右下角調整大小';windowTitle.style.cssText=scaleStyle('font:12px system-ui;color:var(--studio-muted);margin-right:auto');windowTitle.hidden=true;toolbar.append(windowTitle);
+    windowTitle=doc.createElement('span');windowTitle.textContent='拖曳移動／四邊或右下角調整大小';windowTitle.style.cssText=scaleStyle('font:12px var(--studio-ui-font);color:var(--studio-muted);margin-right:auto');windowTitle.hidden=true;toolbar.append(windowTitle);
     maximize=doc.createElement('button');maximize.type='button';maximize.textContent='最大化／還原';maximize.dataset.chartMaximize=key;maximize.hidden=true;
     maximize.onclick=()=>{if(restoredSize){card.style.cssText=restoredSize;restoredSize=null;}else{restoredSize=card.style.cssText;card.style.setProperty('left','6px','important');card.style.setProperty('top','6px','important');card.style.setProperty('width','calc(100vw - 12px)','important');card.style.setProperty('height','calc(100dvh - 12px)','important');}resize();};toolbar.append(maximize);
     toolbar.onpointerdown=event=>{

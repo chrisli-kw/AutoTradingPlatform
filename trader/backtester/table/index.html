@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-*{box-sizing:border-box}html,body{margin:0;font:13px system-ui,sans-serif;color:var(--fg,#203552);background:var(--surface,#fff)}
+*{box-sizing:border-box}html,body{margin:0;font:13px var(--studio-ui-font, system-ui, sans-serif);color:var(--fg,#203552);background:var(--surface,#fff)}
 #shell{border:1px solid var(--border,#94abc9);border-radius:var(--radius,18px);box-shadow:var(--shadow,none);overflow:hidden;background:var(--surface,#fff)}
 footer button,footer select,footer input{border-radius:var(--button-radius,22px)!important}
 #scroll{overflow-x:auto;overflow-y:hidden}table{width:100%;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
@@ -15,7 +15,7 @@ tbody tr:last-child td{border-bottom:0}tbody tr.selectable{cursor:pointer}tbody 
 td input[type=checkbox]{vertical-align:middle;margin:0}
 footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-top:1px solid var(--border,#94abc9);background:var(--head,#e6eefb);color:var(--fg,#203552);font-size:12px}
 footer input{width:65px;background:var(--surface,#fff);color:var(--fg,#203552);border:1px solid var(--border,#94abc9);border-radius:5px;padding:4px}footer label{white-space:nowrap}footer div{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;min-width:0}button,select{font:inherit}footer button,select{background:var(--surface,#fff);border:1px solid var(--border,#94abc9);border-radius:5px;color:var(--fg,#203552);padding:4px 8px;cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,tr:focus-visible{outline:2px solid var(--accent,#285bd5);outline-offset:-2px}#empty{padding:24px;text-align:center;color:var(--fg,#203552)}
-footer :is(input,select){height:30px;font-size:9px;line-height:1.4;text-align:center}
+footer :is(input,select){height:30px;font-size:9px;line-height:1.4;text-align:left}
 </style></head><body><div id="shell"><div id="scroll"><table aria-label="資料表"><thead></thead><tbody></tbody></table><div id="empty" hidden>沒有符合條件的資料</div></div><footer><span id="count"></span><div><label>每頁 <select id="page-size"><option>25</option><option selected>50</option><option>100</option></select></label><button id="first" aria-label="第一頁">第一頁</button><button id="previous" aria-label="上一頁">上一頁</button><span id="page"></span><button id="next" aria-label="下一頁">下一頁</button><button id="last" aria-label="最後一頁">最後一頁</button><label>跳至 <input id="page-jump" type="number" min="1" value="1" aria-label="跳至頁碼"> 頁</label><button id="go" aria-label="跳頁">前往</button></div></footer></div><script>
 (() => {
 const baseStyle=document.querySelector('style'),baseCss=baseStyle.textContent;
@@ -33,12 +33,14 @@ function alignHeader(){
   const viewport=pane&&parent.getComputedStyle(pane).overflowY==='auto'
     ? pane.getBoundingClientRect() : frame.closest('[data-testid="stMain"]')?.getBoundingClientRect();
   const nav=frame.closest('.st-key-workspace_right')?.querySelector('.studio-analysis-jumps');
-  const top=Math.max(0,viewport?.top||0,nav?.getBoundingClientRect().bottom||0);
+  const appHeader=parent.document.querySelector('.st-key-global_header')?.getBoundingClientRect();
+  const top=Math.max(0,viewport?.top||0,nav?.getBoundingClientRect().bottom||0,appHeader?.bottom||0);
   const head=document.querySelector('thead').getBoundingClientRect();
   const body=document.querySelector('tbody').getBoundingClientRect();
   const scroll=document.getElementById('scroll').getBoundingClientRect();
   const naturalTop=Math.max(head.top,scroll.top);
-  const offset=Math.max(0,Math.min(top-frame.getBoundingClientRect().top-naturalTop,body.bottom-naturalTop-head.height));
+  const limit=Math.min(body.bottom,scroll.bottom)-naturalTop-head.height;
+  const offset=Math.max(0,Math.min(top-frame.getBoundingClientRect().top-naturalTop,limit));
   document.documentElement.style.setProperty('--header-offset',offset+'px');
 }
 function scheduleHeader(){
@@ -78,7 +80,7 @@ document.getElementById('empty').hidden=rows.length>0;document.getElementById('c
 document.querySelector('footer div').style.display=rows.length<=expandedRowLimit?'none':'flex';
 saveView();requestAnimationFrame(syncHeight);}
 function sort(index){ascending=sortColumn===index?!ascending:true;sortColumn=index;order.sort((a,b)=>{const x=rows[a][index],y=rows[b][index];if(x===null)return 1;if(y===null)return -1;return(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'zh-Hant',{numeric:true}))*(ascending?1:-1)});page=0;draw()}
-window.addEventListener('message',event=>{if(event.source!==parent||event.data.type!=='streamlit:render')return;const args=event.data.args,p=args.palette;selectionSession=args.selection_session||null;const scale=args.ui_scale||1;document.documentElement.dataset.density=args.density||'standard';baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');Object.entries(p).forEach(([key,value])=>document.documentElement.style.setProperty('--'+key,value));document.documentElement.style.colorScheme=args.appearance==='oled'?'dark':'light';stateKey='backtester-table-v1:'+args.state_key;maxHeight=args.height||500;selectable=args.selectable;multiple=!!args.multiple;setStickyHeader(!!args.sticky_header);
+window.addEventListener('message',event=>{if(event.source!==parent||event.data.type!=='streamlit:render')return;const args=event.data.args,p=args.palette;selectionSession=args.selection_session||null;const scale=args.ui_scale||1;document.documentElement.style.setProperty('--studio-ui-font',parent.getComputedStyle(parent.document.documentElement).getPropertyValue('--studio-ui-font'));document.documentElement.dataset.density=args.density||'standard';baseStyle.textContent=baseCss.replace(/(-?\d*\.?\d+)px\b/g,(_,value)=>(Number(value)*scale)+'px');Object.entries(p).forEach(([key,value])=>document.documentElement.style.setProperty('--'+key,value));document.documentElement.style.colorScheme=args.appearance==='oled'?'dark':'light';stateKey='backtester-table-v1:'+args.state_key;maxHeight=args.height||500;selectable=args.selectable;multiple=!!args.multiple;setStickyHeader(!!args.sticky_header);
 if(revision!==args.revision){const payload=JSON.parse(args.payload);columns=payload.columns;rows=payload.data;order=rows.map((_,index)=>index);revision=args.revision;selected=new Set((args.selected_rows||[]).filter(index=>Number.isInteger(index)&&index>=0&&index<rows.length));page=selected.size?Math.floor(Math.min(...selected)/pageSize):0;sortColumn=-1;ascending=true;selectionSeed=null;restoreView();}const seed=JSON.stringify(args.selected_rows||[]);if(selectionSeed!==seed){selectionSeed=seed;selected=new Set((args.selected_rows||[]).filter(index=>Number.isInteger(index)&&index>=0&&index<rows.length));}draw();});
 function jumpTo(value){const target=Number(value);if(!Number.isFinite(target))return;page=Math.max(0,Math.min(Math.ceil(rows.length/pageSize)-1,Math.trunc(target)-1));draw()}
 document.getElementById('first').onclick=()=>jumpTo(1);document.getElementById('last').onclick=()=>jumpTo(Math.ceil(rows.length/pageSize));document.getElementById('go').onclick=()=>jumpTo(document.getElementById('page-jump').value);document.getElementById('page-jump').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();jumpTo(event.target.value)}};

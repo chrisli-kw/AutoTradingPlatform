@@ -153,26 +153,31 @@ def render_aggregate(scores, appearance):
     state.metric('樣本外驗證', '探索' if scores[6]['value'] is None else f'{scores[6]["value"]:.1f}／100')
     if scores[6]['value'] is None:
         st.caption('樣本外證據不足，本批綜合結果適合用於探索。')
-    st.plotly_chart(radar_figure(scores, appearance), key='field-research-radar', theme=None, use_container_width=True,
-                    config={'displayModeBar': False})
-    count = sum(score['value'] is not None for score in scores)
-    if 3 <= count < len(scores):
-        st.caption('虛線跨過未評分的軸，供閱讀輪廓。N/A 不納入評分。')
-    elif count < 3:
-        st.caption('有效評分少於三項，雷達圖僅標出可用數值。')
     table = pd.DataFrame({'工具': AXES, '得分': [f'{item["value"]:.1f}' if item['value'] is not None else 'N/A' for item in scores],
                           '權重': [f'{weight:.2f}%' for weight in normalized]})
-    dataframe(table, key='field-research-weights-summary', use_container_width=True, hide_index=True)
+    with st.container(key='research_result_pair'):
+        chart_column, table_column = st.columns([5.5, 4.5], gap='small')
+        with chart_column:
+            st.plotly_chart(radar_figure(scores, appearance), key='field-research-radar', theme=None, use_container_width=True,
+                            config={'displayModeBar': False})
+            count = sum(score['value'] is not None for score in scores)
+            if 3 <= count < len(scores):
+                st.caption('虛線跨過未評分的軸，供閱讀輪廓。N/A 不納入評分。')
+            elif count < 3:
+                st.caption('有效評分少於三項，雷達圖僅標出可用數值。')
+        with table_column:
+            dataframe(table, key='field-research-weights-summary', use_container_width=True, hide_index=True)
 
-
-def render_batch_results(expected_identity):
+def render_batch_results(expected_identity, status_slot):
     from research_ui import TOOLS, render_tool_result
 
     batch = st.session_state.get('_research_batch_result')
     if batch is None:
-        st.subheader('分析結果')
-        st.info('完成左側設定後，點「套用區間並分析」執行全部工具。')
+        with status_slot.container():
+            st.subheader('分析結果')
+            st.info('完成左側設定後，點「套用區間並分析」執行全部工具。')
         return
+    status_slot.empty()
     config, identity, key = (batch[name] for name in ('config', 'identity', 'key'))
     with st.container(key='research_result_heading'):
         st.markdown('**分析結果** <code>'+escape(config['field'])+'</code>', unsafe_allow_html=True)

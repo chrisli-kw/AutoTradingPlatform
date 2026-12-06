@@ -4,6 +4,7 @@ import re
 DEFAULT_SCALE_PERCENT = 100
 SCALE_BASE_PERCENT = 126.5
 UI_SCALE = SCALE_BASE_PERCENT / 100
+UI_FONT_STACK = 'Bahnschrift, "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif'
 
 
 def scale_css(css, scale=UI_SCALE):

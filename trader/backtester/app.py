@@ -180,7 +180,7 @@ def render_backtest_progress(path, state, analysis_header, clearing):
         label = f'{label or "等待執行"} ｜ 回測排隊 · {queued} 筆'
 
     with st.container(key='backtest_progress_row'):
-        track, stop = st.columns([1, .03], gap='small', vertical_alignment='bottom')
+        track, stop = st.columns([1, .03], gap='small', vertical_alignment='center')
         with track:
             st.progress(fraction, text=label)
         with stop:
@@ -651,13 +651,6 @@ if 'history_limit' not in st.session_state:
 for key, value in load_risk_thresholds().items():
     st.session_state.setdefault(key, value)
 
-def step_roundness(amount):
-    value = max(0, min(100, st.session_state.get('roundness_draft', 50) + amount))
-    st.session_state['roundness_draft'] = value
-    st.session_state.setdefault('_filter_widget_drafts', {})['roundness_draft'] = value
-    apply_roundness()
-
-
 def apply_roundness():
     """Geometry changes are safe to commit without applying source/engine drafts."""
     try:
@@ -673,6 +666,7 @@ def apply_roundness():
 @st.dialog("設定", width="large")
 def settings_dialog():
     from filters import remembered_widget
+    from slider_ui import adjustable_slider
     with st.container(key='settings_dialog_content'):
         appearance_tab, source_tab = st.tabs(['外觀', '資料來源與快取'])
         with appearance_tab:
@@ -680,13 +674,10 @@ def settings_dialog():
                 colors, shapes, corners = st.columns([1, 1, 1.15], gap='small')
                 scheme = remembered_widget(colors.selectbox, 'UI 配色', list(COLOR_SCHEMES), index=list(COLOR_SCHEMES).index(st.session_state['studio_color_scheme']), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
                 style = remembered_widget(shapes.selectbox, '按鈕與邊界風格', list(UI_STYLES), index=list(UI_STYLES).index(st.session_state['studio_ui_style']), format_func=UI_STYLES.get, key='ui_style_draft')
-                with corners, st.container(key='roundness_control'):
-                    st.markdown('按鈕與邊界圓角程度', help='0：方形；50：所選風格的預設圓角；100：最大圓角。拖曳或按 −／＋ 即套用並自動儲存，不會套用其他尚未儲存的設定。')
-                    with st.container(key='roundness_adjust'):
-                        less, track, more = st.columns([1, 8, 1], gap='small', vertical_alignment='center')
-                        less.button('−', key='roundness_less', on_click=step_roundness, args=(-1,), help='圓角減少 1', disabled=st.session_state.get('roundness_draft', st.session_state.get('studio_roundness', 50)) <= 0)
-                        roundness = remembered_widget(track.slider, '按鈕與邊界圓角程度', min_value=0, max_value=100, value=st.session_state.get('studio_roundness', 50), step=1, key='roundness_draft', on_change=apply_roundness, label_visibility='collapsed')
-                        more.button(r'\+', key='roundness_more', on_click=step_roundness, args=(1,), help='圓角增加 1', disabled=st.session_state.get('roundness_draft', st.session_state.get('studio_roundness', 50)) >= 100)
+                roundness = adjustable_slider(corners, '按鈕與邊界圓角程度', 0, 100,
+                    st.session_state.get('studio_roundness', 50), key='roundness_draft', row_key='roundness_adjust',
+                    buttons=('roundness_less', 'roundness_more'), on_change=apply_roundness,
+                    help='0 為方形，100 為最大圓角。拖曳、點按或輸入數字後自動儲存。')
                 if st.session_state.pop('_roundness_refresh', False):
                     st.session_state['_reopen_settings'] = True
                     st.rerun(scope='app')
@@ -1018,6 +1009,13 @@ else:
         left, right = st.columns(PANE_WEIGHTS, gap='large')
         left_pane, right_pane = left.container(key=left_key), right.container(key=right_key)
         if research:
+            status_slot = right_pane.empty()
+
+            def report_research(current, tool):
+                with status_slot.container():
+                    st.subheader('分析結果')
+                    st.info(f'[{tool}] 分析中 {current}/8')
+
             _, _, _, ids = persisted_trade_rows(data, path)
             selected = records.iloc[ids] if ids else None
         else:
@@ -1034,11 +1032,12 @@ else:
                 if research:
                     expected = render_kbars(data, selected, lambda names, program, scale:
                                             render_research_export(workspace, appearance, names, program, scale),
-                                            batch_research=True, allow_research=False, market_controls=market_controls)
+                                            batch_research=True, allow_research=False, market_controls=market_controls,
+                                            report_research=report_research)
                 else:
                     with st.container(key='trade_kbar_card', border=True):
                         render_kbars(data, selected, allow_research=False, market_controls=market_controls)
         if research:
             from research_results import render_batch_results
             with right_pane:
-                render_batch_results(expected)
+                render_batch_results(expected, status_slot)
