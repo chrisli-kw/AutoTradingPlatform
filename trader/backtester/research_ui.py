@@ -679,6 +679,21 @@ def render_research(frame, numeric, data, selected, source, scale, name, strateg
                             st.session_state.pop(export_key, None)
                             st.rerun()
                         display_preview()
+        if batch and (eligible or conditions) and st.button('帶入策略驗證', key='study-validation-'+key):
+            try:
+                if eligible:
+                    draft_program, draft_names = ((program, names) if python_mode else
+                                                  feature_program(source_columns, definitions, custom_funcs, target=field))
+                else:
+                    draft_program, draft_names = None, ()
+                st.session_state['_parameter_research'] = dict(
+                    workspace=str(st.session_state.get('workspace_path')), field=field, scale=scale,
+                    program=draft_program, names=draft_names, conditions=conditions, match=match)
+                st.session_state['_requested_topic'] = '回測工作區與績效'
+                st.session_state['_scroll_to_validation'] = True
+                st.rerun()
+            except (SyntaxError, ValueError) as error:
+                st.error(str(error))
         with analyze_column, st.container(key='research_apply'):
             apply = st.button('套用區間並分析', type='primary', use_container_width=True,
                               disabled=needs_python_input,

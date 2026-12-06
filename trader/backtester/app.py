@@ -402,6 +402,7 @@ def render_history(data, path, clearing, work_pending=False):
         save_filter_preferences('shared-mode', {'mode': mode})
 
     def choose_result(created_at):
+        st.session_state.pop('_parameter_trade', None)
         if created_at == latest_id:
             created_at = None
         st.session_state['history_selection'] = created_at
@@ -710,6 +711,8 @@ def settings_dialog():
                                 slot.lock.release()
                     if released:
                         release_viewer_data(st.session_state['snapshot_path'])
+                        if trade_features_ui := sys.modules.get('trade_feature_ui'):
+                            trade_features_ui.indexed_bars.clear()
                         from research_ui import prepared, prepared_features
                         prepared.clear()
                         prepared_features.clear()
@@ -941,8 +944,35 @@ with shell_slot:
             except (OSError, ValueError) as error:
                 st.error(f'無法更新回測紀錄：{error}')
 
+if topic == TOPICS[1] and st.session_state.get('_parameter_trade'):
+    from parameter_ui import selected_trial
+    trial = selected_trial(workspace)
+    if trial:
+        data = trial
+
+
+def parameter_section(current_data=None):
+    with st.container(key='parameter_validation_section', border=True):
+        if st.session_state.pop('_scroll_to_validation', False):
+            st.session_state['_parameter_validation_open'] = True
+            st.markdown('<span data-analysis-jump="parameter_validation_section" hidden></span>', unsafe_allow_html=True)
+        if not st.session_state.get('_parameter_validation_open'):
+            if st.button('開啟策略驗證', key='open_parameter_validation'):
+                st.session_state['_parameter_validation_open'] = True
+                st.session_state['_scroll_to_validation'] = True
+                st.rerun()
+            return
+        from parameter_ui import render_parameter_validation
+        with st.container(key='parameter_validation_content'):
+            render_parameter_validation(workspace, st.session_state.get('execution_mode', st.session_state['history_mode']),
+                                        current_data, appearance)
+
+
 if data is None:
     st.info(f"{st.session_state['history_mode']} 尚無回測紀錄，請切換模式或執行回測。" if header else '尚無回測快照。請在回測工作區執行回測，或重新讀取已匯出的快照。')
+    if workspace_right is not None:
+        with workspace_right:
+            parameter_section()
 else:
     result_identity = (str(path.resolve()), data['created_at'])
     analysis_cache = recent_analysis(result_identity[0])
@@ -980,12 +1010,15 @@ else:
             st.markdown('<nav class="studio-analysis-jumps" aria-label="工作區分析區塊">'
                         '<button type="button" data-analysis-section="statistics_left">年度／月份</button>'
                         '<button type="button" data-analysis-section="statistics_right">進出場條件</button>'
-                        '<button type="button" data-analysis-section="performance_section">績效圖表</button></nav>',
+                        '<button type="button" data-analysis-section="performance_section">績效圖表</button>'
+                        '<button type="button" data-analysis-section="parameter_validation_section">策略驗證</button></nav>',
                         unsafe_allow_html=True)
             if st.session_state.pop('_scroll_to_conditions', False):
                 st.markdown('<span data-analysis-jump="statistics_right" hidden></span>', unsafe_allow_html=True)
             if st.session_state.pop('_return_to_condition_origin', False):
                 st.markdown('<span data-analysis-return="true" hidden></span>', unsafe_allow_html=True)
+            if st.session_state.pop('_return_to_period_origin', False):
+                st.markdown('<span data-analysis-jump="statistics_left" hidden></span>', unsafe_allow_html=True)
             with st.container(key='statistics_left', border=True):
                 selected_period = render_analytics(records, data, 'period')
             with st.container(key='statistics_right', border=True):
@@ -1002,6 +1035,7 @@ else:
                 st.subheader('績效圖表', help='展開圖表才會繪製。累積損益、每日回撤與月年損益按進場日期歸屬。')
                 show_strategy_version(data, baseline, load_historical_draft)
                 render_analytics(records, data, 'performance')
+            parameter_section(data)
     elif topic in TOPICS[1:]:
         research = topic == TOPICS[2]
         expected = None
@@ -1020,7 +1054,15 @@ else:
             selected = records.iloc[ids] if ids else None
         else:
             with left_pane, st.container(key='trade_details_card', border=True):
-                selected = render_transactions(data, path)
+                if data.get('_validation_trial'):
+                    label, back = st.columns([2, 1], gap='small', vertical_alignment='center')
+                    label.caption(f"策略驗證 · {data['_validation_trial']}")
+                    if back.button('← 回到策略驗證', key='return_to_parameter_validation'):
+                        st.session_state.pop('_parameter_trade', None)
+                        st.session_state['_requested_topic'] = TOPICS[0]
+                        st.session_state['_scroll_to_validation'] = True
+                        st.rerun()
+                selected, filtered_trades, trade_filters = render_transactions(data, path, include_cohort=True)
         with left_pane if research else right_pane:
             try:
                 if data.get('bars_file'):
@@ -1036,7 +1078,20 @@ else:
                                             report_research=report_research)
                 else:
                     with st.container(key='trade_kbar_card', border=True):
-                        render_kbars(data, selected, allow_research=False, market_controls=market_controls)
+                        from filters import remembered_widget
+                        if '_trade_feature_from_stats' in st.session_state:
+                            use_features = st.session_state.pop('_trade_feature_from_stats')
+                            st.session_state.setdefault('_filter_widget_drafts', {})['trade_analysis_view'] = (
+                                '特徵關聯' if use_features else '走勢與進出場')
+                            if use_features:
+                                st.session_state.setdefault('_filter_widget_drafts', {})['trade_feature_scope'] = '全部篩選結果'
+                        view = remembered_widget(st.radio, '交易分析檢視', ['走勢與進出場', '特徵關聯'],
+                                                 horizontal=True, key='trade_analysis_view')
+                        if view == '特徵關聯':
+                            from trade_feature_ui import render_trade_features
+                            render_trade_features(data, filtered_trades, selected, trade_filters, market_controls)
+                        else:
+                            render_kbars(data, selected, allow_research=False, market_controls=market_controls)
         if research:
             from research_results import render_batch_results
             with right_pane:

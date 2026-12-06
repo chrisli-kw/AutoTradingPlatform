@@ -15,21 +15,24 @@ def persisted_trade_rows(data, path):
     selection_state = '_trade_selected_ids:'+selection_identity
     selection_scope = 'trade-selection:'+selection_identity
     if selection_state not in st.session_state:
-        saved = load_filter_preferences(selection_scope).get('rows', [])
+        saved = [] if data.get('_validation_trial') else load_filter_preferences(selection_scope).get('rows', [])
         st.session_state[selection_state] = list(dict.fromkeys(
             value for value in saved if type(value) is int and 0 <= value < len(records))) if isinstance(saved, list) else []
     return selection_identity, selection_state, selection_scope, st.session_state[selection_state]
 
 
-def render_transactions(data, path):
+def render_transactions(data, path, *, include_cohort=False):
     records = data['Records'].reset_index(drop=True)
+    filtered = records
     selected = None
     selection_identity, selection_state, selection_scope, saved_ids = persisted_trade_rows(data, path)
+    trial = bool(data.get('_validation_trial'))
+    filter_scope = 'validation_trade_filters' if trial else 'trade_filters'
 
     def persist_selection(identifiers, force=False):
         changed = identifiers != st.session_state[selection_state]
         st.session_state[selection_state] = identifiers
-        if changed or force:
+        if not trial and (changed or force):
             try:
                 save_filter_preferences(selection_scope, {'rows': identifiers})
                 mode = data.get('mode', 'short')
@@ -40,7 +43,7 @@ def render_transactions(data, path):
             except OSError as error:
                 st.warning(f'交易勾選仍保留於本次工作階段，但本機保存失敗：{error}')
 
-    drill = st.session_state.pop('_statistics_drill', None)
+    drill = None if trial else st.session_state.pop('_statistics_drill', None)
     if drill:
         persist_selection([])
         saved_ids = []
@@ -58,11 +61,15 @@ def render_transactions(data, path):
     if origin.get('run') == data.get('created_at') and origin.get('mode') == data.get('mode'):
         label, back = st.columns([2, 1], vertical_alignment='center')
         reason = origin.get('reason', '').replace('\n', ' ')
-        label.text(f"{origin.get('period', '')} · {reason}")
+        label.text(' · '.join(part for part in (origin.get('period', ''), reason) if part))
         def return_to_statistics():
             st.session_state['_requested_topic'] = '回測工作區與績效'
-            st.session_state['_return_to_condition_origin'] = True
-        back.button('← 回到來源條件', key='return_to_trade_condition', on_click=return_to_statistics)
+            if origin.get('section') == 'period':
+                st.session_state['_return_to_period_origin'] = True
+            else:
+                st.session_state['_return_to_condition_origin'] = True
+        title = '← 回到年度／月份統計' if origin.get('section') == 'period' else '← 回到來源條件'
+        back.button(title, key='return_to_trade_condition', on_click=return_to_statistics)
     if records.empty:
         st.info('本次沒有交易，仍可瀏覽 KBar 與技術指標。')
     else:
@@ -77,13 +84,13 @@ def render_transactions(data, path):
         with st.container(key='trade_action_row'):
             filter_slot, clear_slot = st.columns([1.4, 1], gap='small', vertical_alignment='center')
             profit_filter = remembered_widget(filter_slot.radio, '交易篩選', ['全部', '獲利', '虧損'],
-                                               horizontal=True, key='trade_profit_filter')
+                                               horizontal=True, key='validation_trade_profit_filter' if trial else 'trade_profit_filter')
             clear_slot.button('顯示全部 K 線／清除選取', on_click=clear_trade)
         filtered = records.copy()
         filtered.insert(0, '交易編號', range(len(records)))
         if profit_filter != '全部' and 'profit' in filtered:
             filtered = filtered.loc[filtered.profit > 0] if profit_filter == '獲利' else filtered.loc[filtered.profit < 0]
-        filtered, filter_token = render_filters(filtered, 'trade_filters')
+        filtered, filter_token = render_filters(filtered, filter_scope)
         with st.expander('交易欄位'):
             columns = remembered_widget(st.multiselect, '明細欄位', filtered.columns.tolist(), key='trade_display_fields',
                                      default=[c for c in ['open_Time', 'close_Time', 'profit'] if c in filtered])
@@ -128,6 +135,9 @@ def render_transactions(data, path):
             selected = filtered.iloc[selected_rows].copy()
             st.caption(f"已選取 {len(selected)} 筆交易："+', '.join(selected['交易編號'].astype(str)))
 
+    if include_cohort:
+        from filter_ui import current_filter_spec
+        return selected, filtered, current_filter_spec(filter_scope)
     return selected
 
 

@@ -58,6 +58,9 @@ def _load_preferences():
             result['performance_order'] = order
         if isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= 100:
             result['history_limit'] = limit
+        workers = values.get('validation_workers')
+        if type(workers) is int and 1 <= workers <= 10:
+            result['validation_workers'] = workers
         for key, default in (('loss_threshold_pct', 1.5), ('drawdown_threshold_pct', -10.)):
             value = values.get(key, default)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
@@ -95,6 +98,16 @@ def save_performance_order(order):
 
 def load_history_limit(default=None):
     return _load_preferences().get('history_limit', default)
+
+
+def load_validation_workers():
+    return _load_preferences().get('validation_workers', 10)
+
+
+def save_validation_workers(workers):
+    if type(workers) is not int or not 1 <= workers <= 10:
+        raise ValueError('並行 worker 數須介於 1 到 10')
+    _update_preferences(validation_workers=workers)
 
 
 def load_risk_thresholds():

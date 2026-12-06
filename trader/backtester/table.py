@@ -43,6 +43,9 @@ def themed_table(frame, colors, appearance, **options):
                     selectable=options.get('on_select') == 'rerun', height=round(options.get('height', 500)*scale),
                     sticky_header=len(frame) > 15 or bool(options.get('sticky_header')),
                     multiple=options.get('selection_mode') == 'multi-row',
+                    row_action=options.get('row_action'),
+                    row_action_rows=options.get('row_action_rows', []),
+                    extra_row_actions=options.get('extra_row_actions', []),
                     selected_rows=options.get('selected_rows', []),
                     selection_session=options.get('selection_session'),
                     key=options.get('key'), default=None, on_change=selection_changed if callback else None)

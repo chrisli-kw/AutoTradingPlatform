@@ -555,6 +555,13 @@ body:has(.st-key-stop_backtest button) [data-testid="stElementContainer"][data-s
 .st-key-top_navigation label[data-baseweb="radio"]:has(input:checked){background:var(--studio-tint)}
 .st-key-top_navigation label[data-baseweb="radio"]:has(input:checked) p{color:var(--studio-accent)}
 .st-key-workspace_right [data-testid="stElementContainer"]:has(.studio-analysis-jumps){position:sticky;top:0;z-index:9;background:var(--studio-background)}
+.studio-validation-window-actions{display:flex;justify-content:flex-end;align-items:center}
+.studio-validation-window-actions button{display:grid;place-items:center;width:29px;height:29px;padding:0;border:1px solid var(--studio-border);border-radius:var(--studio-button-radius);background:var(--studio-surface);color:var(--studio-foreground);font:16px/1 var(--studio-ui-font);cursor:pointer}
+.studio-validation-window-actions button:is(:hover,:focus-visible){background:var(--studio-tint);color:var(--studio-accent)}
+:not([data-validation-window]) .studio-validation-window-actions [data-validation-close],[data-validation-window] .studio-validation-window-actions [data-validation-expand]{display:none}
+.studio-validation-window-backdrop{position:fixed;inset:0;z-index:910;background:#0007}
+.st-key-parameter_validation_content[data-validation-window]{position:fixed;z-index:911;left:max(12px,7vw);top:max(12px,6dvh);width:min(86vw,calc(100vw - 24px));height:min(88dvh,calc(100dvh - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);display:flex;align-items:stretch;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;box-sizing:border-box;padding:0 16px 16px;background:var(--studio-surface);color:var(--studio-foreground);border:1px solid var(--studio-border);border-radius:var(--studio-radius);box-shadow:0 12px 36px #0006}
+[data-validation-window] .st-key-parameter_validation_title{position:sticky;top:0;z-index:8;padding:10px 0;background:var(--studio-surface);border-bottom:1px solid var(--studio-grid)}
 [data-resizable-layout="workspace"]>[data-testid="stColumn"]:has(.st-key-workspace_right){scroll-padding-top:44px}
 .studio-analysis-jumps{display:flex;gap:7px;flex-wrap:wrap;padding:4px 0 7px}
 .studio-analysis-jumps button{padding:4px 9px;border:1px solid var(--studio-border);border-radius:var(--studio-button-radius);color:var(--studio-foreground);background:var(--studio-surface);cursor:pointer;font:inherit;font-size:12px}

@@ -8,7 +8,7 @@ import pandas as pd
 from exposure import label_sessions, local_times
 
 
-def validation_windows(settings):
+def validation_windows(settings, *, max_windows=12):
     start, end = (pd.Timestamp(settings[key]).normalize() for key in ('start', 'end'))
     train, test = settings['train_months'], settings['test_months']
     if any(type(value) is not int or not 1 <= value <= 60 for value in (train, test)):
@@ -20,8 +20,8 @@ def validation_windows(settings):
         if stop > end + pd.Timedelta(days=1):
             break
         periods.append((start, turn, stop))
-        if len(periods) > 12:
-            raise ValueError('每次最多執行 12 組驗證，請縮短日期或增加樣本外月數')
+        if max_windows is not None and len(periods) > max_windows:
+            raise ValueError(f'每次最多執行 {max_windows} 組驗證，請縮短日期或增加樣本外月數')
         turn = stop
         start = turn - pd.DateOffset(months=train)
     if not periods:

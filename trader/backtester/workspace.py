@@ -34,13 +34,7 @@ def read_workspace(path, raw=None):
     return source, encoding, hashlib.sha256(raw).hexdigest(), classes
 
 
-def save_workspace(path, replacements, expected_hash):
-    path = Path(path).resolve()
-    if not path.is_relative_to(ROOT):
-        raise ValueError('策略編輯僅支援本專案內的檔案')
-    source, encoding, current_hash, _ = read_workspace(path)
-    if current_hash != expected_hash:
-        raise ValueError('腳本已被外部修改，請先重新載入策略腳本再編輯，以免覆蓋新內容')
+def replace_strategy_classes(source, replacements, filename='<strategy>'):
     if set(replacements) != set(STRATEGY_CLASSES):
         raise ValueError('需提供五個策略類別')
     newline = '\r\n' if '\r\n' in source else '\n'
@@ -56,7 +50,18 @@ def save_workspace(path, replacements, expected_hash):
         start = min([node.lineno] + [item.lineno for item in node.decorator_list])-1
         lines[start:node.end_lineno] = [code.replace('\r\n', '\n').replace('\n', newline)+newline]
     updated = ''.join(lines)
-    compile(updated, str(path), 'exec')
+    compile(updated, str(filename), 'exec')
+    return updated
+
+
+def save_workspace(path, replacements, expected_hash):
+    path = Path(path).resolve()
+    if not path.is_relative_to(ROOT):
+        raise ValueError('策略編輯僅支援本專案內的檔案')
+    source, encoding, current_hash, _ = read_workspace(path)
+    if current_hash != expected_hash:
+        raise ValueError('腳本已被外部修改，請先重新載入策略腳本再編輯，以免覆蓋新內容')
+    updated = replace_strategy_classes(source, replacements, path)
     if updated == source:
         return current_hash
     backup = ROOT / 'runtime' / 'backtester' / 'workspace-backups'

@@ -19,7 +19,9 @@ window.createBacktestViewState=()=>{
     return true;
   }
   function captureCondition(event){
-    if(!scope||event.data?.type!=='streamlit:setComponentValue'||!event.data.value?.selection?.rows?.length)return;
+    if(!scope||event.data?.type!=='streamlit:setComponentValue')return;
+    const value=event.data.value;
+    if(!value?.selection?.rows?.length&&value?.row_action_id!=='features')return;
     const frame=doc.querySelector('.st-key-statistics_right iframe');
     if(frame?.contentWindow!==event.source)return;
     const pane=frame.closest('.st-key-workspace_right')?.closest('[data-testid=stColumn]');
@@ -33,7 +35,12 @@ window.createBacktestViewState=()=>{
   }
   function click(event){
     const target=event.target.closest?.('[data-analysis-section]');
-    if(target){jump(target.dataset.analysisSection);return;}
+    if(target){
+      jump(target.dataset.analysisSection);
+      if(target.dataset.analysisSection==='parameter_validation_section')
+        doc.querySelector('.st-key-open_parameter_validation button')?.click();
+      return;
+    }
     const summary=event.target.closest?.('details > summary');
     if(!scope||!summary)return;
     const details=summary.parentElement;

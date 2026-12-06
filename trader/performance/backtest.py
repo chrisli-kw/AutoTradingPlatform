@@ -1108,7 +1108,7 @@ class FuturesBackTester:
         self.created_features = KBars_short[primary_short].columns.to_list()
         self.created_feature_key = feature_key
 
-    def simulate_trades(self, config, mode, window=None):
+    def simulate_trades(self, config, mode, window=None, delay_bars=0):
         started = time.perf_counter()
         config = config(self.account_name, config.name, backtest=True)
         position = Position(self.account_name, config.name, backtest=True)
@@ -1142,6 +1142,7 @@ class FuturesBackTester:
         use_kwargs = bool(kbar_context)
         position_events = []
         last_seen = {}
+        pending = {}
         max_qty = {str(key): int(value) for key, value in (getattr(config, 'max_qty', {}) or {}).items()
                    if isinstance(value, (int, float, np.integer, np.floating))
                    and np.isfinite(value) and value >= 0 and value == int(value)}
@@ -1168,9 +1169,23 @@ class FuturesBackTester:
             }
             if window is not None:
                 last_seen[name] = data
+            if delay_bars and name in pending:
+                remaining, action, quantity, reason = pending[name]
+                if remaining == 1:
+                    del pending[name]
+                    before = position.total_qty.get(name, 0)
+                    order = {**data, 'quantity': quantity, 'reason': reason}
+                    config.avg_cost = getattr(position, action)(order)
+                    record_position(order, before)
+                else:
+                    pending[name] = remaining-1, action, quantity, reason
+                continue
             # 建倉邏輯
             if not position.is_open(name):
                 if config.examineOpen(trade, **trade_kwargs):
+                    if delay_bars:
+                        pending[name] = delay_bars, 'open', config.open_qty, f'建倉 - {config.reasons.open}'
+                        continue
                     data.update({
                         'quantity': config.open_qty,
                         'reason': f'建倉 - {config.reasons.open}'
@@ -1191,6 +1206,9 @@ class FuturesBackTester:
                         config.raise_qty, config.max_qty.get(name, 0) - total_qty)
 
                     if raise_qty:
+                        if delay_bars:
+                            pending[name] = delay_bars, 'open', raise_qty, f'加碼 - {config.reasons.raise_position}'
+                            continue
                         data.update({
                             'quantity': raise_qty,
                             'reason': f'加碼 - {config.reasons.raise_position}'
@@ -1201,6 +1219,9 @@ class FuturesBackTester:
 
                 # 平倉邏輯
                 if config.stop_loss(trade, position.entries, **trade_kwargs):
+                    if delay_bars:
+                        pending[name] = delay_bars, 'close', config.stop_loss_qty, f'停損 - {config.reasons.stop_loss}'
+                        continue
                     before = position.total_qty.get(name, 0)
                     data.update({
                         'quantity': config.stop_loss_qty,
@@ -1209,6 +1230,9 @@ class FuturesBackTester:
                     config.avg_cost = position.close(data)
                     record_position(data, before)
                 elif config.stop_profit(trade, position.entries, **trade_kwargs):
+                    if delay_bars:
+                        pending[name] = delay_bars, 'close', config.stop_profit_qty, f'停利 - {config.reasons.stop_profit}'
+                        continue
                     before = position.total_qty.get(name, 0)
                     data.update({
                         'quantity': config.stop_profit_qty,
@@ -1240,11 +1264,16 @@ class FuturesBackTester:
                                               'open_at_end': any(qty > 0 for qty in position.total_qty.values())}
         return records
 
-    def run(self, config=None, mode='short', window=None):
+    def run(self, config=None, mode='short', window=None, *, delay_bars=0):
 
         self._prepare_features(config)
 
-        trades = self.simulate_trades(config, mode) if window is None else self.simulate_trades(config, mode, window)
+        if delay_bars:
+            if type(delay_bars) is not int or delay_bars < 1 or window is None:
+                raise ValueError('延後成交需指定驗證區間與正整數棒數')
+            trades = self.simulate_trades(config, mode, window, delay_bars)
+        else:
+            trades = self.simulate_trades(config, mode) if window is None else self.simulate_trades(config, mode, window)
         position_metadata = trades.attrs.pop('position_metadata', {})
         position_metadata['primary_scale'] = getattr(self, 'primary_scale_by_mode', {}).get(mode)
 

@@ -154,7 +154,10 @@ def apply_filters(frame, conditions, match='AND'):
     mask = pd.Series(match == 'AND', index=frame.index, dtype=bool)
     for index, condition in enumerate(conditions, 1):
         if 'expression' in condition:
-            from filter_expression import expression_mask, parse_expression
+            if __package__:
+                from .filter_expression import expression_mask, parse_expression
+            else:
+                from filter_expression import expression_mask, parse_expression
             current = expression_mask(frame, parse_expression(condition['expression'], frame.columns))
             mask = mask & current if match == 'AND' else mask | current
             continue

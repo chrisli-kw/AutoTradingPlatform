@@ -24,6 +24,58 @@ def statistics_heading(key, title, help, status=None):
             st.caption(f'({status})')
 
 
+def period_filter(period):
+    if period is None:
+        return [], '全部年度'
+    year, month = period
+    start = pd.Timestamp(year=year, month=month or 1, day=1)
+    stop = start+(pd.DateOffset(months=1) if month else pd.DateOffset(years=1))-pd.Timedelta(days=1)
+    label = f'{year}/{month:02d}' if month else str(year)
+    return [dict(field='close_Time', op='介於', value=str(start.date()), upper=str(stop.date()))], label
+
+
+def open_trade_analysis(data, conditions, period, reason='', *, features=False, section='reason'):
+    dates, label = period_filter(period)
+    st.session_state['_statistics_drill'] = [*conditions, *dates]
+    st.session_state.pop('_parameter_trade', None)
+    st.session_state['_trade_feature_from_stats'] = features
+    origin = {'run': data.get('created_at'), 'mode': data.get('mode'), 'period': label,
+              'reason': reason, 'section': section}
+    key = drill_origin_scope(data)
+    st.session_state[key] = origin
+    try:
+        save_filter_preferences(key, origin)
+    except OSError as error:
+        st.warning(f'來源仍保留於本次工作階段，但本機保存失敗：{error}')
+    st.session_state['_requested_topic'] = '交易與 KBar 分析'
+    st.session_state['_period_epoch'] = st.session_state.get('_period_epoch', 0)+1
+
+
+def period_table(frame, data, key, *, monthly=False, selected_rows=()):
+    action_rows = [i for i, year in enumerate(frame['year']) if pd.notna(year)] if 'year' in frame else []
+
+    def choose(event):
+        row, token = event.get('row_action'), event.get('event_id')
+        if (event.get('row_action_id') != 'features' or type(row) is not int or row not in action_rows
+                or not token or token == st.session_state.get('_period_feature_event')):
+            return False
+        st.session_state['_period_feature_event'] = token
+        item = frame.iloc[row]
+        side = item.get('trade_type')
+        conditions = [dict(field='trade_type', op='等於', value=str(side))] if (
+            pd.notna(side) and 'trade_type' in data['Records']) else []
+        open_trade_analysis(data, conditions, (int(item.year), int(item.month) if monthly else None),
+                            features=True, section='period')
+        return True
+
+    event = dataframe(frame, hide_index=True, use_container_width=True, key=key, selected_rows=list(selected_rows),
+                      on_select='rerun', selection_mode='single-row', on_selection_change=choose,
+                      extra_row_actions=[{'id': 'features', 'label': '特徵關聯', 'rows': action_rows}] if action_rows else [])
+    if event.get('received') and choose(event):
+        st.rerun()
+    return event
+
+
 def render_period(frame, data):
     identity = (data.get('created_at'), data.get('mode'))
     scope = 'statistics-period:'+hashlib.sha256((str(st.session_state.get('workspace_path', ''))+str(identity)).encode()).hexdigest()
@@ -46,8 +98,7 @@ def render_period(frame, data):
         return None
     if year is None:
         yearly = run_analysis(data, ('period', 'year'), lambda: period_statistics(frame, 'year'))
-        event = dataframe(yearly, hide_index=True, use_container_width=True, key=f'annual_statistics-{epoch}',
-                          on_select='rerun', selection_mode='single-row')
+        event = period_table(yearly, data, f'annual_statistics-{epoch}')
         rows = event['selection']['rows']
         if rows and 0 <= rows[0] < len(yearly) and pd.notna(yearly.iloc[rows[0]]['year']):
             year = int(yearly.iloc[rows[0]]['year'])
@@ -61,9 +112,8 @@ def render_period(frame, data):
             st.rerun()
         monthly = run_analysis(data, ('period', 'month'), lambda: period_statistics(frame, 'month'))
         monthly = monthly.loc[monthly.year == year].sort_values(['month', 'trade_type'])
-        event = dataframe(monthly, hide_index=True, use_container_width=True, key=f'monthly_statistics-{year}-{epoch}',
-                          selected_rows=[i for i, month in enumerate(monthly.month) if st.session_state.get('_condition_period') == (year, int(month))],
-                          on_select='rerun', selection_mode='single-row')
+        event = period_table(monthly, data, f'monthly_statistics-{year}-{epoch}', monthly=True,
+                             selected_rows=[i for i, month in enumerate(monthly.month) if st.session_state.get('_condition_period') == (year, int(month))])
         rows = event['selection']['rows']
         if rows or event.get('received', False):
             month = int(monthly.iloc[rows[0]]['month']) if rows and 0 <= rows[0] < len(monthly) else None
@@ -99,8 +149,27 @@ def render_reasons(frame, data):
         return
     table = table.sort_values('condition', kind='stable', na_position='last')
     key = f"reason_statistics-{direction}-{subset}-{period}-{st.session_state.get('_period_epoch', 0)}"
+    from parameter_grid import REASON_CLASS
+    reasons = {}
+    for value in table[column].dropna().astype(str):
+        kind, separator, code = value.partition(' - ')
+        if separator and kind.strip() in REASON_CLASS and code.strip():
+            reasons[value] = (kind.strip(), code.strip())
+    action_rows = [row for row, reason in enumerate(table[column]) if isinstance(reason, str) and reason in reasons]
+    feature_rows = [row for row, reason in enumerate(table[column]) if isinstance(reason, str) and reason.strip()]
+
     def choose_reason(event):
-        rows = event.get('selection', {}).get('rows', [])
+        row = event.get('row_action')
+        feature_action = event.get('row_action_id') == 'features'
+        if not feature_action and type(row) is int and row in action_rows:
+            token = event.get('event_id')
+            if not token or st.session_state.get('_last_parameter_reason_event') == token:
+                return False
+            st.session_state['_last_parameter_reason_event'] = token
+            st.session_state['_parameter_reason_seed'] = reasons[table.iloc[row][column]]
+            st.session_state['_scroll_to_validation'] = True
+            return True
+        rows = ([row] if type(row) is int and row in feature_rows else []) if feature_action else event.get('selection', {}).get('rows', [])
         if not rows or type(rows[0]) is not int or not 0 <= rows[0] < len(table):
             return False
         event_id = event.get('event_id')
@@ -109,30 +178,15 @@ def render_reasons(frame, data):
             return False
         reason = str(table.iloc[rows[0]][column])
         conditions = [dict(field=column, op='等於', value=reason)]
-        period_label = '全部年度'
-        if period:
-            year, month = period
-            period_label = f'{year}/{month:02d}' if month else str(year)
-            start = pd.Timestamp(year=year, month=month or 1, day=1)
-            end = start+(pd.DateOffset(months=1) if month else pd.DateOffset(years=1))-pd.Timedelta(days=1)
-            conditions.append(dict(field='close_Time', op='介於', value=str(start.date()), upper=str(end.date())))
         seen.append(event_id)
         del seen[:-64]
-        st.session_state['_statistics_drill'] = conditions
-        origin = {'run': data.get('created_at'), 'mode': data.get('mode'), 'period': period_label, 'reason': reason}
-        origin_key = drill_origin_scope(data)
-        st.session_state[origin_key] = origin
-        try:
-            save_filter_preferences(origin_key, origin)
-        except OSError as error:
-            st.warning(f'來源仍保留於本次工作階段，但本機保存失敗：{error}')
-        st.session_state['_requested_topic'] = '交易與 KBar 分析'
-        # Change the component key when returning, without another statistics render.
-        st.session_state['_period_epoch'] = st.session_state.get('_period_epoch', 0)+1
+        open_trade_analysis(data, conditions, period, reason, features=feature_action)
         return True
 
     event = dataframe(table, hide_index=True, use_container_width=True, key=key,
-                      sticky_header=True, on_select='rerun', selection_mode='single-row', on_selection_change=choose_reason)
+                      sticky_header=True, on_select='rerun', selection_mode='single-row', on_selection_change=choose_reason,
+                      row_action='參數測試' if action_rows else None, row_action_rows=action_rows,
+                      extra_row_actions=[{'id': 'features', 'label': '特徵關聯', 'rows': feature_rows}] if feature_rows else [])
     # Fallback for offline runners that inject component state without callbacks.
     if event.get('received') and choose_reason(event):
         st.rerun()
