@@ -1,4 +1,11 @@
 """Launch: python -m streamlit run trader/backtester/app.py"""
+import sys
+from pathlib import Path
+
+# Modules live in backend/, analysis/ and frontend/ but keep flat names; see module_paths.py.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import module_paths  # noqa: E402,F401
+
 from layout_shell import pinned_header
 from split_layout import resizable_panels
 from ui import inject_theme, dataframe, format_summary_value
@@ -17,7 +24,7 @@ from data import (DEFAULT_SNAPSHOT, ROOT, select_result, history_for_mode,
                   delete_history, set_history_mark, set_history_record, previous_latest_result, history_cards_for_mode,
                   snapshot_history, snapshot_history_entries, project_snapshot)
 from preferences import load_source_paths, load_appearance, save_appearance, load_history_limit, save_application_settings, load_risk_thresholds
-from result_statistics import risk_counts, summary_changes, summary_deltas, comparison_baseline, record_baseline, is_highest_profit
+from result_statistics import record_equity, risk_counts, summary_changes, summary_deltas, comparison_baseline, record_baseline, is_highest_profit
 from strategy_loader import DEFAULT_STRATEGY
 from viewer_cache import (file_identity, snapshot_header, strategy_source, read_bars,
                           recent_analysis, release_viewer_data, worker_slot,
@@ -35,24 +42,29 @@ import hashlib
 import pandas as pd
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 st.set_page_config(page_title='策略回測工作區', page_icon='📈', layout='wide')
+try:
+    # remembered_widget seeds session state and also passes the saved default on purpose
+    # (widgets keep their value across conditional lifetimes); hide Streamlit's one-time notice.
+    from streamlit.elements.lib import policies as _widget_policies
+    _widget_policies._shown_default_value_warning = True
+except ImportError:
+    pass
 
 
-def summary_items(summary, records=None, previous=None, history=None, created_at=None, *, preview=False):
+def summary_items(summary, records=None, previous=None, history=None, created_at=None, *, preview=False, equity=None):
     loss_threshold = st.session_state.get('loss_threshold_pct', 1.5)
     drawdown_threshold = st.session_state.get('drawdown_threshold_pct', -10.)
     risk = ({key: summary.get(key) for key in ('LossBelowThreshold', 'DrawdownEpisodes')} if preview
-            else risk_counts(records, loss_threshold, drawdown_threshold))
-    changes = summary_changes(summary, records, previous, loss_threshold, drawdown_threshold, current_risk=risk)
-    show_deltas = len(history or []) > 1
+            else risk_counts(records, loss_threshold, drawdown_threshold, equity=equity))
+    changes = summary_changes(summary, records, previous, loss_threshold, drawdown_threshold, current_risk=risk, equity=equity)
     baseline = comparison_baseline(history, created_at)
     designated = record_baseline(history)
-    deltas = summary_deltas(summary, records, baseline, loss_threshold, drawdown_threshold, current_risk=risk)
+    deltas = summary_deltas(summary, records, baseline, loss_threshold, drawdown_threshold, current_risk=risk, equity=equity)
     summary = {**summary, **risk}
-    labels = {'TotalProfit': '回測總損益', 'WinRate': '勝率',
-              'ProfitRatio': '盈虧比', 'TotalTrade': '回測交易筆數',
+    labels = {'TotalProfit': '回測總損益', 'NetProfit': '扣成本淨損益', 'WinRate': '勝率',
+              'ProfitRatio': '盈虧比', 'TotalTrade': '回測交易筆數', 'EquityMDD': '權益 MDD',
               'LossBelowThreshold': f'虧損 < -{format_summary_value(loss_threshold)}%',
               'DrawdownEpisodes': f'MDD < {format_summary_value(drawdown_threshold)}%'}
     items = []
@@ -61,28 +73,44 @@ def summary_items(summary, records=None, previous=None, history=None, created_at
         try:
             number = float(value)
             value = (f'{number:,.0f}' if key in [
-                     'TotalTrade', 'TotalProfit', 'LossBelowThreshold', 'DrawdownEpisodes'] else f'{number:,.2f}') if math.isfinite(number) else str(value)
+                     'TotalTrade', 'TotalProfit', 'NetProfit', 'EquityMDD', 'LossBelowThreshold', 'DrawdownEpisodes'] else f'{number:,.2f}') if math.isfinite(number) else str(value)
             if key == 'WinRate':
                 value += '%'
+
         except (TypeError, ValueError):
             value = '—' if value is None else str(value)
         difference = deltas[key]
-        if not show_deltas:
-            delta = None
-        elif difference is None:
+        # Every card keeps its change slot; without a comparison record it reads (—).
+        if difference is None:
             delta = '(—)'
         else:
             precision = 2 if key in ('WinRate', 'ProfitRatio') else 0
             difference = abs(difference) if difference == 0 else difference
             delta = f"({'+' if difference > 0 else ''}{difference:,.{precision}f}{'%' if key == 'WinRate' else ''})"
-        items.append({'key': key, 'label': labels[key], 'value': value, 'change': changes[key],
+        label = labels[key]
+        if key == 'EquityMDD' and summary.get('EquityMDDPct') is not None:
+            label += f" · {float(summary['EquityMDDPct']):,.1f}% 資金"
+        items.append({'key': key, 'label': label, 'value': value, 'change': changes[key],
                       'delta': delta, 'delta_change': (int(difference > 0)-int(difference < 0)) if difference is not None else 0,
                       'record_high': key == 'TotalProfit' and (designated.get('created_at') == created_at if designated and designated.get('new_record') is True else is_highest_profit(summary, history))})
     return items
 
 
-def display_summary(summary, records=None, previous=None, history=None, created_at=None):
-    display_summary_items(summary_items(summary, records, previous, history, created_at))
+def display_summary(summary, records=None, previous=None, history=None, created_at=None, equity=None):
+    display_summary_items(summary_items(summary, records, previous, history, created_at, equity=equity))
+
+
+SUMMARY_HELP = {
+    'TotalProfit': '全部平倉交易的損益點數 × 口數加總，未扣手續費、稅與滑價。與 Benchmark 比較策略邏輯本身的改變。',
+    'NetProfit': '以每點金額（StrategyConfig.multipler）換算成金額後，扣除手續費、交易稅與滑價的淨損益。',
+    'WinRate': '獲利筆數 ÷ 全部平倉筆數（每個 FIFO 出場批次算一筆）。勝率要和盈虧比一起看。',
+    'ProfitRatio': '平均獲利 ÷ 平均虧損的絕對值。勝率 × 盈虧比 > 1 − 勝率 時期望值才為正。',
+    'TotalTrade': '平倉成交明細筆數。筆數少時勝率與盈虧比的抽樣誤差大。',
+    'EquityMDD': '逐根 K 棒的權益（已實現 + 未實現，未實現虧損用 K 棒低點／空單用高點計價）從高點到低點的最大回落，'
+                 '已扣成本。百分比以「保證金 margin × 最大持倉口數」為資金分母；超過 -100% 代表實盤需要比此資金更多的錢才撐得住。',
+    'LossBelowThreshold': '出場價 ÷ 進場價 低於 1 − 門檻% 的成交明細筆數（以價格比例計算，多單代表跌幅超過門檻出場），用來找出單筆大虧。門檻在「設定」調整。',
+    'DrawdownEpisodes': '權益從高點回落超過門檻（% 資金）的回撤事件次數；沒有權益資料時改用舊的逐筆報酬累加回撤。',
+}
 
 
 def display_summary_items(items, prefix='metric_'):
@@ -92,9 +120,10 @@ def display_summary_items(items, prefix='metric_'):
         f'.st-key-{prefix}{item["key"]} [data-testid="stMetricDelta"],.st-key-{prefix}{item["key"]} [data-testid="stMetricDelta"] *{{color:{"#d6a66d" if item["key"] == "TotalProfit" and item["record_high"] else colors[item["delta_change"]]}!important}}'
         for item in items)
     st.markdown('<style>'+rules+'</style>', unsafe_allow_html=True)
-    for column, item in zip(st.columns(6, gap='small'), items):
+    for column, item in zip(st.columns(len(items), gap='small'), items):
         with column, st.container(key=prefix+item['key']):
-            st.metric(item['label'], item['value'], delta=item['delta'], delta_color='off')
+            st.metric(item['label'], item['value'], delta=item['delta'], delta_color='off',
+                      help=SUMMARY_HELP.get(item['key']))
 
 
 def remember_result_choice(mode, created_at):
@@ -114,7 +143,7 @@ def shared_worker():
     return worker_slot(identity, BacktestWorker)
 
 
-def submit_backtest(workspace, snapshot_path, mode, fresh_data):
+def submit_backtest(workspace, snapshot_path, mode, fresh_data, holdout_run=False):
     worker = st.session_state.get('backtest_worker')
     if worker is None or getattr(worker, 'protocol_version', None) != BacktestWorker.protocol_version:
         worker = shared_worker().worker
@@ -122,10 +151,33 @@ def submit_backtest(workspace, snapshot_path, mode, fresh_data):
     options = dict(mode=mode, fresh_data=fresh_data, history_limit=st.session_state.get('history_limit', 5),
                    preview_thresholds=(st.session_state.get('loss_threshold_pct', 1.5),
                                        st.session_state.get('drawdown_threshold_pct', -10.)))
+    from preferences import count_holdout_use, run_evaluation
+    try:
+        options['evaluation'] = run_evaluation(mode, holdout_run)
+    except ValueError as error:
+        st.error(str(error))
+        return
+    if holdout_run:
+        uses = count_holdout_use(mode)
+        st.toast(f'保留期回測已送出（{mode} 第 {uses} 次使用保留期）。這筆結果不會自動成為 Benchmark。')
     backtest_queue().submit(workspace, Path(snapshot_path).expanduser().resolve(), worker, options, workspace.read_bytes())
     if st.session_state['history_mode'] != mode:
         st.session_state['history_mode'] = mode
         st.session_state['history_selection'] = st.session_state.get('history_selections', {}).get(mode)
+
+
+def run_rolling_restarts(mode, rolling, progress):
+    """Run in the shared worker so prepared features are reused; queued backtests wait for it."""
+    import tempfile
+    worker = st.session_state.get('backtest_worker')
+    if worker is None or getattr(worker, 'protocol_version', None) != BacktestWorker.protocol_version:
+        worker = shared_worker().worker
+    from preferences import load_evaluation
+    rolling = {**rolling, 'costs': rolling.get('costs') or load_evaluation()['costs']}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        return worker.execute(Path(st.session_state['workspace_path']).resolve(),
+                              Path(st.session_state['snapshot_path']).expanduser().resolve(), mode,
+                              Path(directory)/'rolling.log', timeout=3600, progress=progress, rolling=rolling)
 
 
 def render_backtest_progress(path, state, analysis_header, clearing):
@@ -298,7 +350,10 @@ def render_research_export(workspace, appearance, names, program, scale):
 
 
 def render_workspace_editor(workspace, snapshot_path, appearance):
-    st.subheader('策略編輯器', help='回測由 backtester 統一執行；資料、帳號與期間使用右上角的「回測初始化設定」。所選腳本只載入策略與相關 helper。\n\n五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。\n\nCtrl+Enter 執行回測，Ctrl+S 儲存。Ctrl+K 後按 Ctrl+1～4 折疊；⤢ 放大，Esc 退出。')
+    st.subheader('策略編輯器', help='回測由 backtester 統一執行；資料、帳號與期間使用右上角的「回測初始化設定」。所選腳本只載入策略與相關 helper。\n\n五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。\n\nCtrl+Enter 執行回測，Ctrl+S 儲存，Ctrl+E 開啟／關閉策略編輯視窗。Ctrl+K 後按 Ctrl+1～4 折疊；⤢ 放大，Esc 退出。')
+    st.markdown('<button type="button" class="studio-strategy-window-open" data-strategy-window-open '
+                'title="在大視窗編輯策略並回測（Ctrl+E）" aria-label="開啟策略編輯視窗">⤢ 視窗編輯 <kbd>Ctrl+E</kbd></button>',
+                unsafe_allow_html=True)
     reload_source = st.session_state.pop('_reload_strategy_source', False)
     identity = str(Path(workspace).resolve())
     bundle = st.session_state.get('editor_bundle')
@@ -365,7 +420,10 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
                                           help='重新讀取目前腳本，捨棄尚未儲存的編輯；不執行回測或初始化。', use_container_width=True)
                     st.caption('資料集或特徵設定更新後，才需要重新初始化。此操作沒有快捷鍵。')
                     fresh = st.form_submit_button('重新初始化並回測', use_container_width=True)
-    if save_only or run or fresh:
+                    holdout = st.form_submit_button('以保留期回測（定案時才用）', use_container_width=True,
+                                                    help='只跑保留期起始日之後的資料。每用一次，保留期就多被看過一次，'
+                                                         '依結果再修改策略會讓它失去樣本外的意義。')
+    if save_only or run or fresh or holdout:
         try:
             bundle['hash'] = save_workspace(
                 identity, replacements, bundle['hash'])
@@ -377,7 +435,7 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
             st.toast('策略腳本已儲存')
         else:
             try:
-                submit_backtest(identity, snapshot_path, mode, fresh)
+                submit_backtest(identity, snapshot_path, mode, fresh, holdout_run=holdout)
             except OSError as error:
                 st.error(f'無法送出回測：{error}')
 
@@ -409,12 +467,12 @@ def render_history(data, path, clearing, work_pending=False):
         st.session_state.setdefault('history_selections', {})[mode] = created_at
         remember_result_choice(mode, created_at)
 
-    def card(index, result):
+    def card(index, result, prefix='history_'):
         when = pd.Timestamp(result['created_at']).tz_convert('Asia/Taipei')
         profit = format_summary_value(result['Summary'].get('TotalProfit', '—'))
         title = 'Benchmark' if result['display_new_record'] else f'No. {index+1:02d}'
         st.button(f"{title} | {when:%m/%d %H:%M:%S} | {profit}",
-                  key='history_'+result['created_at'], use_container_width=True,
+                  key=prefix+result['created_at'], use_container_width=True,
                   type='primary' if result['created_at'] == current else 'secondary',
                   on_click=choose_result, args=(result['created_at'],))
 
@@ -442,11 +500,10 @@ def render_history(data, path, clearing, work_pending=False):
         with title:
             st.markdown('<div role="heading" aria-level="1" class="studio-history-title">回測紀錄</div>', unsafe_allow_html=True)
         with records, st.container(key='history_records'):
-            if history:
-                columns = st.columns(5, gap='small')
-                for index, result in enumerate(history[:5]):
-                    with columns[index]:
-                        card(index, result)
+            # The bar shows the record in view; every record (and clearing) lives in the ⌄ list.
+            shown = next(((index, result) for index, result in enumerate(history) if result['created_at'] == current), None)
+            if shown:
+                card(*shown, prefix='current_record_')
             else:
                 st.caption(f'{mode} 尚無回測紀錄')
         with switch, st.container(key='history_mode'):
@@ -454,13 +511,13 @@ def render_history(data, path, clearing, work_pending=False):
             st.toggle('long', key='history_mode_long', on_change=change_mode,
                       help='切換 short／long 回測紀錄，並同步回測 mode；不執行回測。')
         with more, st.container(key='history_more'):
-            with st.popover('⌄', help='展開其他回測紀錄與清除功能', use_container_width=True):
+            with st.popover('⌄', help='切換回測紀錄、標記 Benchmark 與清除紀錄', use_container_width=True):
                 with st.container(key='history_more_records'):
-                    st.markdown('**其他回測紀錄**')
+                    st.markdown(f'**回測紀錄 · {mode}**')
                     with st.container(key='history_more_list'):
-                        if len(history) <= 5:
-                            st.caption('已顯示全部回測紀錄')
-                        for index, result in enumerate(history[5:], 5):
+                        if not history:
+                            st.caption('尚無回測紀錄')
+                        for index, result in enumerate(history):
                             card(index, result)
                     with st.container(key='history_clear_footer'):
                         st.button('清除回測紀錄', key='clear_backtest_history', on_click=clear_records,
@@ -505,6 +562,7 @@ def render_diagnostics():
 
 TOPICS = ['回測工作區與績效', '交易與 KBar 分析', '欄位研究']
 TOPIC_IDS = ['workspace', 'trades', 'research']
+TOPIC_LABELS = dict(zip(TOPICS, ['② 策略編輯 & 測試', '③ 回測結果分析', '① 資料研究 & 分析']))
 PANE_WEIGHTS = (39, 61)
 for setting, value in load_design_preferences().items():
     st.session_state.setdefault('studio_'+setting, value)
@@ -599,11 +657,21 @@ def apply_application_settings():
         selected_snapshot = snapshot_header(snapshot)
         snapshot_data = selected_snapshot[1] if selected_snapshot else None
         limit = st.session_state['history_limit_draft']
+        from preferences import load_evaluation, normalize_evaluation, save_evaluation
+        evaluation = normalize_evaluation({
+            'periods': {mode: [st.session_state.get(f'eval_{mode}_start', ''), st.session_state.get(f'eval_{mode}_end', '')]
+                        for mode in ('short', 'long')},
+            'holdout': {mode: st.session_state.get(f'eval_{mode}_holdout', '') for mode in ('short', 'long')},
+            'holdout_uses': load_evaluation().get('holdout_uses', {}),
+            'costs': {'point_value': 0., 'capital': 0.,
+                      **{key: float(st.session_state.get('eval_'+key, default)) for key, default in
+                         (('fee', 0.), ('tax_pct', .002), ('slippage', 0.))}}})
         engine_changed = save_application_settings(workspace, snapshot, limit,
             dict(account_name=st.session_state['engine_account'], start_date=st.session_state['engine_start'],
                  end_date=st.session_state['engine_end'], data_path=st.session_state['engine_data']),
             'oled' if st.session_state['appearance'] == APPEARANCES['oled'] else 'light',
             loss_threshold_pct=st.session_state['loss_threshold_draft'], drawdown_threshold_pct=st.session_state['drawdown_threshold_draft'])
+        save_evaluation(evaluation)
     except Exception as error:
         st.session_state['_settings_error'] = f'設定未儲存，保留目前設定：{error}'
         return
@@ -673,8 +741,17 @@ def settings_dialog():
         with appearance_tab:
             with st.container(key='design_settings_row'):
                 colors, shapes, corners = st.columns([1, 1, 1.15], gap='small')
-                scheme = remembered_widget(colors.selectbox, 'UI 配色', list(COLOR_SCHEMES), index=list(COLOR_SCHEMES).index(st.session_state['studio_color_scheme']), format_func=COLOR_SCHEMES.get, key='color_scheme_draft')
-                style = remembered_widget(shapes.selectbox, '按鈕與邊界風格', list(UI_STYLES), index=list(UI_STYLES).index(st.session_state['studio_ui_style']), format_func=UI_STYLES.get, key='ui_style_draft')
+                # Drafts start from the applied design each time; a stale remembered draft would
+                # overwrite the saved style on the next roundness or palette rerun.
+                drafts = st.session_state.setdefault('_design_drafts', {})
+                for draft, applied in (('color_scheme_draft', 'studio_color_scheme'), ('ui_style_draft', 'studio_ui_style')):
+                    st.session_state[draft] = drafts.get(draft, st.session_state[applied])
+                def keep_draft(draft):
+                    drafts[draft] = st.session_state[draft]
+                scheme = colors.selectbox('UI 配色', list(COLOR_SCHEMES), format_func=COLOR_SCHEMES.get, key='color_scheme_draft',
+                                          on_change=keep_draft, args=('color_scheme_draft',))
+                style = shapes.selectbox('按鈕與邊界風格', list(UI_STYLES), format_func=UI_STYLES.get, key='ui_style_draft',
+                                         on_change=keep_draft, args=('ui_style_draft',))
                 roundness = adjustable_slider(corners, '按鈕與邊界圓角程度', 0, 100,
                     st.session_state.get('studio_roundness', 50), key='roundness_draft', row_key='roundness_adjust',
                     buttons=('roundness_less', 'roundness_more'), on_change=apply_roundness,
@@ -716,7 +793,7 @@ def settings_dialog():
                         from research_ui import prepared, prepared_features
                         prepared.clear()
                         prepared_features.clear()
-                        for key in ('_research_python_values', '_research_result', '_research_batch_result',
+                        for key in ('_research_python_values', '_research_result', '_research_batch_result', '_research_batch_recent',
                                     '_research_csv', '_research_batch_csv', '_research_table_csv'):
                             st.session_state.pop(key, None)
                         st.success('已釋放記憶體快取；下次按需載入。更新資料請手動初始化。')
@@ -735,7 +812,35 @@ def settings_dialog():
                     remembered_widget(st.number_input, '虧損門檻（%，輸入正值）', min_value=.01, max_value=100., value=float(st.session_state['loss_threshold_pct']), step=.1,
                                     format='%.2f', key='loss_threshold_draft', help='依 exit_price / entry_price < 1 − 門檻 / 100 計算筆數，與工作區原公式一致。')
                     remembered_widget(st.number_input, 'MDD 門檻（%，輸入負值）', max_value=-.01, value=float(st.session_state['drawdown_threshold_pct']), step=1., format='%.2f',
-                                    key='drawdown_threshold_draft', help='依 Records.drawdown 計算跌破門檻的回撤區段數；回到零才結束一個區段，未回復的末段也計入。')
+                                    key='drawdown_threshold_draft', help='依權益曲線回撤（佔初始資金 %）計算跌破門檻的區段數；回到高點才結束一個區段，未回復的末段也計入。舊紀錄沿用 Records.drawdown。')
+                with st.expander('回測期間與交易成本'):
+                    from preferences import load_evaluation
+                    evaluation = load_evaluation()
+                    st.caption('期間在執行回測時套用，不需重新初始化；特徵仍以完整資料計算，起始日前的 K 棒只用於指標暖機。空白代表不限制。')
+                    for mode in ('short', 'long'):
+                        start_column, end_column = st.columns(2, gap='small')
+                        start, end = evaluation['periods'][mode]
+                        remembered_widget(start_column.text_input, f'{mode} 起始日期', value=start, key=f'eval_{mode}_start',
+                                          placeholder='YYYY-MM-DD')
+                        remembered_widget(end_column.text_input, f'{mode} 結束日期', value=end, key=f'eval_{mode}_end',
+                                          placeholder='YYYY-MM-DD')
+                    hold_short, hold_long = st.columns(2, gap='small')
+                    for column, mode in ((hold_short, 'short'), (hold_long, 'long')):
+                        uses = evaluation.get('holdout_uses', {}).get(mode, 0)
+                        remembered_widget(column.text_input, f'{mode} 保留期起始日', value=evaluation['holdout'][mode],
+                                          key=f'eval_{mode}_holdout', placeholder='YYYY-MM-DD',
+                                          help=f'設定後一般回測只跑到前一天；保留期只用「資料操作 → 以保留期回測」查看。已使用 {uses} 次。')
+                    costs = evaluation['costs']
+                    fee_column, tax_column, slip_column = st.columns(3, gap='small')
+                    remembered_widget(fee_column.number_input, '單邊每口手續費', min_value=0., value=float(costs['fee']), step=1.,
+                                      key='eval_fee')
+                    remembered_widget(tax_column.number_input, '交易稅率（%）', min_value=0., max_value=5., value=float(costs['tax_pct']),
+                                      step=.001, format='%.4f', key='eval_tax_pct', help='股價指數期貨法定稅率為 0.002%，按成交金額單邊計。')
+                    remembered_widget(slip_column.number_input, '單邊滑價（點）', min_value=0., value=float(costs['slippage']), step=1.,
+                                      key='eval_slippage')
+                    st.caption('每點金額使用 StrategyConfig.multipler；資金以 StrategyConfig.margin × 最大持倉口數計算（滿倉所需原始保證金），'
+                               '權益 MDD % 與回撤區段門檻都以它為分母。要改數字請直接編輯 StrategyConfig。')
+                    st.caption('扣成本淨損益與權益 MDD 以每根 K 棒計價：持倉期間用 K 棒低點（空單用高點）計算浮動虧損。只影響之後的回測。')
                 with st.expander('回測初始化設定'):
                     remembered_widget(st.text_input, '回測帳號', value=settings['account_name'], key='engine_account')
                     remembered_widget(st.text_input, '起始日期', value=settings['start_date'] or '', key='engine_start', help='YYYY-MM-DD；空白代表不限制。')
@@ -753,6 +858,28 @@ def settings_dialog():
             if submitted and '_settings_error' not in st.session_state:
                 st.toast(st.session_state['_settings_notice'])
                 st.rerun()
+
+
+def navigation_status_style():
+    """Each step shows where it stands: researched field, latest record, trades in view."""
+    statuses = []
+    batch = st.session_state.get('_research_batch_result')
+    statuses.append(f"欄位 {batch['config']['field']}" if batch and batch.get('config', {}).get('field') else '')
+    latest = ''
+    try:
+        cached = st.session_state.get('snapshot_cache')
+        history = history_for_mode(cached[1], st.session_state.get('history_mode', 'short')) if cached else []
+        if history:
+            latest = '最新 '+pd.Timestamp(history[0]['created_at']).tz_convert('Asia/Taipei').strftime('%m/%d %H:%M')
+    except (TypeError, ValueError, KeyError, IndexError):
+        latest = ''
+    statuses.append(latest)
+    statuses.append(st.session_state.get('_nav_status_trades', ''))
+    rules = ''.join(
+        f'.st-key-top_navigation [role="radiogroup"]>label:nth-of-type({index}) [data-testid="stMarkdownContainer"] p::after'
+        f'{{content:"{escape(text).replace(chr(34), "")}";display:block;font-size:10.5px;font-weight:400;line-height:1.2;color:var(--studio-muted);opacity:.85}}'
+        for index, text in enumerate(statuses, 1) if text)
+    return f'<style>{rules}</style>' if rules else ''
 
 
 layout_names = {TOPICS[0]: ('workspace', 'workspace_left', 'workspace_right'),
@@ -773,27 +900,33 @@ with st.container(key='global_header'):
             st.markdown(
                 f'<div class="studio-brand-inline">策略回測工作區 <span>{escape(Path(st.session_state["workspace_path"]).name)}</span></div>', unsafe_allow_html=True)
         with navigation, st.container(key='top_navigation'):
+            st.markdown(navigation_status_style(), unsafe_allow_html=True)
             topic = st.radio('檢視主題', [TOPICS[2], *TOPICS[:2]], key='topic',
-                             format_func=lambda name: '回測交易分析' if name == TOPICS[1] else name,
+                             format_func=lambda name: TOPIC_LABELS.get(name, name),
                              horizontal=True, label_visibility='collapsed', on_change=remember_topic)
         with theme_control, st.container(key='appearance_control'):
             theme_choice = st.selectbox(
                 '外觀模式', ['淺色', 'OLED 深色'], key='appearance', label_visibility='collapsed', on_change=remember_appearance)
         with settings, st.container(key='source_settings'):
             reopen_settings = st.session_state.pop('_reopen_settings', False)
-            if st.button('⋯', key='open_settings_dialog', use_container_width=True) or reopen_settings:
+            opened = st.button('⋯', key='open_settings_dialog', use_container_width=True)
+            if opened:
+                # A fresh open shows the applied design; reruns inside the dialog keep the drafts.
+                st.session_state.pop('_design_drafts', None)
+            if opened or reopen_settings:
                 settings_dialog()
-    history_slot = st.container(key='global_history')
-    with st.container(key='global_summary'):
-        summary_slot = st.container()
-        progress_slot = st.container(key='backtest_progress')
+    with st.container(key='global_result_bar'):
+        history_slot = st.container(key='global_history')
+        with st.container(key='global_summary'):
+            summary_slot = st.container()
+            progress_slot = st.container(key='backtest_progress')
     shell_slot = st.container()
     with st.container(key=TOPIC_IDS[TOPICS.index(topic)]+'_context'):
         market_controls = None
         if topic == TOPICS[0]:
-            st.subheader(topic)
+            st.subheader(TOPIC_LABELS[topic])
         else:
-            titles = {TOPICS[1]: '回測交易分析', TOPICS[2]: '欄位研究'}
+            titles = {TOPICS[1]: '回測結果分析', TOPICS[2]: '資料研究 & 分析'}
             columns = st.columns([1.1, 1.5, 1.4, 1.25, 3] if topic == TOPICS[2] else
                                  [1.1, 1.5, 1.4, 1.25], gap='small', vertical_alignment='center')
             columns[0].subheader(titles[topic])
@@ -825,8 +958,6 @@ if topic == TOPICS[0]:
     with workspace_left:
         with st.container(key='workspace_strategy_card', border=True):
             render_workspace_editor(workspace, snapshot_path, appearance)
-        from strategy_review import show_validation
-        show_validation(workspace, snapshot_path, st.session_state.get('execution_mode', st.session_state.get('history_mode', 'short')))
 
 run_state = queue.view(path)
 outcome = run_state[2]
@@ -903,8 +1034,9 @@ if topic == TOPICS[2]:
 if topic != TOPICS[2]:
     with summary_slot:
         display_summary(data['Summary'] if data else {}, data['Records'] if data and data.get('history_available', True) else None,
-                        previous_latest_result(analysis_header, data), history_for_mode(analysis_header, st.session_state['history_mode']),
-                        created_at=data['created_at'] if data else None)
+                        previous_latest_result(analysis_header, data),
+                        history_for_mode(analysis_header, data['mode'] if data else st.session_state['history_mode']),
+                        created_at=data['created_at'] if data else None, equity=record_equity(data))
 with progress_slot:
     if run_state[0] or run_state[1] or pending or clearing:
         monitor_backtests(path, outcome, tuple(pending), analysis_header, clearing, clear_result)
@@ -918,7 +1050,7 @@ with shell_slot:
     mode_history = history_for_mode(analysis_header, st.session_state['history_mode'])
     latest = select_result(analysis_header, mode=st.session_state['history_mode']) if mode_history else None
     latest_items = (summary_items(latest['Summary'], latest['Records'], previous_latest_result(analysis_header, latest),
-                                  mode_history, created_at=latest['created_at']) if latest else [])
+                                  mode_history, created_at=latest['created_at'], equity=record_equity(latest)) if latest else [])
     latest_label = latest['created_at']+' · '+latest['mode'] if latest else '尚無回測結果'
     action = pinned_header(history_previews(analysis_header), {bundle['path']+':'+name: code for name, code in bundle.get('classes', {}).items()},
                            latest_summary=latest_items, latest_label=latest_label,
@@ -951,12 +1083,14 @@ if topic == TOPICS[1] and st.session_state.get('_parameter_trade'):
         data = trial
 
 
-def parameter_section(current_data=None):
+def parameter_section(current_data=None, gated=False):
+    # Inside the workspace views the validation renders as soon as its view is chosen;
+    # only the no-record page keeps the explicit open button.
     with st.container(key='parameter_validation_section', border=True):
         if st.session_state.pop('_scroll_to_validation', False):
             st.session_state['_parameter_validation_open'] = True
             st.markdown('<span data-analysis-jump="parameter_validation_section" hidden></span>', unsafe_allow_html=True)
-        if not st.session_state.get('_parameter_validation_open'):
+        if gated and not st.session_state.get('_parameter_validation_open'):
             if st.button('開啟策略驗證', key='open_parameter_validation'):
                 st.session_state['_parameter_validation_open'] = True
                 st.session_state['_scroll_to_validation'] = True
@@ -969,10 +1103,10 @@ def parameter_section(current_data=None):
 
 
 if data is None:
-    st.info(f"{st.session_state['history_mode']} 尚無回測紀錄，請切換模式或執行回測。" if header else '尚無回測快照。請在回測工作區執行回測，或重新讀取已匯出的快照。')
+    st.info(f"{st.session_state['history_mode']} 尚無回測紀錄，請切換模式或執行回測。" if header else '尚無回測快照。請在「策略編輯 & 測試」執行回測，或重新讀取已匯出的快照。')
     if workspace_right is not None:
         with workspace_right:
-            parameter_section()
+            parameter_section(gated=True)
 else:
     result_identity = (str(path.resolve()), data['created_at'])
     analysis_cache = recent_analysis(result_identity[0])
@@ -1007,35 +1141,48 @@ else:
         with workspace_left:
             render_diagnostics()
         with workspace_right:
-            st.markdown('<nav class="studio-analysis-jumps" aria-label="工作區分析區塊">'
-                        '<button type="button" data-analysis-section="statistics_left">年度／月份</button>'
-                        '<button type="button" data-analysis-section="statistics_right">進出場條件</button>'
-                        '<button type="button" data-analysis-section="performance_section">績效圖表</button>'
-                        '<button type="button" data-analysis-section="parameter_validation_section">策略驗證</button></nav>',
-                        unsafe_allow_html=True)
-            if st.session_state.pop('_scroll_to_conditions', False):
-                st.markdown('<span data-analysis-jump="statistics_right" hidden></span>', unsafe_allow_html=True)
-            if st.session_state.pop('_return_to_condition_origin', False):
-                st.markdown('<span data-analysis-return="true" hidden></span>', unsafe_allow_html=True)
-            if st.session_state.pop('_return_to_period_origin', False):
-                st.markdown('<span data-analysis-jump="statistics_left" hidden></span>', unsafe_allow_html=True)
-            with st.container(key='statistics_left', border=True):
-                selected_period = render_analytics(records, data, 'period')
-            with st.container(key='statistics_right', border=True):
-                condition_records = records
-                if selected_period is not None:
-                    year, month = selected_period
-                    closed = pd.to_datetime(records.close_Time, errors='coerce')
-                    mask = closed.dt.year == year
-                    if month is not None:
-                        mask &= closed.dt.month == month
-                    condition_records = records.loc[mask]
-                render_analytics(condition_records, data, 'reason')
-            with st.container(key='performance_section', border=True):
-                st.subheader('績效圖表', help='展開圖表才會繪製。累積損益、每日回撤與月年損益按進場日期歸屬。')
-                show_strategy_version(data, baseline, load_historical_draft)
-                render_analytics(records, data, 'performance')
-            parameter_section(data)
+            from workspace_overview import render_overview, request_view, view_switch
+            # Requests from other pages pick the view that holds their target before the switch mounts.
+            if st.session_state.get('_scroll_to_validation'):
+                request_view('策略驗證')
+            elif any(st.session_state.get(name) for name in
+                     ('_scroll_to_conditions', '_return_to_condition_origin', '_return_to_period_origin')):
+                request_view('統計')
+            analysis_view = view_switch()
+            if analysis_view == '統計':
+                if st.session_state.pop('_scroll_to_conditions', False):
+                    st.markdown('<span data-analysis-jump="statistics_right" hidden></span>', unsafe_allow_html=True)
+                if st.session_state.pop('_return_to_condition_origin', False):
+                    st.markdown('<span data-analysis-return="true" hidden></span>', unsafe_allow_html=True)
+                if st.session_state.pop('_return_to_period_origin', False):
+                    st.markdown('<span data-analysis-jump="statistics_left" hidden></span>', unsafe_allow_html=True)
+                with st.container(key='workspace_statistics_row'):
+                    with st.container(key='statistics_left', border=True):
+                        selected_period = render_analytics(records, data, 'period')
+                    with st.container(key='statistics_right', border=True):
+                        condition_records = records
+                        if selected_period is not None:
+                            year, month = selected_period
+                            closed = pd.to_datetime(records.close_Time, errors='coerce')
+                            mask = closed.dt.year == year
+                            if month is not None:
+                                mask &= closed.dt.month == month
+                            condition_records = records.loc[mask]
+                        render_analytics(condition_records, data, 'reason')
+            elif analysis_view == '績效圖表':
+                with st.container(key='performance_section', border=True):
+                    st.subheader('績效圖表', help='用上方標籤選擇要畫的圖，選擇會記住。累積損益、每日回撤與月年損益按進場日期歸屬。')
+                    show_strategy_version(data, baseline, load_historical_draft)
+                    render_analytics(records, data, 'performance')
+            elif analysis_view == '滾動評估':
+                from rolling_ui import render_rolling
+                render_rolling(data, run_rolling_restarts, history_for_mode(analysis_header, data['mode']))
+            elif analysis_view == '策略驗證':
+                parameter_section(data)
+            else:
+                render_overview(data)
+            from drill_drawer import render_drill_drawer
+            render_drill_drawer(data, path)
     elif topic in TOPICS[1:]:
         research = topic == TOPICS[2]
         expected = None
@@ -1085,9 +1232,12 @@ else:
                                 '特徵關聯' if use_features else '走勢與進出場')
                             if use_features:
                                 st.session_state.setdefault('_filter_widget_drafts', {})['trade_feature_scope'] = '全部篩選結果'
-                        view = remembered_widget(st.radio, '交易分析檢視', ['走勢與進出場', '特徵關聯'],
-                                                 horizontal=True, key='trade_analysis_view')
-                        if view == '特徵關聯':
+                        view = remembered_widget(st.radio, '交易分析檢視', ['走勢與進出場', '特徵關聯', '持倉拆解'],
+                                                 horizontal=True, label_visibility='collapsed', key='trade_analysis_view')
+                        if view == '持倉拆解':
+                            from position_ui import render_positions
+                            render_positions(data, filtered_trades, selected)
+                        elif view == '特徵關聯':
                             from trade_feature_ui import render_trade_features
                             render_trade_features(data, filtered_trades, selected, trade_filters, market_controls)
                         else:
