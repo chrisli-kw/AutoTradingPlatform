@@ -14,6 +14,9 @@ class Subscriber(KBarTool):
     def __init__(self):
         KBarTool.__init__(self)
         self.lock = Lock()
+        # 目前的訂閱狀態，斷線重新登入後用來恢復訂閱
+        self._index_subscribed = False
+        self._subscribed = {'tick': [], 'bidask': []}
 
     def _set_target_quote_default(self, targets: list):
         '''初始化股票/期權盤中資訊'''
@@ -107,6 +110,7 @@ class Subscriber(KBarTool):
         API.subscribe(API.Contracts.Indexs.TSE.TSE001, quote_type='tick')
         API.subscribe(API.Contracts.Indexs.OTC.OTC101, quote_type='tick')
         self._set_index_quote_default()
+        self._index_subscribed = True
 
     def unsubscribe_index(self):
         '''取消訂閱指數盤中資訊'''
@@ -115,20 +119,41 @@ class Subscriber(KBarTool):
             API.Contracts.Indexs.TSE.TSE001, quote_type='tick')
         API.unsubscribe(
             API.Contracts.Indexs.OTC.OTC101, quote_type='tick')
+        self._index_subscribed = False
 
     def subscribe_targets(self, targets: list, quote_type: str = 'tick'):
         '''訂閱股票/期貨盤中資訊'''
 
+        subscribed = self._subscribed.setdefault(quote_type, [])
         for t in targets:
             target = get_contract(t)
             API.subscribe(target, quote_type=quote_type, version='v1')
+            if t not in subscribed:
+                subscribed.append(t)
 
     def unsubscribe_targets(self, targets: str, quote_type: str = 'tick'):
         '''取消訂閱股票盤中資訊'''
 
+        subscribed = self._subscribed.setdefault(quote_type, [])
         for t in targets:
             target = get_contract(t)
             API.unsubscribe(target, quote_type=quote_type, version='v1')
+            if t in subscribed:
+                subscribed.remove(t)
+
+    def resubscribe_all(self):
+        '''斷線重新登入後，依原本的訂閱狀態重新訂閱 (不重設已累積的盤中資料)'''
+
+        if self._index_subscribed:
+            API.subscribe(API.Contracts.Indexs.TSE.TSE001, quote_type='tick')
+            API.subscribe(API.Contracts.Indexs.OTC.OTC101, quote_type='tick')
+
+        n = 0
+        for quote_type, targets in self._subscribed.items():
+            for t in list(targets):
+                API.subscribe(get_contract(t), quote_type=quote_type, version='v1')
+                n += 1
+        return n
 
     def subscribe_all(self, targetLists: Union[list, np.array], pass_index=False):
         '''訂閱指數、tick、bidask資料'''

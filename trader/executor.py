@@ -32,6 +32,7 @@ from .utils.positions import WatchListTool, TradeDataHandler
 from .utils.strategy import StrategyTool
 from .utils.bot import TelegramBot
 from .utils import runtime
+from .utils.connection import ConnectionGuard
 
 
 ssl._create_default_https_context = ssl._create_unverified_context
@@ -56,6 +57,12 @@ class StrategyExecutor(AccountHandler, Subscriber):
         }
 
         self.punish_list = []
+        self.conn = ConnectionGuard(
+            account_name,
+            relogin=self._relogin,
+            probe=self._probe_connection,
+            notify=self.notifier.send.post,
+        )
         runtime.write_session(
             account_name,
             pid=os.getpid(),
@@ -152,10 +159,20 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 f'[AccountInfo] Futures account ID: {API.futopt_account.account_id}')
 
         self.activate_ca_()
+        self._register_api_callbacks()
 
-        # set callbacks
+        # 訂閱下單回報
+        self._subscribe_trade_callbacks()
+
+        # 斷線偵測與自動恢復 (背景執行緒)
+        self.conn.start()
+
+    def _register_api_callbacks(self):
+        '''註冊 Shioaji 回呼；重新登入後會再呼叫一次'''
+
         @API.on_tick_stk_v1()
         def stk_quote_callback_v1(tick):
+            self.conn.mark_tick()
             if tick.intraday_odd == 0 and tick.simtrade == 0:
 
                 if tick.code not in TradeData.Quotes.NowTargets:
@@ -166,6 +183,7 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
         @API.on_tick_fop_v1()
         def fop_quote_callback_v1(tick):
+            self.conn.mark_tick()
             try:
                 if tick.simtrade == 0:
                     symbol = TradeData.Futures.CodeList.get(
@@ -181,16 +199,21 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
         @API.quote.on_quote
         def quote_callback(topic: str, quote: dict):
+            self.conn.mark_tick()
             self.index_v0(quote)
 
+        # 事件回呼只記錄並通知 ConnectionGuard，不可在這裡呼叫 API (會卡死)
         @API.quote.on_event
         def event_callback(resp_code: int, event_code: int, info: str, event: str):
-            CallbackHandler.events(
-                resp_code, event_code, info, event, self.env)
+            self.conn.on_event(resp_code, event_code, info, event)
 
-        # 訂閱下單回報
+        try:
+            API.set_session_down_callback(self.conn.on_session_down)
+        except Exception:
+            logging.exception('[Connection] set_session_down_callback failed:')
+
+        # 委託/成交回報
         API.set_order_callback(self._order_callback)
-        self._subscribe_trade_callbacks()
 
         # 訂閱五檔回報
         @API.on_bidask_stk_v1()
@@ -201,6 +224,38 @@ class StrategyExecutor(AccountHandler, Subscriber):
         def fop_quote_callback(bidask):
             symbol = TradeData.Futures.CodeList.get(bidask.code, bidask.code)
             TradeData.BidAsk[symbol] = bidask
+
+    # ------------------------------------------------------------------
+    # 斷線恢復 (由 ConnectionGuard 在背景執行緒呼叫)
+    # ------------------------------------------------------------------
+    def _relogin(self):
+        '''斷線後重新登入並恢復回呼與訂閱
+
+        一律先 logout 舊 session 再 login (ConnectionGuard 只在網路恢復後才呼叫，
+        logout 能送達伺服器)，同一程序內任何時刻最多只佔用 1 條連線。
+        '''
+        try:
+            API.logout()
+            logging.warning('[Reconnect] API logged out')
+        except Exception as e:
+            # 伺服器已判定舊 session 斷線時會回 Not authenticated，屬正常情況
+            logging.warning(f'[Reconnect] logout: {e!r}')
+        # logout 與 login 之間停頓，讓伺服器先釋放舊 session，也避免被視為高頻登入
+        time.sleep(5)
+
+        self.login_(self.env)   # login_ 會記錄登入後的連線數
+        self.activate_ca_()
+        self._register_api_callbacks()
+        self._subscribe_trade_callbacks()
+        n = self.resubscribe_all()
+        logging.warning(f'[Reconnect] 重新登入完成，已重新訂閱 {n} 筆報價')
+
+    def _probe_connection(self) -> bool:
+        '''主動查詢帳戶餘額，確認與券商的連線可用'''
+        return self.balance(mode='debug') != -1
+
+    def restart_requested(self) -> bool:
+        return self.conn.restart_requested.is_set()
 
     def _log_and_notify(self, msg: str):
         '''將訊息加入log並推播'''
@@ -944,11 +999,14 @@ class StrategyExecutor(AccountHandler, Subscriber):
         def periodic_check():
             # Check if the connection is still alive
             # TODO: delete in the future
-            if now.minute % 10 == 0 and now.second == 30:
+            # 斷線恢復中由 ConnectionGuard 負責檢查與通知，這裡不重複
+            if now.minute % 10 == 0 and now.second == 30 and self.conn.is_ready():
                 balance = self.balance(mode='debug')
                 if balance == -1:
                     self._log_and_notify(
                         f"【連線異常】{self.env.ACCOUNT_NAME} 無法查詢餘額")
+                    # 沒有收到斷線事件也要能恢復
+                    self.conn.report_down('定期餘額查詢失敗')
 
             if now.minute == 0 and now.second == 0:
                 self._log_and_notify('Monitor status: running')
@@ -959,7 +1017,7 @@ class StrategyExecutor(AccountHandler, Subscriber):
         # 開始監控
         stop_flag, pause_flag = bot.get_flags(self.account_name)
         self._update_runtime_status("running", "監控啟動完成")
-        while not stop_flag.is_set():
+        while not stop_flag.is_set() and not self.restart_requested():
             self.loop_pause()
             now = datetime.now()
             self._apply_runtime_command(stop_flag, pause_flag)
@@ -979,6 +1037,14 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 self._update_runtime_status("paused", "監控暫停中")
                 continue
 
+            # 報價靜默停止太久也視為斷線 (shioaji 沒有發出斷線事件的情況)
+            self.conn.check_stall(300)
+
+            # 斷線恢復中：報價可能已停止更新，暫停策略判斷與下單
+            if not self.conn.is_ready():
+                self._update_runtime_status("reconnecting", "斷線恢復中，暫停下單")
+                continue
+
             self._update_runtime_status("running", "監控執行中")
 
             for target in list(TradeData.Securities.Monitor):
@@ -994,6 +1060,15 @@ class StrategyExecutor(AccountHandler, Subscriber):
                     order_data = self.Order.place_order(order)
                     self.update_position_(order, order_data)
 
+        if self.restart_requested():
+            # 連線無法恢復：保存 K 棒後直接離開，不再呼叫可能卡住的 API (unsubscribe 等)
+            self._log_and_notify(
+                f'[Stop Monitoring] 連線無法恢復，準備自動重啟：{self.conn.restart_reason}')
+            for scale in ['2T', '5T', '15T', '30T', '60T']:
+                self.updateKBars(scale)
+            self._update_runtime_status("restarting", "連線無法恢復，自動重啟")
+            return
+
         if stop_flag.is_set():
             self._log_and_notify(
                 '[Stop Monitoring] Received stop command from Telegram bot')
@@ -1008,7 +1083,10 @@ class StrategyExecutor(AccountHandler, Subscriber):
             self._log_and_notify(f"【停止監控】{self.env.ACCOUNT_NAME} 無可監控清單")
 
         time.sleep(3)
-        self.unsubscribe_all(all_targets)
+        if self.conn.is_ready():
+            self.unsubscribe_all(all_targets)
+        else:
+            logging.warning('[Stop Monitoring] 連線尚未恢復，略過取消訂閱')
         self._update_runtime_status("stopped", "監控已停止")
 
     def output_files(self):

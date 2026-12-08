@@ -71,11 +71,33 @@ class AccountInfo:
             except TimeoutError as e:
                 logging.warning(f'{e}')
                 n += 1
-                time.sleep(5)
+                # 逾時的登入可能已在伺服器端建立 session，重試前先登出，避免累積連線數 (上限 5)
+                try:
+                    API.logout()
+                except Exception:
+                    pass
+                time.sleep(10 * n)   # 10 -> 20 -> 30 ... 秒
 
         self.set_default_account()
         time.sleep(0.05)
         logging.info(f'【{self.account_name}】log-in successful!')
+        self.log_connections()
+
+    MAX_CONNECTIONS = 5
+
+    def log_connections(self):
+        '''記錄目前同一身分證的 API 連線數 (Shioaji 同時最多 5 條)，回傳連線數或 None'''
+        try:
+            n = int(API.usage().connections)
+        except Exception as e:
+            logging.warning(f'[AccountInfo] 無法取得 API 連線數：{e!r}')
+            return None
+        msg = f'[AccountInfo] 目前 API 連線數 {n}/{self.MAX_CONNECTIONS}'
+        if n >= self.MAX_CONNECTIONS - 1:
+            logging.warning(f'{msg}，接近上限')
+        else:
+            logging.info(msg)
+        return n
 
     def _list_settlements(self):
         '''取得交割資訊'''

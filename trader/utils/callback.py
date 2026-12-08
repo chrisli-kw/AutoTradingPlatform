@@ -66,22 +66,16 @@ class CallbackHandler:
         return cls._match_monitored_symbol(cls._futures_symbol(msg))
 
     @staticmethod
-    def events(resp_code: int, event_code: int, info: str, event: str, env):
+    def events(resp_code: int, event_code: int, info: str, event: str, env=None):
+        '''只記錄 Shioaji 事件。
+
+        注意：這是在 Shioaji 的回呼執行緒中執行，不能在這裡呼叫 API.logout()/login()
+        或 sleep。過去的寫法會讓 logout 永遠卡住 (之後所有 API 呼叫都出現
+        "Already mutably borrowed")，報價也停止更新。
+        自動交易程式的斷線恢復改由 utils.connection.ConnectionGuard 在背景執行緒處理。
+        '''
         if 'Subscription Not Found' in info:
             logging.warning(info)
-
         else:
             logging.info(
                 f'Response code: {resp_code} | Event code: {event_code} | info: {info} | Event: {event}')
-
-            if info == 'Session connect timeout' or event_code == 1:
-                time.sleep(5)
-                logging.warning(f'API log out: {API.logout()}')
-                logging.warning('Re-login')
-
-                time.sleep(5)
-                API.login(
-                    api_key=env.api_key(),
-                    secret_key=env.secret_key(),
-                    contracts_timeout=10000
-                )

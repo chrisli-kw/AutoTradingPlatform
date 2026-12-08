@@ -25,6 +25,8 @@ STATUS_LABELS = {
     "paused": "🟡 暫停中",
     "starting": "🟡 啟動中",
     "stopping": "🟡 停止中",
+    "reconnecting": "🟠 斷線恢復中",
+    "restarting": "🟠 自動重啟中",
     "stopped": "🔴 已停止",
     "error": "🔴 異常",
 }
@@ -84,7 +86,7 @@ def is_status_fresh(status: dict, max_age_seconds: int = 60) -> bool:
 
 def is_account_active(account: str) -> bool:
     status = runtime.read_status(account)
-    if status.get("status") in {"running", "paused", "starting", "stopping"}:
+    if status.get("status") in {"running", "paused", "starting", "stopping", "reconnecting", "restarting"}:
         return is_status_fresh(status)
     return is_running(account)
 

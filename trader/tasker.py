@@ -1,5 +1,8 @@
+import os
+import sys
 import time
 import logging
+import subprocess
 import pandas as pd
 from datetime import datetime
 from importlib import import_module
@@ -27,6 +30,12 @@ from .utils.objects.env import UserEnv
 from .utils.subscribe import Subscriber
 from .utils.accounts import AccountInfo
 from .utils.callback import CallbackHandler
+from .utils.connection import (
+    call_with_timeout,
+    network_available,
+    wait_for_network,
+    RESTART_EXIT_CODE
+)
 from .executor import StrategyExecutor
 
 
@@ -151,31 +160,193 @@ def runShioajiSubscriber(**kwargs):
         logging.info(future.result())
 
 
-def runAutoTrader(account: str):
+MAX_AUTO_RESTART_PER_DAY = 5
+STABLE_UPTIME_SEC = 1800        # 執行超過 30 分鐘才要求重啟 -> 重新計算次數
+INIT_TIMEOUT_SEC = 300          # 登入 + 下載合約 + 啟用憑證 的最長等待時間
+MAX_INIT_FAILURES = 3           # 網路正常下初始化連續失敗次數上限 (視為券商端異常)
+PARENT_EXIT_TIMEOUT_SEC = 120
+_PROCESS_STARTED = time.time()
+
+
+class _RestartNeeded(Exception):
+    def __init__(self, reason: str, counted: bool = True):
+        super().__init__(reason)
+        self.counted = counted
+
+
+def _restart_self(account: str, notifier, counted: bool = True) -> bool:
+    '''以相同參數啟動新的交易程序 (GUI 或 bat 啟動都適用)，回傳是否已啟動
+
+    counted=False：斷網造成的重啟不計入每日上限 (本地斷線不應讓程式停擺)。
+    新程序會先等本程序完全結束 (OS 關閉所有 socket、伺服器釋放連線) 才登入，
+    確保新舊程序不會同時佔用券商連線。
+    '''
+    today = datetime.now().strftime('%Y%m%d')
+    day, _, count = os.environ.get('TRADER_AUTO_RESTART', '').partition(':')
+    count = int(count) if day == today and count.isdigit() else 0
+    if time.time() - _PROCESS_STARTED >= STABLE_UPTIME_SEC:
+        count = 0               # 上次重啟後已穩定執行一段時間，不是連續重啟
+    if counted:
+        count += 1
+    if count > MAX_AUTO_RESTART_PER_DAY:
+        msg = f'【自動重啟】{account} 今天已連續自動重啟 {MAX_AUTO_RESTART_PER_DAY} 次，不再重啟，請手動檢查'
+        logging.error(msg)
+        notifier.send.post(f'\n{msg}')
+        return False
+
+    env = dict(
+        os.environ,
+        TRADER_AUTO_RESTART=f'{today}:{count}',
+        TRADER_PARENT_PID=str(os.getpid()),
+    )
+    kwargs = {'cwd': os.getcwd(), 'env': env}
+    if os.name == 'nt':
+        kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP
+    process = subprocess.Popen([sys.executable] + sys.argv, **kwargs)
+    logging.warning(
+        f'【自動重啟】{account} 已啟動新的程序 (PID {process.pid}，今天第 {count} 次{"" if counted else "，斷網不計次"})')
+    return True
+
+
+def _wait_parent_exit(timeout: float = PARENT_EXIT_TIMEOUT_SEC):
+    '''自動重啟的新程序：等舊程序結束後才登入，避免同時佔用兩條券商連線'''
+    pid = os.environ.pop('TRADER_PARENT_PID', '')
+    if not pid.isdigit():
+        return
     try:
-        notifier = Notification(config=NotifyConfig, account=account)
+        import psutil
+    except ImportError:
+        logging.warning('未安裝 psutil，改為固定等待 20 秒讓舊程序結束')
+        time.sleep(20)
+        return
+
+    pid = int(pid)
+    try:
+        proc = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return
+
+    logging.info(f'[AutoRestart] 等待舊程序 (PID {pid}) 結束')
+    try:
+        proc.wait(timeout)
+        logging.info(f'[AutoRestart] 舊程序 (PID {pid}) 已結束')
+        return
+    except psutil.TimeoutExpired:
+        pass
+    except psutil.NoSuchProcess:
+        return
+
+    # 舊程序卡住沒有結束：確認是同一支交易程式後強制結束，釋放它佔用的連線
+    try:
+        same = proc.cmdline()[1:] == sys.argv
+        if same:
+            logging.warning(f'[AutoRestart] 舊程序 (PID {pid}) 超過 {timeout} 秒未結束，強制結束')
+            proc.kill()
+            proc.wait(15)
+        else:
+            logging.warning(f'[AutoRestart] PID {pid} 已不是舊交易程序，略過')
+    except psutil.NoSuchProcess:
+        pass
+    except Exception:
+        logging.exception('[AutoRestart] 結束舊程序失敗')
+
+
+def _logout_quietly():
+    ok, err = call_with_timeout(safe_logout, 15)
+    if not ok:
+        logging.warning(f'API logout 失敗或逾時：{err!r}')
+
+
+def _init_account_with_retry(se, account: str, notifier):
+    '''登入/初始化；斷網造成的失敗會一直等網路恢復後重試，不計次'''
+    failures = 0
+    retries = 0
+    notified = False
+    while True:
+        waited = wait_for_network()
+        if waited:
+            logging.warning(f'[Init] 網路已恢復 (等待約 {int(waited)} 秒)，開始登入')
+
+        ok, err = call_with_timeout(se.init_account, INIT_TIMEOUT_SEC)
+        if ok:
+            if notified:
+                notifier.send.post(f'\n【恢復連線】{account} 登入成功，開始監控')
+            return
+
+        if err == 'timeout':
+            # 登入呼叫卡住：Shioaji 核心可能已被鎖住，只能換新程序
+            counted = network_available()
+            if not counted:
+                wait_for_network()
+            raise _RestartNeeded(f'登入超過 {INIT_TIMEOUT_SEC} 秒沒有回應', counted=counted)
+
+        logging.error(f'[Init] 登入/初始化失敗：{err!r}')
+        # 確保失敗的 session 已斷開，避免重試時累積連線數
+        _logout_quietly()
+        if not notified:
+            notifier.send.post(f'\n【斷線】{account} 登入失敗，持續重試中\n{str(err)[:120]}')
+            notified = True
+
+        if network_available():
+            failures += 1
+            if failures >= MAX_INIT_FAILURES:
+                raise RuntimeError(f'網路正常但登入連續失敗 {failures} 次：{err!r}')
+        else:
+            logging.warning('[Init] 失敗當下網路中斷，不計入失敗次數')
+        retries += 1
+        wait = min(15 * 2 ** (retries - 1), 300)   # 15 -> 30 -> 60 ... 最多 300 秒
+        logging.warning(f'[Init] {wait} 秒後重試登入')
+        time.sleep(wait)
+
+
+def runAutoTrader(account: str):
+    restart = False
+    restart_counted = True
+    se = None
+    notifier = Notification(config=NotifyConfig, account=account)
+    try:
+        _wait_parent_exit()
         se = StrategyExecutor(account)
-        se.init_account()
+        _init_account_with_retry(se, account, notifier)
         se.run()
+        restart = se.restart_requested()
+    except _RestartNeeded as e:
+        logging.error(f'【自動重啟】{account} {e}')
+        restart = True
+        restart_counted = e.counted
     except KeyboardInterrupt:
         notifier.send.post(
-            f"\n【Interrupt】【下單機監控】{se.account_name}已手動關閉")
+            f"\n【Interrupt】【下單機監控】{account}已手動關閉")
     except:
         logging.exception('Catch an exception:')
         notifier.send.post(
-            f"\n【Error】【下單機監控】{se.account_name}發生異常")
+            f"\n【Error】【下單機監控】{account}發生異常")
     finally:
         try:
-            se.output_files()
+            if se is not None:
+                se.output_files()
         except:
             logging.exception('Catch an exception (output_files):')
             notifier.send.post(
-                f"\n【Error】【下單機監控】{se.account_name}資料儲存失敗")
+                f"\n【Error】【下單機監控】{account}資料儲存失敗")
 
-        safe_logout()
-        notifier.send.post(f"\n【停止監控】{se.account_name}關閉程式並登出")
+        # 連線異常時 logout 可能卡住，最多等 15 秒
+        _logout_quietly()
+        if restart:
+            notifier.send.post(f"\n【停止監控】{account}連線無法恢復，關閉程式準備自動重啟")
+        else:
+            notifier.send.post(f"\n【停止監控】{account}關閉程式並登出")
 
     del se
+
+    if restart:
+        if _restart_self(account, notifier, counted=restart_counted):
+            logging.warning('【自動重啟】新程序將在本程序結束後登入')
+        # 未送出的 Telegram 訊息會留在暫存檔，由新程序補送
+        notifier.send.flush(15)
+        logging.shutdown()
+        # 不等待卡住的 Shioaji / 執行緒池執行緒，直接結束
+        os._exit(RESTART_EXIT_CODE)
 
 
 def runCrawlStockData(account: str, start=None, end=None):
