@@ -245,6 +245,17 @@ class OrderTool(FuturesMargin):
             'remaining': int(quantity or 0),
         })
 
+    def has_pending_auto_orders(self, max_age: int = 60):
+        '''是否有已送出、尚未收到回報或尚未全部成交的自動委託 (唯讀，不修改清單)'''
+        now = datetime.now()
+        return any(
+            (now - item[0]).total_seconds() <= max_age
+            for item in list(self._auto_order_callbacks)
+        ) or any(
+            (now - item['time']).total_seconds() <= max_age and item.get('remaining', 0) > 0
+            for item in list(self._auto_order_fills)
+        )
+
     def _prune_auto_orders(self, max_age: int = 60):
         now = datetime.now()
         self._auto_order_callbacks = [

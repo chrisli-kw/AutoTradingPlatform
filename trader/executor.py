@@ -14,7 +14,8 @@ from .config import (
     MonitorFreq,
     TimeTransferFutures,
     StrategyList,
-    NotifyConfig
+    NotifyConfig,
+    StrategyHotReload
 )
 from .utils import get_contract
 from .utils.database import db
@@ -33,6 +34,7 @@ from .utils.strategy import StrategyTool
 from .utils.bot import TelegramBot
 from .utils import runtime
 from .utils.connection import ConnectionGuard
+from .utils.strategy_reload import StrategyReloader
 
 
 ssl._create_default_https_context = ssl._create_unverified_context
@@ -44,6 +46,11 @@ class StrategyExecutor(AccountHandler, Subscriber):
         AccountHandler.__init__(self, account_name)
         Subscriber.__init__(self)
         StrategyList.init_config(account_name)
+        # 記住剛載入的策略版本；監控開始後才啟動背景偵測
+        self.reloader = StrategyReloader(
+            account_name, self, self.lock,
+            notify=lambda msg: self._log_and_notify(msg)
+        ) if StrategyHotReload else None
 
         self.notifier = Notification(config=NotifyConfig, account=account_name)
         self.Order = OrderTool(account_name)
@@ -1020,6 +1027,8 @@ class StrategyExecutor(AccountHandler, Subscriber):
         # 開始監控
         stop_flag, pause_flag = bot.get_flags(self.account_name)
         self._update_runtime_status("running", "監控啟動完成")
+        if self.reloader:
+            self.reloader.start()
         while not stop_flag.is_set() and not self.restart_requested():
             self.loop_pause()
             now = datetime.now()
@@ -1035,6 +1044,13 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 for freq in [2, 5, 15, 30, 60]:
                     if now.minute % freq == 0:
                         self.updateKBars(f'{freq}T')
+
+            # 兩輪監控之間、沒有未回報的委託時，切換背景已準備好的新版策略
+            if self.reloader:
+                try:
+                    self.reloader.apply_if_ready(self.Order.has_pending_auto_orders())
+                except Exception:
+                    logging.exception('[Strategy reload] 切換失敗')
 
             if pause_flag.is_set():
                 self._update_runtime_status("paused", "監控暫停中")
@@ -1062,6 +1078,9 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
                     order_data = self.Order.place_order(order)
                     self.update_position_(order, order_data)
+
+        if self.reloader:
+            self.reloader.stop()
 
         if self.restart_requested():
             # 連線無法恢復：保存 K 棒後直接離開，不再呼叫可能卡住的 API (unsubscribe 等)

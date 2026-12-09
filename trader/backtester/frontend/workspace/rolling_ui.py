@@ -89,11 +89,11 @@ def _chips(stats, title):
                 unsafe_allow_html=True)
 
 
-def render_rolling(data, run_restarts, history=None):
+def render_rolling(data, run_restarts, history=None, run_holdout=None):
     settings = _rolling_body(data, run_restarts)
     if settings is not None:
         render_isolation(data, *settings)
-    render_holdout(data, history or [])
+    render_holdout(data, history or [], run_holdout)
 
 
 def _rolling_body(data, run_restarts):
@@ -335,7 +335,65 @@ def _sha(item):
     return (((item.get('metadata') or {}).get('strategy_version') or {}).get('sha256'))
 
 
-def render_holdout(data, history):
+PERIOD_FIELDS = (('start', '回測起始日', '空白代表資料的第一天。開發期回測從這天開始。'),
+                 ('end', '回測結束日', '空白代表資料的最後一天。保留期回測跑到這天。'),
+                 ('holdout', '保留期起始日', '設定後「執行回測」與滾動評估只跑到前一天；這天之後的資料只用下方「以保留期回測」查看。'))
+
+
+def _period_key(mode, field):
+    return f'holdout_{mode}_{field}'
+
+
+def _save_periods(mode):
+    from preferences import load_evaluation, save_evaluation
+    evaluation = load_evaluation()
+    values = {field: st.session_state.get(_period_key(mode, field), '') for field, *_ in PERIOD_FIELDS}
+    periods = {**evaluation['periods'], mode: [values['start'], values['end']]}
+    try:
+        save_evaluation({**evaluation, 'periods': periods, 'holdout': {**evaluation['holdout'], mode: values['holdout']}})
+    except (OSError, ValueError) as error:
+        st.session_state['_holdout_period_error'] = f'期間未儲存：{error}'
+        return
+    st.session_state.pop('_holdout_period_error', None)
+    saved = load_evaluation()
+    for field, value in zip(('start', 'end', 'holdout'), (*saved['periods'][mode], saved['holdout'][mode])):
+        st.session_state[_period_key(mode, field)] = value
+
+
+def _period_settings(mode, evaluation):
+    start, end = evaluation['periods'][mode]
+    saved = {'start': start, 'end': end, 'holdout': evaluation['holdout'][mode]}
+    with st.container(key='holdout_settings'):
+        for column, (field, label, help_text) in zip(st.columns(3, gap='small'), PERIOD_FIELDS):
+            key = _period_key(mode, field)
+            if key not in st.session_state:
+                st.session_state[key] = saved[field]
+            column.text_input(f'{mode} {label}', key=key, placeholder='YYYY-MM-DD', help=help_text,
+                              on_change=_save_periods, args=(mode,))
+    if error := st.session_state.get('_holdout_period_error'):
+        st.error(error)
+    boundary = saved['holdout']
+    if boundary:
+        last = (pd.Timestamp(boundary)-pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        st.caption(f'開發期（執行回測）：{start or "資料起點"} ~ {min(end, last) if end else last}　｜　'
+                   f'保留期（以保留期回測）：{boundary} ~ {end or "資料終點"}。期間在執行時套用，不需重新初始化。')
+    else:
+        st.caption(f'回測期間：{start or "資料起點"} ~ {end or "資料終點"}。設定保留期起始日後，'
+                   '執行回測會自動停在保留期前一天。期間在執行時套用，不需重新初始化。')
+
+
+def _holdout_button(mode, boundary, uses, run_holdout):
+    if run_holdout is None:
+        return
+    with st.popover('以保留期回測（定案時才用）', disabled=not boundary, use_container_width=True,
+                    help='先設定保留期起始日。' if not boundary else '使用已儲存的策略腳本，只跑保留期起始日之後的資料。'):
+        st.caption(f'會以磁碟上已儲存的策略腳本（請先 Ctrl+S）執行 {mode} 保留期回測，這會是第 {uses+1} 次使用保留期。'
+                   '看過結果再回頭修改策略，保留期就不再是樣本外；這筆紀錄不會自動成為 Benchmark。')
+        st.button('確認執行', key='holdout_run', type='primary', use_container_width=True,
+                  on_click=run_holdout, args=(mode,))
+
+
+def render_holdout(data, history, run_holdout=None):
     from preferences import load_evaluation
     mode = data.get('mode', 'short')
     evaluation = load_evaluation()
@@ -344,16 +402,16 @@ def render_holdout(data, history):
     with st.container(key='holdout_card', border=True):
         st.markdown('**保留期檢驗：開發期 vs 保留期**', help=(
             '保留期是開發時完全不看的最後一段資料，是整支策略唯一真正的樣本外。'
-            '一般回測與滾動評估都只跑到保留期前一天；定案時才在「資料操作」按「以保留期回測」，'
+            '一般回測與滾動評估都只跑到保留期前一天；策略定案後才按「以保留期回測」，'
             '這裡會拿同一策略版本的開發期紀錄並排比較。數字已換算成每月，方便比較長短不同的期間。'))
+        _period_settings(mode, evaluation)
+        _holdout_button(mode, boundary, uses, run_holdout)
         if not boundary:
-            st.caption(f'{mode} 尚未設定保留期起始日。到「⋯ → 資料來源與快取 → 回測期間與交易成本」設定後，'
-                       '開發期回測會自動停在保留期前一天。')
             return
         held = [item for item in history if ((item.get('metadata') or {}).get('holdout') or {}).get('run')]
         if not held:
-            st.caption(f'保留期從 {boundary} 開始，尚未執行保留期回測。策略定案後再執行一次即可；'
-                       '看過保留期結果再回頭修改策略，保留期就不再是樣本外。')
+            st.caption(f'尚未執行 {mode} 保留期回測。步驟：① 用「執行回測」跑開發期並調整到定案；'
+                       '② Ctrl+S 儲存後按上方「以保留期回測」；③ 這裡會並排比較兩者。')
             return
         latest = held[0]
         development = [item for item in history if not ((item.get('metadata') or {}).get('holdout') or {}).get('run')]

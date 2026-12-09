@@ -254,6 +254,36 @@ class RollingViewTests(unittest.TestCase):
             self.assertFalse(app.exception, app.exception)
             self.assertTrue(any(button.key == 'isolation_run' for button in app.button))
 
+    def test_holdout_card_sets_periods_and_runs_holdout(self):
+        from streamlit.testing.v1 import AppTest
+
+        def view(base):
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, base)
+            import module_paths  # noqa: F401
+            import streamlit as st
+            from rolling_ui import render_holdout
+            render_holdout({'mode': 'long'}, [], lambda mode: st.session_state.update(holdout_called=mode))
+
+        with tempfile.TemporaryDirectory() as folder,                 patch('preferences.PREFERENCES_PATH', Path(folder)/'preferences.json'),                 patch('preferences.FILTERS_PATH', Path(folder)/'filters.json'):
+            import preferences
+            app = AppTest.from_function(view, default_timeout=30, args=(str(_Path(__file__).resolve().parents[1]),))
+            app.run()
+            self.assertFalse(app.exception, app.exception)
+            app.text_input(key='holdout_long_start').set_value('2020/01/02').run()
+            app.text_input(key='holdout_long_holdout').set_value('2025-10-01').run()
+            evaluation = preferences.load_evaluation()
+            self.assertEqual(evaluation['periods']['long'], ['2020-01-02', ''])
+            self.assertEqual(evaluation['holdout']['long'], '2025-10-01')
+            self.assertEqual(app.text_input(key='holdout_long_start').value, '2020-01-02')
+            self.assertEqual(preferences.run_evaluation('long')['period'], ['2020-01-02', '2025-09-30'])
+            app.text_input(key='holdout_long_end').set_value('bad').run()
+            self.assertTrue(app.error)
+            self.assertEqual(preferences.load_evaluation()['periods']['long'], ['2020-01-02', ''])
+            app.button(key='holdout_run').click().run()
+            self.assertEqual(app.session_state['holdout_called'], 'long')
+
 
 if __name__ == '__main__':
     unittest.main()

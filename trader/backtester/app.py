@@ -166,6 +166,14 @@ def submit_backtest(workspace, snapshot_path, mode, fresh_data, holdout_run=Fals
         st.session_state['history_selection'] = st.session_state.get('history_selections', {}).get(mode)
 
 
+def run_holdout_backtest(mode):
+    """Holdout run of the saved strategy script, from 滾動評估 → 保留期檢驗."""
+    try:
+        submit_backtest(st.session_state['workspace_path'], st.session_state['snapshot_path'], mode, False, holdout_run=True)
+    except OSError as error:
+        st.error(f'無法送出回測：{error}')
+
+
 def run_rolling_restarts(mode, rolling, progress):
     """Run in the shared worker so prepared features are reused; queued backtests wait for it."""
     import tempfile
@@ -420,10 +428,7 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
                                           help='重新讀取目前腳本，捨棄尚未儲存的編輯；不執行回測或初始化。', use_container_width=True)
                     st.caption('資料集或特徵設定更新後，才需要重新初始化。此操作沒有快捷鍵。')
                     fresh = st.form_submit_button('重新初始化並回測', use_container_width=True)
-                    holdout = st.form_submit_button('以保留期回測（定案時才用）', use_container_width=True,
-                                                    help='只跑保留期起始日之後的資料。每用一次，保留期就多被看過一次，'
-                                                         '依結果再修改策略會讓它失去樣本外的意義。')
-    if save_only or run or fresh or holdout:
+    if save_only or run or fresh:
         try:
             bundle['hash'] = save_workspace(
                 identity, replacements, bundle['hash'])
@@ -435,7 +440,7 @@ def render_workspace_editor(workspace, snapshot_path, appearance):
             st.toast('策略腳本已儲存')
         else:
             try:
-                submit_backtest(identity, snapshot_path, mode, fresh, holdout_run=holdout)
+                submit_backtest(identity, snapshot_path, mode, fresh)
             except OSError as error:
                 st.error(f'無法送出回測：{error}')
 
@@ -658,11 +663,9 @@ def apply_application_settings():
         snapshot_data = selected_snapshot[1] if selected_snapshot else None
         limit = st.session_state['history_limit_draft']
         from preferences import load_evaluation, normalize_evaluation, save_evaluation
+        # Periods and holdout are set in 滾動評估 → 保留期檢驗; keep them as saved.
         evaluation = normalize_evaluation({
-            'periods': {mode: [st.session_state.get(f'eval_{mode}_start', ''), st.session_state.get(f'eval_{mode}_end', '')]
-                        for mode in ('short', 'long')},
-            'holdout': {mode: st.session_state.get(f'eval_{mode}_holdout', '') for mode in ('short', 'long')},
-            'holdout_uses': load_evaluation().get('holdout_uses', {}),
+            **load_evaluation(),
             'costs': {'point_value': 0., 'capital': 0.,
                       **{key: float(st.session_state.get('eval_'+key, default)) for key, default in
                          (('fee', 0.), ('tax_pct', .002), ('slippage', 0.))}}})
@@ -813,23 +816,10 @@ def settings_dialog():
                                     format='%.2f', key='loss_threshold_draft', help='依 exit_price / entry_price < 1 − 門檻 / 100 計算筆數，與工作區原公式一致。')
                     remembered_widget(st.number_input, 'MDD 門檻（%，輸入負值）', max_value=-.01, value=float(st.session_state['drawdown_threshold_pct']), step=1., format='%.2f',
                                     key='drawdown_threshold_draft', help='依權益曲線回撤（佔初始資金 %）計算跌破門檻的區段數；回到高點才結束一個區段，未回復的末段也計入。舊紀錄沿用 Records.drawdown。')
-                with st.expander('回測期間與交易成本'):
+                with st.expander('交易成本'):
                     from preferences import load_evaluation
                     evaluation = load_evaluation()
-                    st.caption('期間在執行回測時套用，不需重新初始化；特徵仍以完整資料計算，起始日前的 K 棒只用於指標暖機。空白代表不限制。')
-                    for mode in ('short', 'long'):
-                        start_column, end_column = st.columns(2, gap='small')
-                        start, end = evaluation['periods'][mode]
-                        remembered_widget(start_column.text_input, f'{mode} 起始日期', value=start, key=f'eval_{mode}_start',
-                                          placeholder='YYYY-MM-DD')
-                        remembered_widget(end_column.text_input, f'{mode} 結束日期', value=end, key=f'eval_{mode}_end',
-                                          placeholder='YYYY-MM-DD')
-                    hold_short, hold_long = st.columns(2, gap='small')
-                    for column, mode in ((hold_short, 'short'), (hold_long, 'long')):
-                        uses = evaluation.get('holdout_uses', {}).get(mode, 0)
-                        remembered_widget(column.text_input, f'{mode} 保留期起始日', value=evaluation['holdout'][mode],
-                                          key=f'eval_{mode}_holdout', placeholder='YYYY-MM-DD',
-                                          help=f'設定後一般回測只跑到前一天；保留期只用「資料操作 → 以保留期回測」查看。已使用 {uses} 次。')
+                    st.caption('回測期間與保留期起始日改在「滾動評估 → 保留期檢驗」設定。')
                     costs = evaluation['costs']
                     fee_column, tax_column, slip_column = st.columns(3, gap='small')
                     remembered_widget(fee_column.number_input, '單邊每口手續費', min_value=0., value=float(costs['fee']), step=1.,
@@ -1176,7 +1166,7 @@ else:
                     render_analytics(records, data, 'performance')
             elif analysis_view == '滾動評估':
                 from rolling_ui import render_rolling
-                render_rolling(data, run_rolling_restarts, history_for_mode(analysis_header, data['mode']))
+                render_rolling(data, run_rolling_restarts, history_for_mode(analysis_header, data['mode']), run_holdout_backtest)
             elif analysis_view == '策略驗證':
                 parameter_section(data)
             else:

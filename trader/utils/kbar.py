@@ -76,8 +76,10 @@ class KBarTool(TechnicalSignals):
 
         return days_back
 
-    def _apply_feature_by_scale(self, df: pd.DataFrame, scale: str):
-        for conf in StrategyList.Config.values():
+    def _apply_feature_by_scale(self, df: pd.DataFrame, scale: str, configs: dict = None):
+        '''configs：策略熱切換時以新版策略組合預先計算；預設為目前的策略'''
+        configs = StrategyList.Config if configs is None else configs
+        for conf in configs.values():
             if scale in getattr(conf, 'kbarScales', []):
                 if getattr(conf, '_research_scale_aware', False):
                     df = conf.add_features(df, scale=scale)

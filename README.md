@@ -138,6 +138,8 @@ LINE_TOKEN = your_LINE_Notify_token
 
 [STRATEGY]
 MonitorFreq = 5      # monitor frequency (seconds per loop)
+HotReload = True     # hot-swap committed strategy versions while monitoring (default True)
+HotReloadInterval = 30   # seconds between checks for a new commit in trader/scripts (default 30)
 
 [CRAWLER] # determine what K-bar frequency data you want for monitor/backtest
 SCALES = 1T, 5T, 15T, 30T, 60T, 1D
@@ -170,6 +172,15 @@ def examineOpen(trade, price=None, **kwargs):
 ```
 
 During backtesting, `scale` is the main loop frequency and `kbarScales` determines which frequencies are prepared and aligned. During intraday monitoring, `TradeData.KBars.Freq[scale]` remains a pandas DataFrame for each frequency.
+
+**Hot-swapping strategy versions.** When `./trader/scripts` is its own git repository, the running monitor switches to a new strategy version without restarting:
+
+- It switches only when the working tree is clean (no uncommitted or untracked files) and the local `HEAD` has a new commit; pushing is not required.
+- A background thread loads the committed source and recomputes K-bar features. The main loop then swaps them in between two monitor loops when no order is awaiting a callback.
+- Runtime state on the strategy object (positions, stop prices, etc.) carries over; class attributes (parameters) take the new values. If the new version fails to load, the current one keeps running.
+- Adding or removing strategy files, changing `Targets`/`market`/`mode`, or changing other `.py` files in `scripts` needs a restart; you get a notification instead of a switch.
+- If `scripts` has no `.git` of its own or git is not installed, the feature turns itself off and monitoring runs as usual.
+- At startup the working-tree files are loaded, so start with a clean working tree.
 
 ## Execute Commands
 Open a terminal and execute the following task command type:

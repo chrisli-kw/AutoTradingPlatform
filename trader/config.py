@@ -154,6 +154,10 @@ class StrategyNameList:
 # 策略相關
 StrategyList = StrategyNameList()
 MonitorFreq = get_settings('STRATEGY', 'MonitorFreq', 'int', default=5)
+# 監控中偵測 trader/scripts 的新 commit 並無縫切換策略版本
+StrategyHotReload = get_settings('STRATEGY', 'HotReload', 'bool', default=True)
+# 檢查 trader/scripts 是否有新 commit 的間隔秒數
+StrategyHotReloadInterval = max(1, get_settings('STRATEGY', 'HotReloadInterval', 'int', default=30))
 
 # 時間相關
 TimeSimTradeStockEnd = pd.to_datetime('13:25:00')
