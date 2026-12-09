@@ -280,6 +280,18 @@ class StrategyExecutor(AccountHandler, Subscriber):
             return True
         return False
 
+    @classmethod
+    def _drop_filter_out_targets(cls, df, filter_outs: list):
+        '''剔除不監控的商品
+
+        空表時 apply 會回傳 object dtype 的 Series，df[...] 會被 pandas 當成「選欄位」
+        而變成 shape=(0, 0) 的表 (欄位全部消失)；因此強制轉成 bool 並用 .loc 選列。
+        '''
+        mask = df.code.apply(
+            lambda code: cls._is_filter_out_target(code, filter_outs)
+        ).astype(bool)
+        return df.loc[~mask]
+
     def init_target_sets(self):
         '''初始化監控資訊'''
 
@@ -292,11 +304,7 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
         # 剔除不堅控的股票
         filter_outs = self._get_filter_out()
-        info = info[
-            ~info.code.apply(
-                lambda code: self._is_filter_out_target(code, filter_outs)
-            )
-        ]
+        info = self._drop_filter_out_targets(info, filter_outs)
 
         # 設定監控清單
         monitor_data = TradeDataHandler.build_monitor_dict(info)
@@ -306,12 +314,7 @@ class StrategyExecutor(AccountHandler, Subscriber):
             SecurityInfo.account == self.account_name
         )
         if not db_info.empty:
-            db_info = db_info[
-                ~db_info.code.apply(
-                    lambda code: self._is_filter_out_target(
-                        code, filter_outs)
-                )
-            ]
+            db_info = self._drop_filter_out_targets(db_info, filter_outs)
             monitor_data = TradeDataHandler.build_monitor_dict(db_info)
 
         TradeData.Securities.Monitor = monitor_data

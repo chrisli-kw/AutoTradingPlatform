@@ -77,4 +77,12 @@ if __name__ == "__main__":
         logging.warning(f"The input task 【{task}】 does not exist.")
 
     logging.debug('End of tasker')
+    # os._exit 不會執行 atexit：先送完 Telegram 訊息 (例如收盤的【停止監控】)
+    try:
+        from trader.utils.notify import TelegramNotify
+        if not TelegramNotify.flush_all(30):
+            logging.warning('Telegram 訊息未能在結束前送出，將於下次啟動補送')
+    except Exception:
+        logging.exception('Telegram flush failed:')
+    logging.shutdown()
     os._exit(0)

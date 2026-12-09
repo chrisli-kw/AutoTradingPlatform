@@ -4,6 +4,7 @@ import time
 import queue
 import atexit
 import logging
+import weakref
 import threading
 from datetime import datetime
 
@@ -32,6 +33,7 @@ class TelegramNotify:
     STORE_DIR = './logs/telegram_pending'
     MAX_PENDING_AGE_SEC = 3 * 86400   # 超過 3 天的暫存訊息不再補送
     _instance_seq = 0
+    _instances = weakref.WeakSet()
 
     def __init__(self, token: str, chat_id: str, store_name: str = None, store_dir: str = None):
         self.NotifyURL = 'https://api.telegram.org'
@@ -63,6 +65,20 @@ class TelegramNotify:
                 logging.exception('Telegram Notify 讀取暫存訊息失敗')
 
         atexit.register(self.flush, 10)
+        TelegramNotify._instances.add(self)
+
+    @classmethod
+    def flush_all(cls, timeout: float = 30) -> bool:
+        '''等待所有 TelegramNotify 送完 (共用 timeout 秒)
+
+        os._exit() 不會執行 atexit，程式結束前必須先呼叫這個，
+        否則剛發出的訊息 (例如【停止監控】) 會留到下次啟動才補送。
+        '''
+        deadline = time.time() + timeout
+        ok = True
+        for notify in list(cls._instances):
+            ok = notify.flush(max(deadline - time.time(), 0.5)) and ok
+        return ok
 
     def post(self, message: str, image_name=None):
         if not self._token_ or not self._chat_id_:
