@@ -1,0 +1,53 @@
+/* 市場資訊 › 選擇權 (#pg-options)：買權／賣權用固定的兩個識別色，深色／淺色各自一組 */
+:root{--op-call:#f0a43c;--op-put:#a77bea}
+:root[data-theme=light]{--op-call:#c26a00;--op-put:#7b4fd0}
+#pg-options .op-c{color:var(--op-call)}#pg-options .op-p{color:var(--op-put)}
+.op-filter{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}
+.op-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.op-field select{font:inherit;font-size:14px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:36px;min-width:220px}
+.op-range{display:flex;align-items:center;gap:8px;min-height:36px}
+.op-range input{width:160px;accent-color:var(--accent)}
+.op-range output{min-width:44px;color:var(--ink);font-variant-numeric:tabular-nums}
+.op-sum{display:flex;flex-wrap:wrap;gap:8px;align-self:end;flex:1 1 360px}
+.op-stat{display:flex;flex-direction:column;gap:1px;min-width:120px;padding:6px 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft);cursor:help}
+.op-stat small{font-size:11.5px;color:var(--muted)}
+.op-stat b{font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.3}
+.op-stat em{font-style:normal;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.op-grid{display:grid;grid-template-columns:minmax(400px,.95fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:stretch}
+/* 左欄：表格在上、同履約價各到期 Delta 在下 (點表格的履約價，下方折線就在旁邊)；高度跟右邊兩張蝴蝶圖一樣 */
+.op-left{position:relative;min-height:560px}
+.op-leftin{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px}
+.op-tablecard{padding:0;overflow:hidden;flex:1 1 0;min-height:0;display:flex}
+.op-table{flex:1;min-height:0;overflow:auto}
+.op-termcard{flex:0 0 auto}
+.op-termcard .op-chart2{height:230px}
+.op-termcard .head{flex-wrap:nowrap}.op-termcard .head h2{white-space:nowrap}.op-termcard .legend{white-space:nowrap;flex-wrap:nowrap;display:flex;gap:10px}.op-termcard .legend>span{white-space:nowrap}
+.op-termnote{margin:-4px 0 4px;font-size:12px}
+@media(max-width:1400px){.op-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.op-left{grid-column:1/-1;min-height:0}.op-leftin{position:static}.op-tablecard{flex:none}.op-table{height:460px;flex:none}}
+@media(max-width:900px){.op-grid{grid-template-columns:minmax(0,1fr)}}
+.op-table table{font-variant-numeric:tabular-nums}
+.op-table th{position:sticky;top:0;background:var(--surface);text-align:center;z-index:1;padding:8px 6px}
+.op-table td{text-align:center;padding:5px 10px}
+.op-table td:nth-child(3){font-weight:700}
+.op-table td:nth-child(2),.op-table td:nth-child(4){color:var(--muted)}
+.op-table tr.atm td{background:color-mix(in srgb,var(--accent) 14%,transparent)!important;color:var(--ink)}
+.op-table tr:hover td{background-color:var(--soft)}
+.op-chart{position:relative;height:max(460px,calc(100vh - 300px))}
+.op-chart svg{display:block}
+.op-sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.op-sw.call{background:var(--op-call)}.op-sw.put{background:var(--op-put)}
+.op-sw.call{background:var(--c,var(--op-call));opacity:.7}.op-sw.put{background:var(--p,var(--op-put));opacity:.7}
+.op-pal{display:inline-flex;gap:2px;align-items:center;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--soft);cursor:pointer;min-height:30px}
+.op-pal i{display:block;width:11px;height:14px;border-radius:3px;background:var(--c);opacity:.7}.op-pal i+i{background:var(--p)}
+.op-pal:hover{border-color:var(--accent)}
+.op-pan{cursor:grab;touch-action:none;user-select:none}.op-pan.dragging,.op-panx.dragging{cursor:grabbing}
+.op-panx{touch-action:pan-y;user-select:none}
+.op-stat.go{cursor:pointer}.op-stat.go:hover{border-color:var(--accent)}
+.op-sw.line{height:3px;border-radius:2px;vertical-align:3px;background:var(--ink)}
+.op-table tbody tr{cursor:pointer}
+.op-table tr.sel td:nth-child(3){box-shadow:inset 0 -2px 0 var(--accent);color:var(--accent)}
+.op-grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:12px}
+.op-chart2{position:relative;height:340px}
+.op-chart2 svg{display:block}
+.op-mini{font:inherit;font-size:13px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:3px 8px;min-height:30px}
+.op-empty{padding:36px 14px;text-align:center;color:var(--muted);margin:0}

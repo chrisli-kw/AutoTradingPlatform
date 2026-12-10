@@ -1,0 +1,84 @@
+/* 期權獲利曲線模擬 (#pg-payoff)：顏色一律用主題變數，深色／淺色自動切換；紅漲綠跌 (獲利紅、虧損綠) */
+#pg-payoff .head h2{white-space:nowrap}
+#pg-payoff .po-query{display:inline-flex;align-items:center;gap:8px;min-height:38px}
+#pg-payoff .po-query svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#pg-payoff .po-spin{width:14px;height:14px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:poSpin .8s linear infinite}
+@keyframes poSpin{to{transform:rotate(360deg)}}
+#pg-payoff .chip small{color:var(--muted);font-weight:400;margin-left:4px}
+
+/* 參數 */
+.po-params{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px 14px;align-items:start}
+.po-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.po-field input:not([type=checkbox]):not([type=range]),.po-field select,.po-legs select,.po-legs input[type=number],.po-legs input[type=date]{font:inherit;font-size:14px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:36px;font-variant-numeric:tabular-nums}
+.po-field .sub{font-size:11px}
+.po-src{grid-column:span 2}
+.po-src-row{display:flex;gap:6px}
+.po-src-row input{width:120px;flex:none}
+.po-src-row select{flex:1}
+.po-sw{font-size:12px;margin-top:2px}
+.po-range{display:flex;align-items:center;gap:8px;min-height:36px}
+.po-range input{flex:1;accent-color:var(--accent)}
+.po-range output{min-width:40px;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+
+/* 主區 */
+.po-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1.35fr);gap:12px;align-items:start}
+@media(max-width:1200px){.po-grid{grid-template-columns:minmax(0,1fr)}}
+.po-legs{max-height:520px;overflow:auto}
+.po-legs table th{position:sticky;top:0;background:var(--surface);z-index:1}
+.po-legs td{vertical-align:middle}
+.po-legs tr.off td{opacity:.45}
+.po-legs .po-in{width:74px;padding:3px 6px!important;min-height:30px!important;text-align:right;font-size:13px!important}
+.po-legs .po-manual select{padding:3px 6px;min-height:30px;font-size:13px}
+.po-legs .po-manual input[type=number],.po-legs .po-manual input[type=date]{padding:3px 6px;min-height:30px;font-size:13px}
+.po-code b{display:flex;align-items:center;gap:6px;font-size:13.5px}
+.po-code small{display:block;color:var(--muted);font-size:11.5px}
+.po-kind{display:inline-block;font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 7px;border:1px solid}
+.po-kind.fut{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.po-kind.call{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+.po-kind.put{color:#a970e8;border-color:#a970e877}
+.po-kind.stk{color:var(--muted);border-color:var(--line)}
+.po-exp small{color:var(--muted);margin-left:4px}
+.po-expired{color:var(--muted);font-size:11px;font-weight:400;border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:4px}
+.po-empty{padding:36px 10px;text-align:center;color:var(--muted);margin:0}
+.po-empty b{display:block;color:var(--ink);margin-bottom:4px}
+.po-foot{margin:0;color:var(--muted);font-size:12px}
+.po-combo td{background:color-mix(in srgb,var(--accent) 7%,transparent);font-size:12.5px;white-space:normal}
+.po-combo.guess td{background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.po-cb{font-weight:700;color:var(--accent);margin-right:6px}.po-cb.g{color:var(--warn)}.po-cb.s{color:var(--muted)}
+.po-acts{float:right;display:inline-flex;gap:6px}
+.po-mini{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding:1px 9px;font-size:12px;font-weight:400;cursor:pointer;color:var(--ink)}
+.po-mini:hover{border-color:var(--accent)}
+
+/* 圖 */
+.po-day{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:13px}
+.po-day input[type=range]{flex:1;min-width:160px;accent-color:var(--warn)}
+.po-day b{color:var(--warn);min-width:190px;font-variant-numeric:tabular-nums}
+.po-chart{position:relative;height:max(380px,calc(100vh - 520px))}
+.po-chart svg{width:100%;height:100%;display:block}
+#pg-payoff .legend i{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+#pg-payoff .legend i.dash{border-top-style:dashed}
+.po-tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 10px;font-size:12.5px;box-shadow:0 8px 24px #0006;min-width:180px;font-variant-numeric:tabular-nums;z-index:5}
+.po-tip div{display:flex;justify-content:space-between;gap:14px}
+.po-tip strong{display:block;margin-bottom:3px}
+.po-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));border:1px solid var(--line);border-radius:10px}
+.po-stats:empty{display:none}
+.po-stats div{padding:8px 12px;box-shadow:-1px 0 0 var(--line)}
+.po-stats small{display:block;color:var(--muted);font-size:12px}
+.po-stats b{font-size:17px;font-variant-numeric:tabular-nums}
+
+/* 每日損益矩陣 */
+.po-matrix{max-height:380px;overflow:auto}
+.po-matrix th{position:sticky;top:0;background:var(--surface);text-align:right}
+.po-matrix th .mut{font-weight:400}
+.po-matrix th:first-child,.po-matrix td:first-child{text-align:left;position:sticky;left:0;background:var(--surface)}
+.po-matrix td{text-align:right}
+.po-matrix tr[data-d]{cursor:pointer}
+.po-matrix td.cur{outline:1px solid var(--accent);outline-offset:-1px}
+.po-matrix tr.sel td:first-child{color:var(--warn);font-weight:700}
+.po-matrix tr.exp td:first-child::after{content:" 到期";color:var(--muted);font-size:11px}
+
+/* 模型說明 */
+.po-model summary{cursor:pointer;font-weight:700}
+.po-model li{color:var(--muted);font-size:13px;margin:4px 0}
+.po-model code{font-family:Consolas,monospace;font-size:12.5px;background:var(--soft);border:1px solid var(--line);border-radius:5px;padding:0 4px;color:var(--ink)}
+@media(max-width:600px){.po-src{grid-column:auto}.po-src-row{flex-wrap:wrap}}

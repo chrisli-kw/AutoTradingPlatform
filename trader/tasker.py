@@ -138,6 +138,18 @@ def runCrawlFuturesTickData(date=TODAY_STR, **kwargs):
 
 
 @tasker
+def runCrawlDeltaTable(date=TODAY_STR, **kwargs):
+    '''下載期交所每日選擇權 Delta 值到 data/option-delta'''
+    crawler.FromHTML.get_OptionDelta(date)
+
+
+@tasker
+def runCrawlOptionLiquidity(date=TODAY_STR, **kwargs):
+    '''下載期交所每日選擇權流動性資訊 (含各履約價未平倉量) 到 data/option-liquidity'''
+    crawler.FromHTML.get_OptionLiquidity(date)
+
+
+@tasker
 def runCrawlIndexMargin(**kwargs):
     df = crawler.FromHTML.get_IndexMargin()
     file_handler.Process.save_table(df, './lib/indexMarging.csv')
@@ -438,6 +450,8 @@ baseTasks = {
     'crawl_ex_dividend_list': [runCrawlExDividendList],
     'crawl_futures_tick_data': [runCrawlFuturesTickData],
     'crawl_index_margin': [runCrawlIndexMargin],
+    'crawl_option_delta': [runCrawlDeltaTable],
+    'crawl_option_liquidity': [runCrawlOptionLiquidity],
     'auto_trader': [runAutoTrader],
     'subscribe': [runShioajiSubscriber],
 }

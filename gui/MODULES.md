@@ -118,3 +118,16 @@ K 棒檔讀取請比照 `Workbench._price`：`Path(snapshot).parent / data['bars
 - `GUI.focusField(target, message)`：阻擋訊息跳到欄位。`target` 為元素或 CSS 選擇器 (取第一個看得見的)；
   展開所在的 `<details>`、捲到畫面中央、框出 (`.field-flash`) 並聚焦；`message` 有給時以錯誤 toast 顯示。
   欄位在隱藏的分頁裡時，先切到該分頁再呼叫。
+- 期權獲利曲線模擬 (`payoff`)：`registerPage('payoff', …)`，頁面容器 `#pg-payoff`，側邊選單在「盤中即時監控」組。
+  `GUI.account` 為頁首目前選的交易帳號。API：`GET /api/payoff/delta/dates`、`GET /api/payoff/delta?date=`、
+  `POST /api/payoff/delta/download`、`GET|POST /api/payoff/positions` (POST 另開 `gui/workbench/payoff_query.py`
+  程序登入 API 查庫存，查完登出；結果暫存在 `runtime/gui/payoff/<帳號>.json`，GET 讀暫存)。Delta 檔讀 `{DATA_PATH}/option-delta/`，測試可用環境變數
+  `GUI_DATA_PATH` 改資料根目錄。
+- 市場資訊 › 選擇權 (`options`)：`registerPage('options', …)`，容器 `#pg-options`。API：`GET /api/market/options/dates`
+  (`{delta:[{version:'YYYY-MM-DD HH:MM', …}], oi:[{date, oi, pcr}]}`；Delta 一天公布兩次，每版另存 `YYYY-MM-DD-delta-HHMM.csv`)、
+  `GET /api/market/options?delta=<版本>&oi=<日期>` (Delta + 未平倉合併，rows 為 `[履約價, 買權OI, 買權Δ, 賣權Δ, 賣權OI]`)、
+  `POST /api/market/options/download {kind:'delta'|'oi'}`、`GET /api/market/pcr` (DB put_call_ratio 最新一筆，頁首行情列使用)、
+  `GET /api/market/pcr/history` (`rows:[[日期, 買權未平倉, 賣權未平倉, P/C Ratio]]`)。
+  Delta 版本與未平倉／P/C 日期分開選；選未平倉／P/C 日期時 Delta 跳到該天最新一版。
+  未平倉量讀 `{DATA_PATH}/option-liquidity/`。期權獲利曲線模擬的查詢程序用獨立的 `SJ_HOME_PATH=~/.shioaji_gui` (路徑須為 ASCII)
+  且 `force_refresh=True` 登入，不沿用交易程式的 token。

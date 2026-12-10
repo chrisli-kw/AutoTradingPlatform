@@ -21,6 +21,9 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
   <nav>
     <p class="group">盤中即時監控</p>
     <a href="#live" data-p="live" title="即時監控"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg><span>即時監控<small id="navLive"></small></span></a>
+    <a href="#payoff" data-p="payoff" title="期權獲利曲線模擬"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c4 0 5-12 9-12s5 12 9 12"/><path d="M3 21h18" opacity=".5"/></svg><span>期權獲利曲線模擬<small id="navPayoff"></small></span></a>
+    <p class="group">市場資訊</p>
+    <a href="#options" data-p="options" title="市場資訊 · 選擇權"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M11 6H5M11 10H3M11 14H6M11 18H8M13 6h4M13 10h7M13 14h5M13 18h2"/></svg><span>選擇權<small id="navOptions"></small></span></a>
     <p class="group">回測 &amp; 資料分析</p>
     <a href="#research" data-p="research" title="① 資料研究 &amp; 分析"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16"/><circle cx="9" cy="14" r="1.6"/><circle cx="13" cy="9" r="1.6"/><circle cx="17" cy="12" r="1.6"/><circle cx="18" cy="6" r="1.6"/></svg><span>① 資料研究 &amp; 分析<small id="navResearch"></small></span></a>
     <a href="#workspace" data-p="workspace" title="② 策略編輯 &amp; 測試"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 8-4 4 4 4M15 8l4 4-4 4"/></svg><span>② 策略編輯 &amp; 測試<small id="navWorkspace"></small></span></a>
@@ -247,6 +250,8 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 
 <section id="pg-research" class="page wide" hidden aria-label="資料研究 &amp; 分析"></section>
 <section id="pg-trades" class="page wide" hidden aria-label="回測結果分析"></section>
+<section id="pg-payoff" class="page wide" hidden aria-label="期權獲利曲線模擬"></section>
+<section id="pg-options" class="page wide" hidden aria-label="市場資訊 · 選擇權"></section>
 
 </div>
 </div>
@@ -254,7 +259,7 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/vendor/ace/ace.js"></script>
 <script src="/vendor/ace/ext-searchbox.js"></script>
-<script src="/static/app.js?v=7"></script>
+<script src="/static/app.js?v=11"></script>
 <!-- 功能模組 (網站啟動時列出 gui/static/modules/*.js) -->
 __GUI_MODULES__
 </body>

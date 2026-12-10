@@ -274,6 +274,8 @@ class CrawlFromHTML:
     url_futures_tick = 'https://www.taifex.com.tw/file/taifex/Dailydownload/DailydownloadCSV'
     url_cash_settle = 'https://www.sinotrade.com.tw/Stock/Stock_3_8_3'
     url_futures_margin = 'https://www.taifex.com.tw/cht/5/indexMarging'
+    url_option_delta = 'https://www.taifex.com.tw/file/taifex/Dailydownload/delta/chinese'
+    url_option_liquidity = 'https://www.taifex.com.tw/file/taifex/Dailydownload/LI/chinese/OPT'
 
     def above_one_url(self, pageName: str, date: str, stockid: str):
         '''產生豹投資網站資料的URL'''
@@ -615,6 +617,89 @@ class CrawlFromHTML:
             logging.error('輸入的日期非交易日')
         except:
             logging.exception('Catch an exception (get_FuturesTickData):')
+
+    def get_OptionDelta(self, date: str):
+        '''期交所每日選擇權 Delta 值 (https://www.taifex.com.tw/cht/3/optDailyDelta)
+
+        存成 {PATH}/option-delta/YYYY/YYYYMM/YYYY-MM-DD-delta.csv (當天最新一版)，
+        並另存 YYYY-MM-DD-delta-HHMM.csv (依公布時間保留每一版)：
+        商品, 買賣權, 到期月份(週別), 履約價格, Delta值, 契約到期日, 公布日期時間
+        '''
+
+        try:
+            year, month, _ = date.split('-')
+            result = requests.get(
+                f"{self.url_option_delta}/Delta_{date.replace('-', '')}.csv",
+                headers=self.headers, verify=False, timeout=30)
+            if result.status_code != 200 or not result.content:
+                logging.error(f'查無 {date} 選擇權 Delta 值 (非交易日或尚未公布)')
+                return pd.DataFrame()
+
+            lines = result.content.decode('big5', errors='replace').splitlines()
+            # 第 1 行是公布時間，第 2 行起是表格
+            published = lines[0].rstrip(',').split(',')[-1].strip() if lines else ''
+            df = pd.read_csv(StringIO('\n'.join(lines[1:])), dtype=str)
+            df.columns = [c.strip() for c in df.columns]
+            if '商品' not in df.columns or 'Delta值' not in df.columns:
+                logging.error(f'查無 {date} 選擇權 Delta 值 (非交易日或尚未公布)')
+                return pd.DataFrame()
+            df = df.apply(lambda col: col.str.strip())
+            df = df.dropna(subset=['商品'])
+            df['履約價格'] = pd.to_numeric(df['履約價格'], errors='coerce')
+            df['Delta值'] = pd.to_numeric(df['Delta值'], errors='coerce')
+            df['公布日期時間'] = published
+
+            folder = f'{PATH}/option-delta/{year}/{year}{month}'
+            os.makedirs(folder, exist_ok=True)
+            df.to_csv(f'{folder}/{date}-delta.csv', index=False, encoding='utf-8-sig')
+            # 一天公布兩次 (盤前、收盤後)：另存一份依公布時間命名的版本 YYYY-MM-DD-delta-HHMM.csv
+            stamp = pd.to_datetime(published, errors='coerce')
+            if pd.notna(stamp):
+                df.to_csv(f"{folder}/{date}-delta-{stamp.strftime('%H%M')}.csv", index=False, encoding='utf-8-sig')
+            logging.info(f'選擇權 Delta 值已下載：{date} {len(df)} 筆 (公布 {published})')
+            return df
+        except:
+            logging.exception('Catch an exception (get_OptionDelta):')
+            return pd.DataFrame()
+
+    def get_OptionLiquidity(self, date: str):
+        '''期交所每日選擇權流動性資訊 (https://www.taifex.com.tw/cht/3/optDailyLi)
+
+        存成 {PATH}/option-liquidity/YYYY/YYYYMM/YYYY-MM-DD-liquidity.csv：
+        商品, 買賣權, 到期月份(週別), 履約價格, 未沖銷部位(A), 交易均量(B), 流動性參考指標(A/B), 公布日期時間
+        當日約 14:50 先公布、16:45~17:00 公布最終版
+        '''
+
+        try:
+            year, month, _ = date.split('-')
+            result = requests.get(
+                f"{self.url_option_liquidity}/LI_{date.replace('-', '')}.csv",
+                headers=self.headers, verify=False, timeout=60)
+            if result.status_code != 200 or not result.content:
+                logging.error(f'查無 {date} 選擇權流動性資訊 (非交易日或尚未公布)')
+                return pd.DataFrame()
+
+            lines = result.content.decode('big5', errors='replace').splitlines()
+            published = lines[0].rstrip(',').split(',')[-1].strip() if lines else ''
+            df = pd.read_csv(StringIO('\n'.join(lines[1:])), dtype=str)
+            df.columns = [c.strip() for c in df.columns]
+            if '商品' not in df.columns or '未沖銷部位(A)' not in df.columns:
+                logging.error(f'查無 {date} 選擇權流動性資訊 (非交易日或尚未公布)')
+                return pd.DataFrame()
+            df = df.apply(lambda col: col.str.strip())
+            df = df.dropna(subset=['商品'])
+            for col in ['履約價格', '未沖銷部位(A)', '交易均量(B)', '流動性參考指標(A/B)']:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            df['公布日期時間'] = published
+
+            folder = f'{PATH}/option-liquidity/{year}/{year}{month}'
+            os.makedirs(folder, exist_ok=True)
+            df.to_csv(f'{folder}/{date}-liquidity.csv', index=False, encoding='utf-8-sig')
+            logging.info(f'選擇權流動性資訊已下載：{date} {len(df)} 筆 (公布 {published})')
+            return df
+        except:
+            logging.exception('Catch an exception (get_OptionLiquidity):')
+            return pd.DataFrame()
 
     def get_CashSettle(self):
         '''取得交易當日全額交割股清單'''

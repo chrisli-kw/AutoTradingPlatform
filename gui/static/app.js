@@ -46,11 +46,11 @@ function applyTheme(theme){
 }
 $('theme').onclick=()=>{
   const theme=prefs.theme==='dark'?'light':'dark';
-  savePrefs({theme});applyTheme(theme);postBacktest({type:'gui:theme',theme:theme==='dark'?'oled':'light'});
+  savePrefs({theme});applyTheme(theme);
 };
 
 // ------------------------------------------------------------------ 選單
-const TITLES={live:'即時監控',research:'① 資料研究 & 分析',workspace:'② 策略編輯 & 測試',trades:'③ 回測結果分析',users:'使用者專區'};
+const TITLES={live:'即時監控',payoff:'期權獲利曲線模擬',options:'市場資訊 · 選擇權',research:'① 資料研究 & 分析',workspace:'② 策略編輯 & 測試',trades:'③ 回測結果分析',users:'使用者專區'};
 const BT_PAGES=['research','workspace','trades'];
 let page='live';
 $('collapse').onclick=()=>{
@@ -587,19 +587,23 @@ function renderFeatLegend(){
 }
 
 // ------------------------------------------------------------------ 回測區頁首的即時報價
+let pcr=null;
+async function loadPcr(){try{pcr=await api('/api/market/pcr');}catch(_){pcr=null;}renderTicker();}
 function renderTicker(){
   const el=$('ticker'),show=!!account;
   const quotes=live.status.quotes||{},map=live.status.target_strategy||{};
   // 商品與 K 線圖選單相同：策略監控中的商品與指數 (TSE001、OTC101…)，FILTER_OUT 不列
   const names=show?Object.keys(quotes).filter(n=>!excluded(n)&&(map[n]||isIndex(n))&&num(quotes[n]?.price)!==null).sort((a,b)=>(/^\d/.test(a)-/^\d/.test(b))||a.localeCompare(b)).slice(0,4):[];
-  el.hidden=!names.length;
-  if(!names.length)return;
+  // P/C Ratio：DB put_call_ratio 最新一筆的買賣權未平倉量比率 (與前一筆比較)
+  const r=pcr&&num(pcr.ratio),pc=r===null||r===undefined?'':`<span title="買賣權未平倉量比率 (${esc(pcr.date||'')}，DB put_call_ratio 最新一筆)"><small>P/C Ratio</small><b class="${num(pcr.prev)===null?'':cls(r-pcr.prev)}">${fmt(r,2)}</b>${num(pcr.prev)===null?'':`<em class="${cls(r-pcr.prev)}">${signed(r-pcr.prev,2)}</em>`}</span>`;
+  el.hidden=!names.length&&!pc;
+  if(!names.length){el.innerHTML=pc;return;}
   el.classList.toggle('stale',!live.active);
   el.title=live.active?'監控商品的即時報價 (點一下回到即時監控)':'交易程式未在監控中，顯示最後一筆報價';
   el.innerHTML=names.map(n=>{
     const q=quotes[n],price=num(q.price),base=prevClose(n),chg=price!==null&&base?price-base:null;
     return `<span><small>${esc(n)}</small><b class="${chg===null?'':cls(chg)}">${fmt(price)}</b>${chg===null?'':`<em class="${cls(chg)}">${signed(chg)}（${signed(chg/base*100,2)}%）</em>`}</span>`;
-  }).join('');
+  }).join('')+pc;
 }
 
 // ------------------------------------------------------------------ 技術指標 (用圖上的 K 棒在網頁計算，KBar data 沒有的也能畫)
@@ -1668,6 +1672,7 @@ window.GUI={
   api,toast,esc,num,fmt,signed,cls,cssColor,alpha,chips,svgBars,niceTicks,showTip,moveTip,hideTip,lwChart,colors,csvDownload,focusField,
   get prefs(){return prefs;},savePrefs,ui:uiPref,setUi:setUiPref,
   get page(){return page;},
+  get account(){return account;},  // 頁首目前選的交易帳號
   get mode(){return ws.mode;},get results(){return ws.results;},get strategy(){return ws.strategy;},get progress(){return ws.progress;},
   get native(){return true;},  // 舊版 (Streamlit) 介面已移除，回測區一律是網站原生頁面
   // 結果 (快照、選取紀錄、短線／長線) 更新或主題切換時呼叫
@@ -1731,6 +1736,7 @@ async function init(){
   connect();
   route();
   setInterval(()=>{if(page==='live')renderLive(false);},1000);
+  loadPcr();  // P/C Ratio 一天只更新一次：網站開啟時讀取即可
 }
 init();
 }
