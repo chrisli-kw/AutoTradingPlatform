@@ -1,0 +1,113 @@
+/* 回測設定：外觀變數 (由 settings.js 依回測平台的配色、風格與圓角產生) 套用到整個網站 */
+
+/* 圓角：容器用 --bt-radius，按鈕與輸入框用 --bt-button-radius；沒有設定時維持 app.css 的原值 */
+.card,.strip{border-radius:var(--bt-radius,12px)}
+.pf-card,.menu-pop .pop,.toast{border-radius:var(--bt-radius,10px)}
+.editor,.log,.excl,.tip,.chart{border-radius:min(var(--bt-radius,8px),16px)}
+.btn,.icon-btn,.ticker,.side-nav a,select,input:not([type=checkbox]):not([type=radio]):not([type=range]){border-radius:var(--bt-button-radius,9px)}
+.chip{border-radius:var(--bt-button-radius,8px)}
+.tag{border-radius:min(var(--bt-button-radius,6px),999px)}
+.card,.strip,.pf-card{box-shadow:var(--bt-shadow,none)}
+.btn.primary{color:var(--bt-on-accent,#fff)}
+/* 輸入框邊界用對比 >= 3:1 的 border 色 */
+select,input:not([type=checkbox]):not([type=radio]):not([type=range]){border-color:var(--bt-border,var(--line))}
+
+/* 按鈕與邊界風格 */
+:root[data-bt-style=floating] :is(.card,.strip,.pf-card){border-color:var(--bt-grid,var(--line))}
+:root[data-bt-style=floating] .tab{border-radius:10px 10px 0 0}
+:root[data-bt-style=crisp] :is(.card,.strip,.pf-card){border-color:var(--bt-border,var(--line))}
+:root[data-bt-style=crisp] .card>h2,:root[data-bt-style=crisp] .card>.head>h2{border-left:3px solid var(--accent);padding-left:9px}
+:root[data-bt-style=inset] :is(.pf-card,.log,.excl){background:var(--soft);border:1px solid var(--bt-border,var(--line))}
+:root[data-bt-style=inset] .btn.primary{border-bottom-width:3px;border-bottom-color:color-mix(in srgb,var(--accent) 70%,#000)}
+:root[data-bt-style=open] :is(.card,.strip,.pf-card){border:0;border-top:1px solid var(--bt-border,var(--line));border-bottom:1px solid var(--bt-grid,var(--line));background:transparent;box-shadow:none}
+:root[data-bt-style=open] .side-nav a[aria-current]{background:transparent;box-shadow:inset 3px 0 0 var(--accent);border-radius:0}
+:root[data-bt-style=dock] :is(.card,.strip,.pf-card){border-color:var(--bt-border,var(--line))}
+:root[data-bt-style=dock] .tabs{background:var(--soft);padding:4px;border-radius:var(--bt-button-radius,6px);border-bottom:0;gap:4px}
+:root[data-bt-style=dock] .tab{border-bottom:0;margin:0;border-radius:5px}
+:root[data-bt-style=dock] .tab[aria-selected=true]{background:var(--accent);color:var(--bt-on-accent,#fff)}
+:root[data-bt-style=studio] .content{background:radial-gradient(1100px 380px at 12% -160px,color-mix(in srgb,var(--accent) 10%,transparent),transparent 72%),var(--bg)}
+:root[data-bt-style=studio] .top{background:color-mix(in srgb,var(--surface) 88%,transparent)}
+:root[data-bt-style=studio] .strip,:root[data-bt-style=studio] .metric{background:color-mix(in srgb,var(--surface) 70%,var(--soft))}
+
+/* 表格密度、介面縮放、編輯器字級：只作用在回測區 (①②③) */
+:root[data-bt-density=compact] :is(#ws,#pg-research,#pg-trades,#live,#users) td{padding-top:2px;padding-bottom:2px}
+:root[data-bt-density=compact] :is(#ws,#pg-research,#pg-trades,#live,#users) th{padding-top:2px;padding-bottom:2px}
+:root[data-bt-density=comfortable] :is(#ws,#pg-research,#pg-trades,#live,#users) td{padding-top:10px;padding-bottom:10px}
+:root[data-bt-density=comfortable] :is(#ws,#pg-research,#pg-trades,#live,#users) th{padding-top:7px;padding-bottom:7px}
+:is(#ws,#pg-research,#pg-trades,#live,#users){zoom:var(--bt-zoom,1)}
+#wsEditor{font-size:var(--bt-editor-font,13px)!important}
+
+/* ------------------------------------------------------------------ 對話框 */
+dialog.bts{width:min(1080px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:0;border:1px solid var(--line);border-radius:var(--bt-radius,12px);
+  background:var(--surface);color:var(--ink);box-shadow:0 24px 60px #0008;overflow:auto}
+dialog.bts::backdrop{background:#0009}
+dialog.bts{resize:both;min-width:min(320px,calc(100vw - 24px));min-height:min(240px,calc(100vh - 24px))}
+.bts-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 6px;cursor:move;touch-action:none;user-select:none}
+.bts-head button{cursor:pointer}
+.bts-head h2{margin:0;font-size:17px}
+.bts .tabs{margin:0 18px}
+.bts-panel{padding:14px 18px 18px;display:grid;gap:12px}
+.bts-panel:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.bts h3{margin:0 0 8px;font-size:14px}
+.bts-sub{margin-top:14px!important}
+.bts-field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.bts-field>span,.bts-label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.bts-field input,.bts-field select{font-size:14px;padding:7px 10px;min-height:38px;width:100%}
+.bts-inline{flex-direction:row;align-items:center;gap:10px;margin:6px 0}
+.bts-inline select{width:auto;flex:1}
+.bts-help{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;border:1px solid var(--muted);font-size:10px;line-height:1;cursor:help;position:relative;color:var(--muted)}
+.bts-help:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bts-help:is(:hover,:focus)::after{content:attr(data-help);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);z-index:5;width:max-content;max-width:320px;
+  white-space:normal;padding:6px 9px;font-size:12px;line-height:1.5;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px #0005}
+.bts-design{display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:12px;align-items:start}
+.bts-range{display:grid;gap:4px}
+.bts-range-row{display:grid;grid-template-columns:32px minmax(0,1fr) 32px minmax(56px,80px);gap:6px;align-items:center}
+.bts-range-row .btn{padding:0;min-width:0}
+.bts-range-row input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+.bts-range-row input[type=number]{padding:5px 6px;min-height:32px;width:100%}
+.bts-palette{display:grid;grid-template-columns:minmax(0,39fr) minmax(0,61fr);gap:12px}
+.bts-box{border:1px solid var(--line);border-radius:var(--bt-radius,12px);padding:12px}
+.bts-modes{display:flex;gap:6px;margin-bottom:8px}
+.bts-modes .chip{flex:1}
+.bts-swatches{display:grid;gap:2px}
+.bts-swatch{display:flex;justify-content:space-between;align-items:center;padding:5px 9px;border:1px solid transparent;background:none;border-radius:var(--bt-button-radius,8px);cursor:pointer;text-align:left}
+.bts-swatch[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:var(--line)}
+.bts-swatch:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.bts-swatch i{width:2.5em;height:1.05em;border:1px solid var(--line);border-radius:var(--bt-button-radius,6px)}
+.bts-plane{margin:10px 0 6px;height:96px;position:relative;touch-action:none;cursor:crosshair;border:1px solid var(--line);border-radius:6px;
+  background:linear-gradient(transparent,#000),linear-gradient(to right,#fff,hsl(var(--hue,0) 100% 50%))}
+.bts-plane:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#btsDot{position:absolute;width:13px;height:13px;transform:translate(-50%,-50%);border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none}
+#btsHue{appearance:none;height:8px;border-radius:10px;background:linear-gradient(to right,red,#ff0,lime,cyan,blue,magenta,red)}
+#btsHue::-webkit-slider-thumb{appearance:none;width:15px;height:15px;border-radius:50%;background:#fff;border:1px solid #555}
+.bts-hex{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:var(--muted)}
+.bts-hex input{flex:1;font-family:ui-monospace,Consolas,monospace;padding:6px 10px;min-height:34px}
+.bts-contrast{margin:8px 0 0;padding:6px 9px;border-radius:6px;color:#251604;background:#ffe4b1;font-size:12px}
+.bts-sample{background:var(--pv-background);color:var(--pv-foreground);border:1px solid var(--pv-border);border-radius:var(--pv-radius);padding:10px;font-size:13px}
+.bts-sample-nav{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.bts-sample-tab{padding:4px 10px;background:var(--pv-tint);border-radius:var(--pv-button)}
+.bts-sample-primary{padding:4px 10px;background:var(--pv-accent);color:var(--pv-on-accent);font-weight:600;border-radius:var(--pv-button)}
+.bts-sample-input{color:var(--pv-muted);background:var(--pv-surface);padding:5px 9px;border:1px solid var(--pv-border);border-radius:var(--pv-button);text-align:center}
+.bts-plot{margin:8px 0;width:100%;height:64px;display:block;background:var(--pv-surface);color:var(--pv-accent);border:1px solid var(--pv-border);border-radius:var(--pv-radius)}
+.bts-sample table{background:var(--pv-surface)}
+.bts-sample :is(th,td){text-align:center;padding:var(--pv-pad) .5em;border-bottom:1px solid var(--pv-border);color:var(--pv-foreground)}
+.bts-sample th{background:var(--pv-tint);font-weight:600}
+.bts-code{margin:6px 0 0;padding:6px 10px;background:var(--soft);border-radius:6px;font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.bts-actions,.bts-foot{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.bts-foot{justify-content:flex-end}
+.bts-foot .btn{min-width:min(220px,33%)}
+.bts-unsaved{color:var(--warn);font-size:12px;margin-left:auto}
+.bts-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bts form{display:grid;gap:12px}
+.bts details{border:1px solid var(--line);border-radius:var(--bt-radius,10px);padding:0 12px}
+.bts summary{cursor:pointer;padding:10px 0;font-weight:600}
+.bts summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bts-body{display:grid;gap:10px;padding:0 0 12px}
+.bts-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bts-cap{margin:0;color:var(--muted);font-size:12px}
+.bts-msg{margin:0;padding:8px 12px;border-radius:8px;font-size:13px;border:1px solid var(--line);background:var(--soft)}
+.bts-msg.ok{border-color:var(--down);color:var(--down);background:color-mix(in srgb,var(--down) 10%,transparent)}
+.bts-msg.warn{border-color:var(--warn);color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.bts-msg.error{border-color:var(--up);color:var(--up);background:color-mix(in srgb,var(--up) 10%,transparent)}
+@media(max-width:860px){.bts-design,.bts-palette{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.bts-three,.bts-two{grid-template-columns:minmax(0,1fr)}}

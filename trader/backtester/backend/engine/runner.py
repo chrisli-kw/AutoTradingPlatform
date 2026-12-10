@@ -283,7 +283,6 @@ class WorkspaceSession:
             if (evaluation or {}).get('holdout', {}).get('boundary'):
                 metadata['holdout'] = dict(evaluation['holdout'])
             bars_file = Path(Path(output).stem+'.kbars') / (self.bars_key+'.pkl')
-            bars_archived = (Path(output).parent / bars_file).is_file()
             save = partial(save_snapshot, features, results, output, created_at=created_at,
                            mode=mode, bars_key=self.bars_key, history_limit=history_limit, metadata=metadata)
             save_id = None
@@ -295,18 +294,6 @@ class WorkspaceSession:
                 save_id = defer_snapshot(created_at, save)
                 live = {'created_at': created_at, 'mode': mode, 'Summary': results['Summary'], 'Records': results['Records'],
                         'metadata': metadata, 'bars_file': str(bars_file)}
-                if not bars_archived:
-                    scale = metadata.get('positions', {}).get('primary_scale')
-                    key = self.bars_key, mode, scale
-                    if getattr(self, '_viewer_market_key', None) != key:
-                        from analytics import daily_catalog
-                        from exposure_ui import sessions_from_scales
-                        scales = getattr(features, 'KBars_'+mode)
-                        sessions = sessions_from_scales(scales, scale)
-                        sessions.attrs['file_identity'] = (str(bars_file), mode, scale)
-                        self._viewer_market = {'catalog': daily_catalog(scales), 'sessions': sessions}
-                        self._viewer_market_key = key
-                    live['_viewer_market'] = self._viewer_market
                 viewer_data = base64.b64encode(pickle.dumps(live, protocol=pickle.HIGHEST_PROTOCOL)).decode('ascii')
             timings['worker_total'] = time.perf_counter()-started
             self.engine, self.signature = engine, signature

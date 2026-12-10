@@ -1,0 +1,110 @@
+/* ② 策略編輯 & 測試的補充功能 (modules/workspace.js) */
+.wsx-more summary.icon-btn{display:inline-grid;place-items:center;list-style:none}
+.wsx-more[open] summary.icon-btn{border-color:var(--accent)}
+.wsx-pop{width:min(460px,90vw);max-height:min(70vh,640px);display:flex!important;flex-direction:column;gap:8px;white-space:normal}
+.wsx-pop-head{font-size:13px}
+.wsx-list{overflow:auto;display:grid;gap:6px;min-height:0;padding-right:2px}
+.wsx-item{border:1px solid var(--line);border-radius:8px;background:var(--soft)}
+.wsx-item.on{border-color:var(--accent)}
+.wsx-card{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;width:100%;padding:7px 10px;border:0;background:none;color:var(--ink);text-align:left;cursor:pointer;font:inherit;font-size:13px}
+.wsx-card:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.wsx-card span{color:var(--muted)}
+.wsx-card .num{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
+.wsx-tag{font-size:11px}
+.wsx-preview{padding:0 10px 6px}
+.wsx-preview summary{cursor:pointer;color:var(--muted);font-size:12px}
+.wsx-preview table{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}
+.wsx-preview th{text-align:left;font-weight:500;color:var(--muted);padding:2px 6px 2px 0}
+.wsx-preview td{text-align:right;padding:2px 0;font-variant-numeric:tabular-nums}
+.wsx-pop-foot{display:flex;justify-content:flex-end;border-top:1px solid var(--line);padding-top:8px}
+.wsx-pop-foot .btn:disabled{opacity:.45;cursor:not-allowed}
+
+.wsx-tools{display:flex;align-items:center;gap:8px}
+.wsx-fold{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.wsx-fold select{height:30px;padding:0 6px;border:1px solid var(--line);border-radius:7px;background:var(--soft);color:var(--ink)}
+.wsx-tools .icon-btn{width:30px;height:30px;font-size:15px}
+.wsx-tools .icon-btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.wsx-foot{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.wsx-foot .note{color:var(--muted)}
+
+/* 策略編輯視窗 (Ctrl+E)：可拖曳標題列、拖曳邊緣縮放、最大化；位置與大小會記住 */
+.ws-editor.wsx-expanded{position:fixed;z-index:900;left:6vw;top:5vh;width:88vw;height:88vh;box-shadow:0 10px 40px #0007;overflow:hidden}
+.ws-editor.wsx-expanded.wsx-max{left:12px!important;top:12px!important;width:calc(100vw - 24px)!important;height:calc(100vh - 24px)!important}
+.ws-editor.wsx-expanded.wsx-has-side{padding-right:376px}
+.ws-editor.wsx-expanded .editor{min-height:0!important;height:auto!important;flex:1 1 auto!important}
+.ws-editor.wsx-expanded .wsx-grip{display:none}
+body.wsx-lock::before{content:'';position:fixed;inset:0;background:#0006;z-index:899}
+.wsx-winbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:-4px -4px 0;padding:4px 4px 8px;border-bottom:1px solid var(--line);cursor:move;user-select:none;touch-action:none}
+.wsx-winbar[hidden]{display:none}
+.wsx-wintitle{display:flex;align-items:center;gap:10px}
+.wsx-wintitle .note{color:var(--muted);font-size:12px}
+.wsx-winmetrics{display:flex;flex-wrap:wrap;gap:4px 14px;flex:1 0 100%;order:1;min-width:0;cursor:default}
+.wsx-winmetrics:empty{display:none}
+.wsx-winmetrics span{display:inline-flex;align-items:baseline;gap:5px;font-size:16.8px;font-variant-numeric:tabular-nums;cursor:help}
+.wsx-winmetrics small{color:var(--muted)}
+.wsx-winmetrics b{font-size:19.6px;font-weight:600}
+.wsx-winmetrics i{font-style:normal}
+.wsx-winacts{display:flex;align-items:center;gap:6px;margin-left:auto;cursor:default}
+.wsx-runacts{display:flex;align-items:center;gap:8px;margin-right:6px}
+.wsx-runacts:empty{display:none}
+.wsx-runacts .ws-help{margin-left:0}
+.wsx-runacts .note{color:var(--warn);font-size:12px}
+.wsx-runacts #wsDirty.saved{color:var(--muted)}
+.wsx-runacts .menu-pop .pop{left:auto;right:0;width:max-content;cursor:default}
+.wsx-winacts .icon-btn{width:30px;height:30px}
+.wsx-winacts [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.wsx-edge{position:absolute;z-index:20;touch-action:none}
+.ws-editor:not(.wsx-expanded) .wsx-edge,.ws-editor.wsx-max .wsx-edge{display:none}
+.wsx-edge[data-edge=n],.wsx-edge[data-edge=s]{left:12px;right:12px;height:8px;cursor:ns-resize}
+.wsx-edge[data-edge=n]{top:0}.wsx-edge[data-edge=s]{bottom:0}
+.wsx-edge[data-edge=w],.wsx-edge[data-edge=e]{top:12px;bottom:12px;width:8px;cursor:ew-resize}
+.wsx-edge[data-edge=w]{left:0}.wsx-edge[data-edge=e]{right:0}
+.wsx-edge[data-edge=nw],.wsx-edge[data-edge=ne],.wsx-edge[data-edge=sw],.wsx-edge[data-edge=se]{width:14px;height:14px}
+/* 視窗有圓角與 overflow:hidden，角落把手放在框內才點得到 */
+.wsx-edge[data-edge=nw]{left:0;top:0;cursor:nwse-resize}.wsx-edge[data-edge=se]{right:0;bottom:0;cursor:nwse-resize}
+.wsx-edge[data-edge=ne]{right:0;top:0;cursor:nesw-resize}.wsx-edge[data-edge=sw]{left:0;bottom:0;cursor:nesw-resize}
+.wsx-shield{position:fixed;inset:0;z-index:2000;touch-action:none;user-select:none}
+.wsx-side{position:absolute;top:12px;right:12px;bottom:12px;width:350px;overflow:auto;display:flex;flex-direction:column;gap:8px;border-left:1px solid var(--line);padding-left:12px}
+.wsx-side[hidden]{display:none}
+.wsx-side h4{margin:4px 0 0;font-size:13px}
+.wsx-side .note{color:var(--muted);font-size:12px;margin:0}
+.wsx-queue{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.wsx-queue li{display:flex;gap:8px;font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:7px}
+.wsx-queue b{white-space:nowrap}
+.wsx-queue span{color:var(--muted);overflow-wrap:anywhere}
+.wsx-diff{font:12px/1.5 ui-monospace,Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line);border-radius:7px;padding:6px;overflow:auto;min-height:0}
+.wsx-diff [data-kind=same]{color:var(--muted)}
+.wsx-diff [data-kind=add]{background:color-mix(in srgb,var(--down) 16%,transparent)}
+.wsx-diff [data-kind=remove]{background:color-mix(in srgb,var(--up) 16%,transparent)}
+@media(max-width:900px){.ws-editor.wsx-expanded.wsx-has-side{padding-right:14px}.wsx-side{display:none!important}}
+/* 編輯區高度拖曳 */
+.wsx-grip{cursor:ns-resize;user-select:none;touch-action:none;padding:0 4px;border-radius:4px}
+.wsx-grip:hover,.wsx-grip:focus-visible{color:var(--accent);outline:1px solid var(--accent)}
+/* ⌄ 列表每筆的 Benchmark／標記／刪除 */
+.wsx-item{display:flex;align-items:center}
+.wsx-item .wsx-card{flex:1;min-width:0}
+.wsx-item.marked{box-shadow:inset 3px 0 0 var(--warn)}
+.wsx-acts{display:flex;gap:2px;padding-right:6px}
+.wsx-act{display:inline-grid;place-items:center;width:26px;height:26px;border:1px solid transparent;border-radius:6px;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1}
+.wsx-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.wsx-act:hover,.wsx-act:focus-visible{border-color:var(--line);color:var(--ink)}
+.wsx-act[aria-pressed=true]{color:var(--accent)}
+.wsx-act[aria-pressed=true] svg{fill:currentColor;fill-opacity:.25}
+.wsx-act[aria-disabled=true]{opacity:.4}
+.wsx-act.danger:hover{color:var(--up)}
+.wsx-act.armed{background:var(--up);border-color:var(--up);color:#fff}
+.wsx-pop-head{display:flex;flex-direction:column;gap:2px}
+.wsx-pop-head .note{color:var(--muted);font-size:11px}
+/* 完整 Summary 並排比較 */
+.wsx-compare{position:fixed;z-index:950;display:flex;gap:8px;align-items:flex-start;overflow:auto}
+.wsx-compare .wsx-summary{position:static;max-height:inherit}
+.wsx-summary header button{border:0;background:none;color:var(--muted);font-size:14px;cursor:pointer}
+/* 完整 Summary 預覽 (指到回測紀錄 3 秒，或點選紀錄後固定) */
+.wsx-summary{position:fixed;z-index:950;width:min(380px,calc(100vw - 24px));overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0006;padding:8px 10px;font-size:12px}
+.wsx-summary header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.wsx-summary header strong{flex:1;font-size:13px}
+.wsx-summary header button{border:0;background:none;color:var(--muted);font-size:16px;cursor:pointer}
+.wsx-summary table{width:100%;border-collapse:collapse}
+.wsx-summary td{padding:2px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.wsx-summary td:first-child{color:var(--muted)}
+.wsx-summary td.num{text-align:right;font-variant-numeric:tabular-nums}

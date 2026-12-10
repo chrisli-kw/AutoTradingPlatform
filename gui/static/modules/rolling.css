@@ -1,0 +1,66 @@
+/* ② 滾動評估分頁與總覽的綜合評估 (rolling.js) */
+.rl{gap:12px}
+.rl-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
+.rl-card h2{margin:0;font-size:14px;font-weight:700}
+.rl-help{cursor:help;text-decoration:underline dotted color-mix(in srgb,var(--muted) 60%,transparent);text-underline-offset:4px}
+.rl-form{display:grid;grid-template-columns:1.2fr 1.2fr .9fr .9fr;gap:8px 10px;align-items:end;margin:0}
+.rl-form.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.rl-form label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.rl-form input{font-size:14px;padding:6px 10px;min-height:36px;width:100%;font-variant-numeric:tabular-nums}
+.rl-form input::placeholder{color:color-mix(in srgb,var(--muted) 70%,transparent)}
+.rl-form input[data-error]{border-color:var(--up)}
+.rl-run{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.rl-run .btn{min-height:36px}
+.rl-run .phase{flex:1 1 260px}
+.rl-msg{margin:0;padding:7px 10px;border-radius:8px;font-size:13px;border:1px solid transparent}
+.rl-msg.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+.rl-msg.info{color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent);border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
+.rl-msg.error{color:var(--up);background:color-mix(in srgb,var(--up) 9%,transparent);border-color:color-mix(in srgb,var(--up) 30%,transparent)}
+/* 「沒有發現」是好消息：用強調色，不用代表漲跌的紅綠 */
+.rl-msg.ok{color:var(--ink);background:color-mix(in srgb,var(--accent) 9%,transparent);border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
+.rl .progress-row .btn{min-height:28px}
+.rl-stats{display:flex;flex-wrap:wrap;gap:5px 6px;align-items:center;font-size:12px}
+.rl-stats-title{color:var(--muted);font-weight:600;margin-right:4px;min-width:84px}
+.rl-chip{padding:2px 8px;border-radius:7px;background:var(--soft);border:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:help}
+.rl-chip b{font-weight:500;color:var(--muted);margin-right:3px}
+.rl-chart{position:relative;min-height:300px}
+.rl-chart svg{display:block;overflow:visible}
+.rl-chart svg .grid{stroke:var(--line);stroke-width:1;opacity:.7}
+.rl-chart svg .axis{stroke:var(--muted);stroke-width:1}
+.rl-chart svg .tick{fill:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.rl-sw{display:inline-block;margin-right:6px;vertical-align:middle}
+.rl-sw.bar{width:10px;height:10px;border-radius:2px;background:linear-gradient(90deg,var(--a) 50%,var(--b) 50%)}
+.rl-sw.dia{width:8px;height:8px;background:var(--c);transform:rotate(45deg);margin:0 8px 0 2px}
+.rl-table{max-height:420px;border:1px solid var(--line);border-radius:8px}
+.rl-table.short{max-height:320px}
+.rl-table table{font-size:13px}
+.rl-table thead th{position:sticky;top:0;z-index:1;background:var(--surface);padding:6px}
+.rl-table td{padding:5px 6px}
+.rl-table tbody tr:last-child td{border-bottom:0}
+.rl-table tbody tr:hover td{background:var(--soft)}
+.rl-table td.c{text-align:center}
+.rl-table input[type=checkbox]{accent-color:var(--accent);margin:0;vertical-align:middle;opacity:1}
+.rl-hold-run,.rl-wpop{position:relative}
+.rl-hold-run>.btn{width:100%}
+.rl-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:20;display:grid;gap:8px;padding:10px 12px;width:min(460px,90vw);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0005}
+.rl-pop.right{left:auto;right:0;width:min(520px,92vw)}
+.rl-pop .phase{font-size:13px;color:var(--ink)}
+/* 總覽：綜合評估 */
+.rl-score{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:8px}
+.rl-score h3{margin:0;font-size:14px;font-weight:700;display:flex;align-items:baseline;gap:6px}
+.rl-score h3 .mut{font-size:12px;font-weight:400}
+.rl-score-value{font-size:22px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.rl-meter{display:inline-block;width:72px;height:6px;border-radius:99px;background:var(--soft);border:1px solid var(--line);vertical-align:middle;overflow:hidden;margin-right:6px}
+.rl-meter i{display:block;height:100%;background:var(--accent)}
+.rl-meter-n{font-variant-numeric:tabular-nums}
+.rl-score .rl-table td.rl-desc{white-space:normal;min-width:220px;color:var(--muted);font-size:13.2px;line-height:1.4}
+.rl-wsum{margin:0;font-size:13px}
+.rl-weights{display:grid;gap:6px}
+.rl-wrow{display:grid;grid-template-columns:minmax(110px,1.3fr) 30px minmax(80px,2fr) 30px 78px;gap:6px;align-items:center;font-size:13px}
+.rl-wrow .icon-btn{width:30px;height:30px;font-size:16px;line-height:1}
+.rl-wrow input[type=range]{width:100%;accent-color:var(--accent);background:none;border:0}
+.rl-wrow input[type=number]{padding:4px 6px;min-height:30px;width:100%;font-variant-numeric:tabular-nums}
+.rl-wacts{display:flex;gap:8px;justify-content:flex-end}
+@media(max-width:700px){.rl-form,.rl-form.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* 不能執行時按鈕仍可按（按下會跳到要修正的欄位），以淡化提示 */
+.rl-hold-run>.btn.rl-blocked{opacity:.6}

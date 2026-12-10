@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="gui-token" content="__GUI_TOKEN__">
+<title>AutoTradingPlatform</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12h4l2-6 4 12 2-6h6' fill='none' stroke='%234c9aff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css?v=6">
+__GUI_MODULE_STYLES__
+<script>
+// 先套用上次的外觀，避免載入時閃一下另一種顏色
+try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}
+</script>
+</head>
+<body>
+<div class="app" id="app">
+<aside class="side-nav" id="sideNav" aria-label="功能選單">
+  <div class="side-head"><span class="brand">AutoTradingPlatform</span>
+    <button type="button" class="icon-btn" id="collapse" aria-label="收合選單" title="收合／展開選單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7-5 5 5 5M20 7l-5 5 5 5"/></svg></button></div>
+  <nav>
+    <p class="group">盤中即時監控</p>
+    <a href="#live" data-p="live" title="即時監控"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg><span>即時監控<small id="navLive"></small></span></a>
+    <p class="group">回測 &amp; 資料分析</p>
+    <a href="#research" data-p="research" title="① 資料研究 &amp; 分析"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16"/><circle cx="9" cy="14" r="1.6"/><circle cx="13" cy="9" r="1.6"/><circle cx="17" cy="12" r="1.6"/><circle cx="18" cy="6" r="1.6"/></svg><span>① 資料研究 &amp; 分析<small id="navResearch"></small></span></a>
+    <a href="#workspace" data-p="workspace" title="② 策略編輯 &amp; 測試"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 8-4 4 4 4M15 8l4 4-4 4"/></svg><span>② 策略編輯 &amp; 測試<small id="navWorkspace"></small></span></a>
+    <a href="#trades" data-p="trades" title="③ 回測結果分析"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M17 6v12"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="15" y="9" width="4" height="5" rx="1"/></svg><span>③ 回測結果分析<small id="navTrades"></small></span></a>
+    <p class="group">設定</p>
+    <a href="#users" data-p="users" title="使用者專區"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.6 4-5 7-5s5.8 1.4 7 5"/></svg><span>使用者專區<small id="navUsers"></small></span></a>
+  </nav>
+  <p class="side-foot" id="connection">連線中…</p>
+</aside>
+<div class="scrim" id="scrim"></div>
+<div class="content">
+<header class="top">
+  <button type="button" class="icon-btn menu" id="menu" aria-label="開啟選單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <h1 class="page-title" id="pageTitle">即時監控</h1>
+  <span class="tag" id="workspaceTag" title="策略工作區" hidden></span>
+  <div class="right">
+    <a class="ticker" id="ticker" href="#live" title="監控商品的即時報價 (點一下回到即時監控)" hidden></a>
+    <label class="acct" id="acctBox"><span>交易帳號</span><select id="accounts"></select></label>
+    <span class="pill" id="status"><i></i><span id="statusText">—</span></span>
+    <button type="button" class="icon-btn" id="btSettingsBtn" title="設定（外觀與版面、回測資料來源、交易成本、風險門檻…）" aria-label="設定" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
+    <button type="button" class="icon-btn" id="theme" aria-label="切換為淺色" title="切換深色／淺色">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="moon"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="live" class="page" hidden>
+  <section class="strip" id="strip" aria-label="帳戶與部位摘要"></section>
+  <div class="grid">
+    <section class="card" aria-label="K 棒走勢">
+      <div class="head">
+        <select id="targets" class="target-pick" aria-label="商品" title="圖表商品 (策略監控中的商品與指數；FILTER_OUT 不列)"></select>
+        <details class="menu-pop push" id="indPick"><summary class="chip" title="用圖上的 K 棒計算技術指標 (KBar data 沒有的也能畫)">指標<span id="indCount"></span></summary>
+          <div class="pop ind-pop">
+            <div class="ind-list" id="indList"></div>
+            <p class="phase">用目前週期的 K 棒 (含開盤前歷史與即時一根) 在網頁計算；主圖指標疊在價格上，副圖指標畫在下方並與主圖同步捲動 (最多 3 個)。參數改完按 Enter 或離開欄位即套用。</p>
+          </div>
+        </details>
+        <details class="menu-pop" id="featPick"><summary class="chip" title="把策略算好的 K 棒特徵畫在圖上">特徵<span id="featCount"></span></summary>
+          <div class="pop feat-pop">
+            <input type="search" id="featSearch" placeholder="搜尋特徵欄位" autocomplete="off" aria-label="搜尋特徵欄位">
+            <div class="feat-chosen" id="featChosen" aria-label="已選的特徵"></div>
+            <div class="feat-list" id="featList"></div>
+            <p class="phase" id="featNote">特徵來自交易程式對應週期的 K 棒表 (1／5／15／60 分各自計算)，連同開盤前的歷史一起畫；清單只列該週期有的特徵。價格級的特徵畫在價格軸上，其他特徵各自縮放疊在圖上。</p>
+            <button type="button" class="btn" id="featClear">清除全部</button>
+          </div>
+        </details>
+        <label class="switch" title="切換 K 棒／折線 (與昨收比較)"><input type="checkbox" id="lineMode" role="switch"><span aria-hidden="true"></span>折線</label>
+        <label class="switch" title="開啟時，最新的 K 棒跑出畫面會自動捲到最右邊"><input type="checkbox" id="followLatest" role="switch"><span aria-hidden="true"></span>固定最新K棒</label>
+        <div class="chips" id="scales" role="group" aria-label="週期"></div>
+      </div>
+      <div class="chart" id="chart"><div class="fallback" id="chartEmpty">尚無今日 K 棒</div><svg class="mark-lines" id="markLines" aria-hidden="true"></svg></div>
+      <div class="ind-chart" id="indChart" hidden></div>
+      <div class="legend feat-legend" id="indLegend" hidden></div>
+      <div class="legend feat-legend" id="featLegend" hidden></div>
+      <div class="legend"><span><b class="up">▲</b> 買進成交</span><span><b class="down">▼</b> 賣出成交</span><span><b class="down">- -</b> 停利價</span><span><b class="up">- -</b> 停損價</span><span><b class="mut">—</b> 持倉均價</span><span><b class="mut">···</b> 昨收</span><span id="lastTick"></span></div>
+    </section>
+    <div class="side">
+      <section class="card" aria-label="持倉">
+        <div class="head"><h2>持倉與停損停利</h2><span class="note">依最新報價推算</span></div>
+        <dl class="kv" id="position"></dl>
+        <p class="excl" id="excluded"></p>
+      </section>
+      <section class="card" aria-label="策略版本">
+        <div class="head"><h2>策略版本</h2><span class="note">trader/scripts git</span></div>
+        <dl class="kv" id="strategy"></dl>
+      </section>
+      <section class="card" aria-label="今日成交">
+        <div class="head"><h2>今日成交</h2><span class="note" id="fillCount"></span></div>
+        <div class="scroll fills"><table><thead><tr><th>時間</th><th>標的</th><th>動作</th><th class="n">價格</th><th class="n">口數</th><th class="n">已實現</th><th>原因</th></tr></thead><tbody id="fills"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+  <div class="row3">
+    <section class="card" aria-label="帳戶資金">
+      <div class="head"><h2>帳戶資金</h2><span class="note" id="acctNote"></span></div>
+      <div class="scroll"><table><tbody id="account"></tbody></table></div>
+    </section>
+    <section class="card" aria-label="交易控制台">
+      <div class="head"><h2>交易控制台</h2><span class="note" id="pid"></span></div>
+      <div class="btns">
+        <button class="btn primary" id="start" type="button">啟動</button>
+        <button class="btn" id="pause" type="button">暫停</button>
+        <button class="btn" id="resume" type="button">恢復</button>
+        <button class="btn danger" id="stop" type="button" title="只停止這個帳號的交易程式；網站與回測平台繼續執行。">停止</button>
+      </div>
+      <p class="phase" id="statusMessage"></p>
+      <dl class="kv" id="health"></dl>
+    </section>
+    <section class="card logcard" aria-label="交易 log">
+      <div class="head"><h2>交易 log</h2>
+        <div class="chips push" id="levels" role="group" aria-label="log 層級"></div>
+      </div>
+      <pre class="log" id="log" tabindex="0"></pre>
+    </section>
+  </div>
+  <p class="phase">盤中資料來自交易程式寫入的 runtime 檔案與成交回報；網站不查詢券商 API。損益為依報價推算的參考值，不含手續費與稅。K 棒圖：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a>。</p>
+</main>
+
+<section id="users" class="page" hidden aria-label="使用者專區">
+  <section class="card users-pick"><div class="head"><h2>帳號</h2><label class="acct"><span>選擇帳號</span><select id="userPick" aria-label="選擇帳號 (編輯帳號與策略 max_qty 共用)"></select></label>
+    <span class="note">下方的「編輯帳號」與「策略 max_qty」都套用這個帳號</span></div></section>
+  <section class="card">
+    <div class="head"><h2>UserSettings</h2><span class="note">金鑰欄位只顯示是否已設定；內容每次從 DB 讀取，不送到瀏覽器、不寫入偏好設定</span></div>
+    <div class="scroll"><table><thead><tr><th>帳戶代號</th><th>帳戶 ID</th><th>交易模式</th><th>交易時段</th><th class="n">起始資金</th><th class="n">保證金額度</th><th>API 金鑰</th><th>API 密鑰</th><th>憑證密碼</th></tr></thead><tbody id="userRows"></tbody></table></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2 id="userFormTitle">編輯帳號</h2></div>
+    <form id="userForm" autocomplete="off">
+      <div class="form2">
+        <label>帳戶代號<input id="uAccount" autocomplete="off"></label>
+        <label>API 密鑰<input id="uSecret" type="password" autocomplete="new-password"></label>
+        <label>API 金鑰<input id="uKey" type="password" autocomplete="new-password"></label>
+        <label>交易憑證密碼<input id="uCa" type="password" autocomplete="new-password"></label>
+        <label>帳戶 ID<input id="uId" autocomplete="off"></label>
+        <label>帳戶起始資金<input id="uInit" type="number" min="0" step="10000"></label>
+        <label>交易模式<select id="uMode"><option>Simulation</option><option>All</option></select></label>
+        <label>融資額度<input id="uMargin" type="number" min="0" step="10000"></label>
+        <label>交易時段<select id="uPeriod"><option>Day</option><option>Night</option><option>Both</option></select></label>
+        <label>融券額度<input id="uShort" type="number" min="0" step="10000"></label>
+        <span></span>
+        <label>保證金額度<input id="uLimit" type="number" min="0" step="10000"></label>
+      </div>
+      <p class="excl">金鑰欄位留白代表不變更；只有輸入新值才會寫入 DB。表單內容不會被記住。</p>
+      <div class="bar"><button class="btn primary" type="submit">儲存</button><button class="btn danger" type="button" id="uDelete">刪除</button></div>
+    </form>
+  </section>
+  <section class="card">
+    <div class="head" id="maxqtyCard"><h2>策略 max_qty</h2><span class="note" id="mqNote"></span></div>
+    <div class="scroll"><table><thead><tr><th>策略</th><th>市場</th><th>標的</th><th class="n">max_qty</th><th class="n">目前持倉</th><th>建立時間</th></tr></thead><tbody id="mqRows"></tbody></table></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>更新 max_qty</h2><span class="note">寫入 DB，並送出指令讓執行中的交易程式在下一輪同步</span></div>
+    <form class="form4" id="mqForm">
+      <label>策略<select id="mqStrategy"></select></label>
+      <label>市場<select id="mqMarket"><option>Futures</option><option>Stocks</option><option>Options</option></select></label>
+      <label>標的<input id="mqTarget" list="mqTargets" autocomplete="off"><datalist id="mqTargets"></datalist></label>
+      <label>max_qty<input id="mqQty" type="number" min="0" step="1" value="0"></label>
+      <button class="btn primary" type="submit">更新 max_qty</button>
+    </form>
+  </section>
+</section>
+
+<section id="ws" class="page ws" hidden aria-label="策略編輯 &amp; 測試">
+  <section class="ws-head card" aria-label="回測紀錄與績效">
+    <div class="ws-hist">
+      <label class="switch mode-switch" id="wsMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label>
+      <label class="acct"><span>回測紀錄</span><select id="wsHistory" aria-label="回測紀錄"></select></label>
+      <div class="ws-acts">
+        <button type="button" class="icon-btn" id="wsBench" title="設為 Benchmark（績效比較基準）" aria-label="設為 Benchmark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/></svg></button>
+        <button type="button" class="icon-btn" id="wsMark" title="標記此回測（僅標色）" aria-label="標記回測紀錄" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4Z"/></svg></button>
+        <button type="button" class="icon-btn danger" id="wsDelete" title="刪除此回測紀錄 (按兩次)" aria-label="刪除回測紀錄"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg></button>
+      </div>
+    </div>
+    <div class="metrics" id="wsMetrics"></div>
+    <p class="ws-warn" id="wsWarn" role="status" hidden></p>
+  </section>
+  <div class="ws-main">
+    <section class="card ws-editor" aria-label="策略編輯">
+      <div class="ws-run">
+        <button class="btn" id="wsSave" type="button" title="Ctrl+S：只儲存五個策略區塊，不執行回測。">儲存</button>
+        <button class="btn primary" id="wsRun" type="button" title="Ctrl+Enter：先儲存策略，再沿用快取執行回測。連續送出會依序排隊。">執行回測</button>
+        <details class="menu-pop" id="wsData"><summary class="btn">資料操作</summary>
+          <div class="pop">
+            <button type="button" class="btn" id="wsReload" title="重新讀取目前腳本，捨棄尚未儲存的編輯；不執行回測或初始化。">重新載入策略腳本（捨棄未儲存編輯）</button>
+            <p class="note ws-pop-note">資料集或特徵設定更新後，才需要重新初始化。此操作沒有快捷鍵。</p>
+            <button type="button" class="btn" id="wsFresh">重新初始化並回測</button>
+          </div>
+        </details>
+        <span class="note" id="wsDirty" role="status"></span>
+        <span class="ws-help push" tabindex="0" role="note" aria-label="策略編輯器說明" title="回測由 backtester 統一執行；資料、帳號與期間使用設定中的「回測初始化設定」。所選腳本只載入策略與相關 helper。&#10;&#10;五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。&#10;&#10;Ctrl+Enter 執行回測，Ctrl+S 儲存，Ctrl+E 開啟／關閉策略編輯視窗。Ctrl+K 後按 1～4（或 Ctrl+1～4）折疊、Ctrl+K J 全部展開；Esc 關閉視窗。">?</span>
+      </div>
+      <div class="progress" id="wsProgress" hidden>
+        <div class="bar-track"><i id="wsBar"></i></div>
+        <div class="progress-row"><span id="wsLabel" role="status"></span><button class="btn danger" id="wsStop" type="button" title="停止目前回測並取消待執行的回測。">停止</button></div>
+      </div>
+      <div class="head">
+        <div class="tabs" id="wsClasses" role="tablist" aria-label="策略類別"></div>
+        <span class="note push" id="wsFile"></span>
+      </div>
+      <div class="editor" id="wsEditor"></div>
+      <div id="wsDiag"></div>
+      <pre class="log" id="wsLog" hidden></pre>
+    </section>
+    <section class="card ws-analysis" aria-label="分析">
+      <div class="head">
+        <div class="tabs" id="wsTabs" role="tablist" aria-label="分析檢視"></div>
+      </div>
+      <div id="wsOverview" class="ws-pane">
+        <div class="head"><h2 id="ovTitle">總覽</h2><span class="note push" id="ovTotal"></span></div>
+        <div class="chart ov-chart" id="ovChart"><div class="fallback" id="ovEmpty">尚無回測結果</div></div>
+        <div class="legend" id="ovLegend"></div>
+        <p class="phase" id="ovCaption"></p>
+        <div class="ov-tables">
+          <div><h3>年度損益</h3><div class="scroll"><table><thead><tr><th>年度</th><th class="n">損益</th><th class="n">筆數</th><th class="n">勝率%</th></tr></thead><tbody id="ovYears"></tbody></table></div></div>
+          <div><h3>進場條件排行</h3><div class="scroll"><table><thead><tr><th></th><th>條件</th><th class="n">損益</th><th class="n">筆數</th></tr></thead><tbody id="ovConditions"></tbody></table></div></div>
+        </div>
+      </div>
+      <div id="wsStats" class="ws-pane" hidden>
+        <div class="head"><h2 title="按平倉日期分組，損益為點數 × 口數（未扣成本）。勝率%；盈虧比＝平均獲利 ÷ |平均虧損|。點選年度可展開月份，點選月份會把下方條件統計限定在該月。">年度／月份統計</h2>
+          <span class="note" id="stPeriodNote"></span>
+          <button type="button" class="btn small push" id="stBack" hidden>← 返回年度統計</button></div>
+        <div class="scroll st-table"><table><thead id="stPeriodHead"></thead><tbody id="stPeriod"></tbody></table></div>
+        <div class="head"><h2 title="依進場、加碼及出場原因統計次數、損益與勝率（點數，未扣成本）。同一筆持倉的多個 FIFO 明細分別計數。持倉中位數只算建倉／加碼明細，單位分鐘。">進出場條件統計</h2>
+          <span class="note" id="stReasonNote"></span>
+          <label class="switch push" title="切換進場／出場條件"><input type="checkbox" id="stExit" role="switch"><span aria-hidden="true"></span>出場條件</label>
+          <div class="chips" id="stSubset" role="group" aria-label="條件類型"></div></div>
+        <div class="scroll st-table"><table><thead><tr><th>條件</th><th class="n">筆數</th><th class="n">獲利</th><th class="n">非獲利</th><th class="n">損益</th><th class="n">平均</th><th class="n">勝率%</th><th class="n" title="建倉／加碼明細的持倉分鐘中位數">持倉中位(分)</th><th></th></tr></thead><tbody id="stReasons"></tbody></table></div>
+        <p class="phase">點選一筆條件會從右側滑出交易抽屜；抽屜內可再帶著條件前往「回測結果分析」。「特徵關聯」帶著條件或期間前往「回測結果分析」的特徵關聯；「參數測試」在「策略驗證」測試該條件的參數。</p>
+      </div>
+      <div id="wsPerf" class="ws-pane" hidden>
+        <div class="head pf-head">
+          <div class="chips" id="pfPick" role="group" aria-label="顯示圖表"></div>
+          <label class="switch push" title="累積損益與回撤疊上 Benchmark"><input type="checkbox" id="pfCompare" role="switch"><span aria-hidden="true"></span>與 Benchmark 疊圖</label>
+          <button type="button" class="btn small" id="pfBulk">展開全部</button>
+        </div>
+        <div class="pf-charts" id="pfCharts"></div>
+      </div>
+      <div id="wsModules"></div>
+    </section>
+  </div>
+</section>
+
+<section id="pg-research" class="page wide" hidden aria-label="資料研究 &amp; 分析"></section>
+<section id="pg-trades" class="page wide" hidden aria-label="回測結果分析"></section>
+
+</div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script src="/vendor/ace/ace.js"></script>
+<script src="/vendor/ace/ext-searchbox.js"></script>
+<script src="/static/app.js?v=7"></script>
+<!-- 功能模組 (網站啟動時列出 gui/static/modules/*.js) -->
+__GUI_MODULES__
+</body>
+</html>

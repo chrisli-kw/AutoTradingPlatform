@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import threading
 from uuid import uuid4
 from pathlib import Path
 from datetime import datetime
@@ -62,6 +63,61 @@ def _write_json(
                 tmp.unlink()
             except (FileNotFoundError, PermissionError):
                 pass
+
+
+def write_live(account: str, name: str, data: dict):
+    """盤中監控網頁讀取的資料 (account.json、kbars.json)；精簡格式、原子寫入"""
+    path = _account_dir(account) / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(WRITE_MAX_ATTEMPTS):
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt + 1 >= WRITE_MAX_ATTEMPTS:
+                raise
+            time.sleep(WRITE_RETRY_SECONDS)
+        finally:
+            try:
+                tmp.unlink()
+            except (FileNotFoundError, PermissionError):
+                pass
+
+
+def read_live(account: str, name: str, default=None):
+    return _read_json(_account_dir(account) / f"{name}.json", {} if default is None else default)
+
+
+_EVENT_LOCK = threading.Lock()
+
+
+def events_path(account: str, day: str) -> Path:
+    return _account_dir(account) / f"events_{day}.jsonl"
+
+
+def append_event(account: str, day: str, record: dict):
+    """委託與成交事件，一行一筆；每個交易日一個檔案"""
+    line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+    with _EVENT_LOCK:
+        with events_path(account, day).open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def read_events(account: str, day: str) -> list[dict]:
+    try:
+        with events_path(account, day).open("r", encoding="utf-8") as f:
+            rows = []
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+            return rows
+    except FileNotFoundError:
+        return []
 
 
 def now_text() -> str:

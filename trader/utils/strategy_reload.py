@@ -149,6 +149,8 @@ class StrategyReloader:
         self._candidate = None
         self._handled = None
         self._notified = set()
+        self.version = {}           # 目前執行的 commit 與最近一次切換，給盤中監控顯示
+        self.last_switch = None
 
         self.loaded = {}
         for name in StrategyList.Config:
@@ -165,8 +167,18 @@ class StrategyReloader:
             return
         try:
             self.startup_head = self.repo.head()
+            self.version = {'head': self.startup_head, 'subject': self.repo.subject(self.startup_head)}
         except Exception:
             logging.exception('[Strategy reload] 無法取得 trader/scripts 的 git HEAD，不啟用策略熱切換')
+
+    def summary(self) -> dict:
+        return {
+            'enabled': bool(self.startup_head),
+            'interval': self.interval,
+            'head': (self.version.get('head') or '')[:7],
+            'subject': self.version.get('subject', ''),
+            'last_switch': self.last_switch,
+        }
 
     # ------------------------------------------------------------------ thread
     def start(self):
@@ -352,6 +364,11 @@ class StrategyReloader:
             self.loaded.update(pending['digests'])
 
         elapsed = (time.perf_counter() - started) * 1000
+        self.version = {'head': pending['head'], 'subject': pending['subject']}
+        self.last_switch = {
+            'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'head': pending['head'][:7],
+            'strategies': list(pending['configs']), 'elapsed_ms': round(elapsed, 1),
+        }
         self.notify(
             f'【策略更新】{self.account_name} 已切換 {list(pending["configs"])} 至 '
             f'{pending["head"][:7]}（{pending["subject"]}），切換耗時 {elapsed:.1f} ms')

@@ -46,7 +46,7 @@ def runCreateENV(**kwargs):
     file_handler.Operate.create_folder('./lib/schedules')
     logging.warning(
         'The create_env task has been archived. '
-        'Run `streamlit run gui.py` and use 使用者專區 to manage UserSettings.'
+        'Run `python -m gui` and use 使用者專區 to manage UserSettings.'
     )
 
 

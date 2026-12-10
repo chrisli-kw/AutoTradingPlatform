@@ -3,15 +3,11 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 import module_paths  # noqa: E402,F401  flat module names over the grouped folders
-import json
 from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
 import pandas as pd
-from streamlit.testing.v1 import AppTest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from filters import apply_filters, condition_mask, field_kind

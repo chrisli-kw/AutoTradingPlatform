@@ -172,7 +172,7 @@ class BacktestWorker:
                     except Empty:
                         if time.monotonic() >= deadline:
                             raise
-                        # Yield to Streamlit's stop/rerun request even while feature
+                        # Let the caller's progress callback raise a stop request even while feature
                         # loading has not emitted another progress event yet.
                         if progress:
                             progress(stage='heartbeat')
@@ -187,7 +187,7 @@ class BacktestWorker:
                 self.close()
                 raise TimeoutError('回測程序中斷或超時，已清除快取；可重新執行')
             except BaseException:
-                # Streamlit interrupts this request on stop. The child unwinds
+                # A stop request interrupts this call (CancelledError). The child unwinds
                 # its simulation and keeps its prepared engine alive for reuse.
                 self.cancel()
                 self.pending_response = True

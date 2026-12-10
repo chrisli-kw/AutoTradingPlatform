@@ -211,18 +211,7 @@ def worker_count(requested, footprint):
     return worker_plan(requested, footprint)['workers']
 
 
-BROWSER_GRACE = 30   # seconds without any connected tab before a run stops
-
-
-def browser_connected():
-    """True/False when a Streamlit server is running here, None otherwise (tests, scripts)."""
-    try:
-        from streamlit.runtime import Runtime
-        if not Runtime.exists():
-            return None
-        return Runtime.instance()._session_mgr.num_active_sessions() > 0
-    except Exception:
-        return None
+BROWSER_GRACE = 30   # seconds without any open page before a website run stops
 
 
 def memory_pressure():
@@ -363,23 +352,10 @@ class Experiment:
         Thread(target=self.watch_browser, name='parameter-validation-watch', daemon=True).start()
 
     def watch_browser(self):
-        """Stop when no browser tab has been connected for BROWSER_GRACE seconds.
+        """Hook for the website: stop once no page has polled for BROWSER_GRACE seconds.
 
-        Switching pages or reloading reconnects within a few seconds and keeps the
-        run going; closing every tab of the site stops it.
+        The base run has no browser to watch (tests, scripts); gui/workbench overrides this.
         """
-        closed_since = None
-        while self.status['state'] == 'running':
-            connected = browser_connected()
-            if connected is False:
-                closed_since = closed_since or time.monotonic()
-                if time.monotonic()-closed_since >= BROWSER_GRACE:
-                    self.closed_by_browser = True
-                    self.stop()
-                    return
-            else:
-                closed_since = None
-            time.sleep(1)
 
     def update(self, **values):
         with self.lock:

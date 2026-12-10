@@ -1,4 +1,4 @@
-"""Run simulations independently of Streamlit sessions and page reruns."""
+"""Run simulations independently of website requests and page reloads."""
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 import os

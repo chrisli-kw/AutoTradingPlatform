@@ -1,0 +1,83 @@
+/* ② 策略驗證 */
+.vd{gap:12px}
+.vd h3{margin:0;font-size:13px;font-weight:700}
+.vd-title h2{cursor:help}
+.vd-body{display:flex;flex-direction:column;gap:12px}
+.vd-box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.vd-gate{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.vd-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.vd-field input,.vd-field select{font-size:14px;padding:6px 10px;min-height:36px;color:var(--ink)}
+.vd-field select.mini{padding:4px 8px;font-size:13px;min-height:30px}
+.vd-grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px 10px;align-items:end}
+.vd-grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px;align-items:end}
+.vd-pgrid{grid-template-columns:1fr 1fr 1fr 1.8fr}
+.vd-costs{border:1px solid var(--line);border-radius:9px;padding:6px 10px}
+.vd-costs[open]{padding-bottom:10px}
+.vd-costs summary,.vd details summary{cursor:pointer;font-weight:600;font-size:13px;padding:2px 0}
+.vd-costs .vd-grid4{margin:8px 0}
+.vd-run{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
+.vd-run .vd-field{width:150px}
+.vd-err{padding:8px 10px;border-radius:8px;font-size:13px;background:color-mix(in srgb,var(--up) 12%,transparent);color:var(--up);border:1px solid color-mix(in srgb,var(--up) 35%,transparent);white-space:pre-wrap;overflow-wrap:anywhere}
+.vd-info{margin:0;padding:8px 10px;border-radius:8px;font-size:13px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.vd-warn{margin:0;padding:8px 10px;border-radius:8px;font-size:13px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+.vd-research{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:8px;background:var(--soft)}
+/* 參數位置多選 */
+.vd-multi{position:relative;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:6px}
+.vd-multi input[type=search]{border:0;background:transparent;min-height:30px;padding:2px 6px;font-size:13px;color:var(--ink)}
+.vd-multi input[type=search]:focus-visible{outline:none}
+.vd-multi:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.vd-picked{display:flex;flex-direction:column;gap:4px}
+.vd-picked:empty{display:none}
+.vd-pill{display:flex;align-items:center;gap:8px;padding:3px 4px 3px 8px;border-radius:7px;background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);color:var(--ink);font-size:12px;font-family:Consolas,"Cascadia Mono",monospace;overflow:hidden}
+.vd-pill b{font-family:"Segoe UI","Microsoft JhengHei",sans-serif;color:var(--accent);white-space:nowrap}
+.vd-pill b{flex:none}
+.vd-pill span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vd-pill button{margin-left:auto;border:0;background:none;cursor:pointer;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:6px;flex:none}
+.vd-pill button:hover{color:var(--up);background:var(--surface)}
+.vd-options{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;max-height:320px;overflow:auto;display:flex;flex-direction:column;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0005}
+.vd-options button{text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:12px;font-family:Consolas,"Cascadia Mono",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.vd-options button:hover,.vd-options button:focus-visible{background:var(--soft);outline:none}
+.vd-options .phase{padding:6px 8px}
+.vd-params{display:flex;flex-direction:column;gap:10px}
+.vd-params:empty{display:none}
+.vd-param .vd-ptitle{margin-bottom:4px;font-family:Consolas,"Cascadia Mono",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 狀態 */
+.vd-status{display:flex;flex-direction:column;gap:6px}
+.vd-stop{width:30px;height:30px;font-size:12px;color:var(--up)}
+/* 結果 */
+.vd-results{display:flex;flex-direction:column;gap:10px}
+.vd-tabpane{display:flex;flex-direction:column;gap:8px}
+.vd-ctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.vd-ctl .vd-field{min-width:120px}
+.vd-chart{position:relative;min-height:120px}
+.vd-chart svg{display:block;overflow:visible}
+.vd-chart svg .grid{stroke:var(--line);stroke-width:1;opacity:.7}
+.vd-chart svg .axis{stroke:var(--muted);stroke-width:1}
+.vd-chart svg .tick{fill:var(--muted);font-size:11px}
+.vd-chart .vd-cell{cursor:crosshair}
+.vd-chart .vd-cell:hover{stroke:var(--ink);stroke-width:1.5}
+.vd-chart .vd-gap{stroke:var(--line);stroke-dasharray:2 2}
+.vd-table{max-height:300px;border:1px solid var(--line);border-radius:8px}
+.vd-table.tall{max-height:420px}
+.vd-table table{font-size:12.5px}
+.vd-table th{position:sticky;top:0;background:var(--surface);z-index:1}
+.vd-table td{padding:4px 6px}
+.vd-csv{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.vd-actbox{background:color-mix(in srgb,var(--soft) 50%,transparent)}
+/* 放大視窗 */
+.vd.vd-window{position:fixed;z-index:911;left:max(12px,7vw);top:max(12px,6dvh);width:min(86vw,calc(100vw - 24px));height:min(88dvh,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;padding:0 16px 16px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px #0008}
+.vd.vd-window .vd-title{position:sticky;top:0;z-index:8;padding:10px 0;background:var(--surface);border-bottom:1px solid var(--line)}
+/* 套用預覽 */
+.vd-dialog{width:min(980px,92vw);max-height:86vh;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 12px 36px #0008}
+.vd-dialog[open]{display:flex;flex-direction:column;gap:10px}
+.vd-dialog::backdrop{background:#0008}
+.vd-dialog h2{margin:0;font-size:15px}
+.vd-diff{margin:0;max-height:56vh;overflow:auto;padding:10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font:12px/1.5 Consolas,"Cascadia Mono",monospace;white-space:pre}
+.vd-diff .add{color:var(--down)}
+.vd-diff .del{color:var(--up)}
+.vd-diff .at{color:var(--accent)}
+.vd-diff .h{color:var(--muted)}
+.vd-actions{display:flex;justify-content:flex-end}
+@media(max-width:900px){.vd-grid4,.vd-pgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.vd-grid2{grid-template-columns:minmax(0,1fr)}}
+/* 不能執行時按鈕仍可按（按下會跳到要修正的欄位），以淡化提示 */
+.vd-run .btn.vd-blocked{opacity:.6}

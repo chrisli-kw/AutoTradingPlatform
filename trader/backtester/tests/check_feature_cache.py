@@ -6,7 +6,6 @@ import module_paths  # noqa: E402,F401  flat module names over the grouped folde
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
 from types import ModuleType
 from unittest.mock import patch
 import unittest
@@ -67,73 +66,6 @@ class FeatureCacheTests(unittest.TestCase):
         self.assertGreaterEqual(len(tail), 8)
         self.assertEqual(events[-1]['current'], total)
         self.assertLess(max(b['elapsed']-a['elapsed'] for a, b in zip(tail, tail[1:])), .6)
-
-    def test_clear_barrier_preserves_benchmark_and_accepts_later_runs(self):
-        from data import history_for_mode, save_snapshot
-        from simulation_queue import BacktestQueue
-        from types import SimpleNamespace
-        from viewer_cache import SnapshotWrites
-
-        entered, release, saved = Event(), Event(), Event()
-        later_history = []
-
-        class Worker:
-            def execute(self, workspace, output, mode, log, **options):
-                entered.set()
-                if not release.wait(5):
-                    raise TimeoutError('test simulation did not resume')
-                return {'timings': {}, 'save_id': 'snapshot'}
-
-            def snapshot_save(self, save_id):
-                return {'pending': not saved.is_set()}
-
-        with TemporaryDirectory() as directory:
-            output = Path(directory)/'result.pkl'
-            bars = SimpleNamespace(KBars_long={}, KBars_short={})
-
-            def commit(profit, mode, key, limit=5):
-                save_snapshot(bars, {'Summary': {'TotalProfit': profit}, 'Records': pd.DataFrame()},
-                              output, mode=mode, bars_key=key, history_limit=limit)
-
-            class LaterWorker:
-                def execute(self, workspace, output, mode, log, **options):
-                    later_history.extend(row['Summary']['TotalProfit'] for row in
-                                         history_for_mode(load_snapshot(output), mode))
-                    commit(102, mode, 'later')
-                    return {'timings': {}}
-
-            commit(77, 'long', 'other')
-            commit(100, 'short', 'benchmark')
-            commit(90, 'short', 'other')
-            baseline = next(row for row in history_for_mode(load_snapshot(output), 'short') if row['new_record'])
-            writes = SnapshotWrites()
-            queue = BacktestQueue(writes)
-            try:
-                options = dict(mode='short', history_limit=5)
-                queue.submit(output.with_suffix('.py'), output, Worker(), options, b'')
-                self.assertTrue(entered.wait(5))
-                self.assertTrue(queue.clear_history(output, 'short', baseline))
-                self.assertEqual(queue.history_changes(output)[0]['short']['created_at'], baseline['created_at'])
-                queue.submit(output.with_suffix('.py'), output, LaterWorker(), options, b'')
-                release.set()
-                deadline = time.monotonic()+5
-                while not writes.for_path(output) and time.monotonic() < deadline:
-                    time.sleep(.02)
-                self.assertTrue(writes.for_path(output))
-                self.assertFalse(later_history)
-                commit(160, 'short', 'discarded', limit=1)
-                saved.set()
-                queue.executor.shutdown(wait=True)
-                self.assertEqual(later_history, [100])
-                payload = load_snapshot(output)
-                self.assertEqual([row['Summary']['TotalProfit'] for row in history_for_mode(payload, 'short')], [102, 100])
-                self.assertEqual([row['Summary']['TotalProfit'] for row in history_for_mode(payload, 'long')], [77])
-                self.assertTrue((output.parent/baseline['bars_file']).is_file())
-                self.assertNotIn('error', queue.history_changes(output)[1])
-            finally:
-                release.set()
-                saved.set()
-                queue.executor.shutdown(wait=True)
 
     def test_worker_runs_again_while_previous_snapshots_wait_to_write(self):
         from worker import BacktestWorker

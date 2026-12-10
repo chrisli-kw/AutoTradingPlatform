@@ -1,6 +1,6 @@
 # 策略回測工作區
 
-本機網頁以 FuturesBackTester 執行策略回測，並使用 Streamlit 與 Plotly 檢視資料與結果。頂部有三個分頁，可依需求選擇從哪一步開始。
+本機網頁以 FuturesBackTester 執行策略回測並檢視資料與結果。介面在整合網站 (`gui/`) 的「回測 & 資料分析」中，分為三個頁面，可依需求選擇從哪一步開始。
 
 | 分頁 | 可以做什麼 |
 | --- | --- |
@@ -10,17 +10,7 @@
 
 ## 啟動與設定
 
-在專案根目錄，以已安裝專案依賴的 Python 執行下列指令，接著在瀏覽器開啟 `http://127.0.0.1:8501`。
-
-```powershell
-python -m streamlit run trader/backtester/app.py --server.address 127.0.0.1
-```
-
-Windows 也可執行已建置的 `runtime/backtester/launcher/BacktestLauncher.exe`。啟動器會先停止占用 8501 的本機服務，再開啟回測平台。關閉瀏覽器後服務仍會執行，可從工作列控制視窗或通知區圖示停止服務。首次建置或更換專案、Python 路徑時，請從專案根目錄執行下列指令。建置後的執行檔可移至其他資料夾。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File trader/backtester/launcher/Build-Launcher.ps1
-```
+舊版 Streamlit 介面 (`app.py`) 已移除。在專案根目錄執行 `python -m gui`（或 `gui/launcher/GuiLauncher.exe`）開啟整合網站，從左側選單「回測 & 資料分析」切換三個頁面。啟動器的建置方式見[主專案 README](../../README.md#0-gui-web-app)。
 
 初次使用時，從右上角「⋯ → 資料來源與快取」確認「策略工作區」、「本地快照」與「回測初始化設定」，再按「儲存」。預設策略為 [default_strategy.py](backend/engine/default_strategy.py)，也可選擇專案內的 `test2.py` 或其他包含五個策略類別的腳本。回測入口由平台管理，策略腳本只需提供策略類別及其依賴。
 
@@ -150,33 +140,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File trader/backtester/launcher/B
 
 ## 程式架構
 
-`app.py` 是 Streamlit 入口，其餘模組依功能放在下列資料夾。模組仍以原本的扁平名稱匯入（例如 `import runner`、`from ui import dataframe`）：`module_paths.py` 會把各資料夾加入 `sys.path`，所以舊快照、背景 worker 與測試都不受搬移影響。新增模組時放進對應資料夾即可；新增資料夾時，記得加到 `module_paths.FOLDERS`。
+本資料夾只放回測後端與計算模組；網頁介面在專案根目錄的 `gui/`（`gui/workbench/` 呼叫這裡的模組）。模組依功能放在下列資料夾，仍以原本的扁平名稱匯入（例如 `import runner`、`from filters import apply_filters`）：`module_paths.py` 會把各資料夾加入 `sys.path`，所以舊快照、背景 worker 與測試都不受搬移影響。新增模組時放進對應資料夾即可；新增資料夾時，記得加到 `module_paths.FOLDERS`。
 
 ```text
 trader/backtester/
-├─ app.py                 Streamlit 入口：頁面路由、結果列、送出回測
 ├─ module_paths.py        把下列資料夾加入 sys.path
 ├─ backend/               後端：執行回測與保存資料，不含 UI
 │  ├─ engine/             runner（在 FuturesBackTester 上執行策略）、worker（背景回測程序）、
 │  │                      engine_runtime、simulation_queue、strategy_loader、default_strategy、engine_settings.json
 │  ├─ storage/            data（快照與歷史）、workspace（策略工作區）、preferences（設定與記憶）、feature_cache
-│  └─ experiments/        parameter_validation、parameter_grid、validation（參數掃描與樣本外驗證）
+│  ├─ experiments/        parameter_validation、parameter_grid、validation（參數掃描與樣本外驗證）
+│  └─ theme/              theme_options（外觀設定值）、ui（基本調色盤 PALETTES、palette）
 ├─ analysis/              純計算：輸入 DataFrame，輸出數字或表格，不含 UI
 │  ├─ results/            result_statistics、equity（權益 MDD）、rolling（滾動窗）、episodes（持倉拆解）、
-│  │                      summary_score（綜合評估）、exposure、filter_expression
+│  │                      summary_score（綜合評估）、exposure、filter_expression、filters（欄位條件篩選）
 │  └─ research/           research、research_features、research_scores、trade_features
-├─ frontend/              前端：Streamlit 畫面
-│  ├─ common/             共用元件：ui（主題與 CSS）、table、code_editor、filters（篩選與記憶值）、viewer_cache、weight_editor（評分權重面板）等
-│  ├─ workspace/          回測結果各檢視：總覽、統計、績效圖表、滾動評估、策略驗證、交易明細、持倉拆解、特徵關聯
-│  ├─ research/           欄位研究頁
-│  └─ static/             自訂元件的 HTML／JS（appearance、chart_controls、editor、shell、splitter、table）
-├─ tests/                 check_*.py、test_viewer.py 與 benchmark_progress.py
-└─ launcher/              Windows 啟動器
+├─ frontend/static/editor/vendor/  Ace 編輯器（網站以 /vendor/ace 提供）
+└─ tests/                 check_*.py、test_viewer.py 與 benchmark_progress.py
 ```
 
 ## 開發驗證
 
-從專案根目錄執行下列測試，可檢查資料快照、回測介面、欄位研究與跨頁操作。
+從專案根目錄執行下列測試，可檢查資料快照、回測後端、欄位研究與驗證計算；網站介面的測試為根目錄 `tests/test_gui_*.py`。
 
 ```powershell
 python -m unittest discover -s trader/backtester/tests -p test_viewer.py

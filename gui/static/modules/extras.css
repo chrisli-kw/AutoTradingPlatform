@@ -1,0 +1,78 @@
+/* ② 統計的列動作與交易抽屜、績效圖表的持倉／權益圖、策略版本、執行紀錄 */
+
+/* 統計：列動作 */
+td.st-acts{text-align:right;padding-top:2px;padding-bottom:2px}
+.chip.st-act{min-height:26px;padding:1px 8px;font-size:12px;color:var(--accent);margin-left:4px}
+.chip.st-act:hover{border-color:var(--accent)}
+
+/* 交易抽屜：從右側滑出 */
+.drill{position:fixed;top:0;right:0;bottom:0;z-index:40;width:min(560px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line);box-shadow:-12px 0 32px #0006;transform:translateX(100%);transition:transform .2s ease}
+.drill.open{transform:none}
+.drill-head{display:flex;gap:12px;align-items:flex-start;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.drill-heading{flex:1;min-width:0}
+.drill-crumbs{font-size:12px;color:var(--muted)}
+.drill-title{margin:2px 0 6px;font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.drill-chips{display:flex;flex-wrap:wrap;gap:6px}
+.drill-chips span{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--soft);border:1px solid var(--line);color:var(--muted)}
+.drill-body{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.drill-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+.drill-metrics span{display:flex;flex-direction:column;padding:6px 10px;border-radius:8px;background:var(--soft)}
+.drill-metrics small{font-size:11px;color:var(--muted)}
+.drill-metrics b{font-size:16px;font-variant-numeric:tabular-nums}
+.drill-cap{margin:0;font-size:12px;color:var(--muted)}
+.drill-cap.info{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink)}
+.drill-chart{min-height:0}
+.drill-table{flex:0 1 auto;max-height:none;border:1px solid var(--line);border-radius:8px}
+.drill-table thead th{position:sticky;top:0;background:var(--surface)}
+.drill-foot{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
+a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:var(--ink)}
+@media(prefers-reduced-motion:reduce){.drill{transition:none}}
+
+/* 績效圖表：持倉與權益 */
+.ex-msg:empty,.ex-tools:empty,.ex-extra:empty{display:none}
+.ex-note{margin:0 0 6px;padding:7px 10px;border-radius:8px;font-size:12px;background:var(--soft)}
+.ex-note.warning{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--ink)}
+.ex-note.info{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.ex-note.caption{background:none;padding:0;color:var(--muted)}
+.ex-tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:6px}
+.ex-field{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.ex-field input{padding:4px 8px;min-height:30px;width:130px;font-variant-numeric:tabular-nums}
+.ex-costs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 14px;width:100%}
+.ex-costs .ex-field{justify-content:space-between}
+.ex-scope .chip,.ex-gran .chip{min-height:28px;padding:2px 9px;font-size:13px}
+.ex-qty{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.ex-qty input[type=range]{width:160px;accent-color:var(--accent);background:none;border:0}
+.ex-qty .ex-step{width:28px;height:28px;font-size:15px}
+.ex-qty .ex-entry{width:64px;padding:3px 8px;min-height:28px}
+.ex-legend{margin-top:4px}
+.ex-leg{display:inline-flex;align-items:center;border:0;background:none;padding:2px 4px;cursor:pointer;color:var(--muted);font-size:12px;border-radius:6px}
+.ex-leg[aria-pressed=false]{opacity:.45;text-decoration:line-through}
+.ex-leg:focus-visible{outline:2px solid var(--accent)}
+.ex-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.ex-dates{margin-top:6px}
+.ex-dates summary{cursor:pointer;font-size:13px;font-weight:600}
+.ex-dates .scroll{max-height:240px}
+.ex-totals td,.ex-totals th{padding:4px 6px}
+.ex-download{margin-top:8px}
+.pf-body svg .ex-band{fill:transparent}
+.pf-body svg .ex-band.on{fill:color-mix(in srgb,var(--ink) 7%,transparent)}
+
+/* 本次策略版本與 Benchmark 差異 */
+.sv{border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.sv>summary{cursor:pointer;font-weight:600;font-size:13px}
+.sv-body{display:grid;gap:8px;margin-top:8px}
+.sv-body p{overflow-wrap:anywhere}
+.sv-json summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.sv-json pre,.sv-diff{margin:4px 0 0;max-height:320px;overflow:auto;background:var(--soft);border-radius:8px;padding:8px 10px;font:12px/1.55 ui-monospace,Consolas,monospace;white-space:pre}
+.sv-diff .p{color:var(--down)}.sv-diff .m{color:var(--up)}.sv-diff .a{color:var(--accent)}.sv-diff .h{color:var(--muted)}
+.sv-acts{display:flex;flex-wrap:wrap;gap:8px}
+
+/* 執行紀錄與分段耗時 */
+#wsDiag{display:grid;gap:6px}
+.dg summary{cursor:pointer;font-size:13px;font-weight:600}
+.dg-log{height:auto;max-height:260px;margin-top:6px}
+.dg-table{margin-top:6px;max-width:460px}
+.dg-table td{padding:4px 6px}
+/* 回測失敗：執行紀錄以紅色標示 */
+.dg.dg-error summary,.dg-error-text{color:var(--up)}
+.dg.dg-error .dg-log{color:var(--up);border-color:color-mix(in srgb,var(--up) 55%,var(--line))}

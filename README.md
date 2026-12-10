@@ -10,6 +10,12 @@ AutoTradingPlatform is a *trading framework* built on top of the [Shioaji API](h
 
 When using AutoTradingPlatform, users can execute trades with multiple strategies on a single account, or even on multiple accounts. The platform also supports multi-frequency intraday monitoring, runtime strategy controls such as updating `max_qty`, and position synchronization between broker-side positions and local monitoring records.
 
+A local web app ([GUI](#0-gui-web-app)) runs the traders, shows live monitoring, and hosts backtesting and data analysis:
+
+![Live monitor (demo data)](./docs/images/gui_live_monitor.png)
+
+*Live monitor with demo data: the account, balances, fills and strategy name are fake; prices are market data.*
+
 
 - [AutoTradingPlatform](#autotradingplatform)
   - [What AutoTradingPlatform is capable of?](#what-autotradingplatform-is-capable-of)
@@ -29,7 +35,7 @@ When using AutoTradingPlatform, users can execute trades with multiple strategie
     - [Step 2: Create user settings (user env settings)](#step-2-create-user-settings-user-env-settings)
     - [Step 3: Create strategy scripts](#step-3-create-strategy-scripts)
   - [Execute Commands](#execute-commands)
-      - [0. GUI control panel](#0-gui-control-panel)
+      - [0. GUI web app](#0-gui-web-app)
       - [1. Auto trader](#1-auto-trader)
       - [2. Stock selection](#2-stock-selection)
   - [Releases and Contributing](#releases-and-contributing)
@@ -93,8 +99,8 @@ pip install -r requirements.txt
     |-- selections                   (selected stocks)  
     |-- stock_pool                   (stores watchlist, order list files for AutoTradingPlatform)  
     |-- ticks                        (futures tick data from TAIFEX)
-  |-- archives                       (legacy tools kept for reference)
-  |-- gui.py                         (local GUI control panel and dashboard)
+  |-- archives                       (legacy create_env Flask page kept for reference)
+  |-- gui                            (local web app: live monitor, backtest & data analysis, user settings)
   |-- tasker.py                      (AutoTradingPlatform task execution file)
   ...
 ```
@@ -146,13 +152,13 @@ SCALES = 1T, 5T, 15T, 30T, 60T, 1D
 ```
 
 #### Step 2: Create user settings (user env settings)
-It is necessary to create user settings for each trading account before starting the auto trader. Start the local GUI:
+It is necessary to create user settings for each trading account before starting the auto trader. Start the local web app (see [GUI](#0-gui-web-app)):
 
 ```bash
-streamlit run gui.py
+python -m gui
 ```
 
-Then open the Streamlit URL shown in the terminal, usually http://localhost:8501, and go to the `使用者專區` tab. You can add, edit, or delete account settings there. The settings will be saved to the `user_settings` database table.
+Then go to `使用者專區` in the left menu. You can add, edit, or delete account settings there; they are saved to the `user_settings` database table. Key fields only show whether they are set: leave them blank to keep the stored value.
 
 The old `python run.py -TASK create_env` Flask setup page has been archived under `archives/legacy_create_env_app`. Use the GUI `使用者專區` for new account setup and maintenance.
 
@@ -185,22 +191,41 @@ During backtesting, `scale` is the main loop frequency and `kbarScales` determin
 ## Execute Commands
 Open a terminal and execute the following task command type:
 
-#### 0. GUI control panel
-Start the local GUI dashboard and control panel:
+#### 0. GUI web app
+> **Recommended on Windows: use the launcher `gui/launcher/GuiLauncher.exe` for both backtesting and live trading.**
 
-```bash
-streamlit run gui.py
+Double-click `gui/launcher/GuiLauncher.exe` (it is committed with the project). It starts the local web app at http://127.0.0.1:8501, shows a tray icon, and opens the browser; if a page of the web app is already open, it does not open another tab, because the open page reconnects by itself.
+
+- **Live trading**: on **盤中即時監控 › 即時監控**, pick the account and press start. The page's stop button stops only that account's trader; the web app keeps running. The trader runs as its own process, so stopping the web app does not stop it; open the launcher again to reconnect to the running trader.
+- **Backtesting & analysis**: the pages under **回測 & 資料分析**.
+- **Stopping**: the stop button on the live monitor stops only that account's trader. Every other way of closing affects only the platform and never stops a trader:
+  - closing every page, or **停止服務** in the launcher (window button or tray-icon menu), stops the web app and its backtest worker; the launcher stays in the tray and **開啟網站** starts the web app again;
+  - **退出程式** stops the whole platform service (web app and launcher);
+  - the launcher window's X only hides it to the tray.
+
+The launcher finds the project from its own location, so it keeps working after the project is cloned or moved. It uses the Python recorded at build time, or `python.exe` on `PATH` if that one is missing. Rebuild it after changing the launcher source (`gui/launcher/GuiLauncher.cs`) or to record another Python:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File gui/launcher/Build-GuiLauncher.ps1
 ```
 
-The GUI supports per-account trader startup, pause/resume/stop commands, status monitoring, recent log display, current position display, runtime `max_qty` updates, and `UserSettings` maintenance.
-
-If you need to bind the server explicitly, for example on Windows local use:
+Without the launcher (any OS), start the web app from a terminal:
 
 ```bash
-streamlit run gui.py --server.address 127.0.0.1 --server.port 8501
+python -m gui                 # options: --port 8501 --no-browser --keep-alive
 ```
 
-To stop the GUI, go back to the terminal running Streamlit and press `Ctrl+C`. If the GUI was started in the background, stop the Streamlit process from Task Manager, or terminate the corresponding Python/Streamlit PID.
+The live monitor is shown in the [screenshot at the top](#autotradingplatform). The header is the same on every page: quotes of the monitored targets and indexes, the trading-account dropdown, the trader status (監控中 / 已停止 …), layout settings (zoom, density, colors) and the dark/light switch. The left menu has three groups (collapsible; every selection is remembered in `runtime/gui/preferences.json`):
+
+- **盤中即時監控**: start/pause/resume/stop the trader; account equity, margin and balance; today's P&L (FILTER_OUT targets excluded); positions with stop-profit/stop-loss distance, today's fills, strategy version (hot reload) and the trading log.
+  - K-bar chart of the strategy-monitored targets and the indexes (001, 101): 1/5/15/60-minute bars with 35 days of history, fill markers, average-cost, stop-profit/stop-loss and previous-close lines, an optional line mode and "keep latest bar in view".
+  - Overlays: the strategy's feature columns for the selected frequency (history included), and technical indicators computed in the browser from the bars on the chart (SMA, EMA, Bollinger, VWAP, RSI, MACD, KD, ATR).
+- **回測 & 資料分析**: the three backtester pages (資料研究 & 分析、策略編輯 & 測試、回測結果分析), served by the web app itself on top of the `trader/backtester` backend (see its [README](./trader/backtester/README.md)). The short/long switch selects which backtest history is shown; the strategy editor can open as a large window (Ctrl+E) with save / run / data actions and the latest performance in its title bar.
+- **設定 › 使用者專區**: `UserSettings` maintenance and `策略 max_qty`. API keys and other secrets are read from the database each time and never written to the preference files.
+
+Live data comes from files the trader writes under `runtime/<account>/` (status, account, kbars, events); the web app never calls the broker API. The broker account is queried once at trader startup, and the balance again with the existing 10-minute connection check.
+
+Closing every page stops the web app and its backtest worker after about 15 seconds (`--keep-alive` turns this off). A running trader is a separate process and keeps running; start the web app again to reconnect to it.
 
 #### 1. Auto trader  
 parameter ACCT: account_name defined by users

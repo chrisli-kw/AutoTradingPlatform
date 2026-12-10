@@ -124,8 +124,10 @@ class NotifyConfig:
 
 class StrategyNameList:
     if os.path.exists('./trader/scripts/StrategySet'):
+        # 底線開頭的檔案 (例如 __init__.py、回測平台測試用的暫存副本) 不是策略，不載入
         All = [
-            s.split('.py')[0] for s in os.listdir('./trader/scripts/StrategySet') if '.py' in s]
+            s[:-3] for s in os.listdir('./trader/scripts/StrategySet')
+            if s.endswith('.py') and not s.startswith('_')]
     else:
         All = []
     Long = []

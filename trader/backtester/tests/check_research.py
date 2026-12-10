@@ -3,7 +3,6 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 import module_paths  # noqa: E402,F401  flat module names over the grouped folders
-import json
 import sys
 from pathlib import Path
 import unittest
@@ -17,18 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from research import (research_frame, entry_samples, selection_mask, describe, density,
                       forward_samples, quantile_report, time_stability, lag_relationship,
                       excursions, walk_forward, conditional_returns)
-from research_ui import compute, TOOLS
 from research_features import (calculate_features, calculate_python_features, feature_program,
                                python_features, strategy_feature_preview)
-
-
-def apply_formula(page, value):
-    component = next(element for element in page.get('component_instance')
-                     if json.loads(element.proto.json_args).get('formula') is True)
-    revision = json.loads(component.proto.json_args)['revision']
-    states = page._tree.get_widget_states()
-    states.widgets.add(id=component.proto.id, json_value=json.dumps(dict(revision=revision, value=value)))
-    page._run(states)
 
 
 class ResearchTests(unittest.TestCase):
@@ -127,19 +116,6 @@ class ResearchTests(unittest.TestCase):
         pd.testing.assert_series_equal(report[columns].iloc[0], altered[columns].iloc[0])
         self.assertTrue(costs['平均淨報酬_pct'].diff().dropna().le(0).all())
 
-    def test_all_tools_compute_without_mutating_inputs_or_empty_failures(self):
-        expected = self.bars.copy(deep=True)
-        for tool in TOOLS:
-            with self.subTest(tool=tool):
-                output = compute(self.bars, self.records, self.records.iloc[:1], self.config(tool))
-                self.assertTrue(output['tables'])
-                self.assertTrue(output['figures'])
-                for title, chart in output['figures']:
-                    chart.to_json()  # Validate Plotly specs, including box/heatmap.
-        pd.testing.assert_frame_equal(self.bars, expected)
-        config = self.config(TOOLS[0]); config['start'] = '2030-01-01'; config['end'] = '2030-01-02'
-        self.assertEqual(compute(self.bars, self.records, None, config)['quality']['有效'], 0)
-
     def test_combined_conditions_count_forward_bars_before_filtering(self):
         bars = self.bars.copy()
         bars['tag'] = np.where(np.arange(len(bars)) % 10 == 0, 'signal', 'other')
@@ -188,29 +164,6 @@ class ResearchTests(unittest.TestCase):
         matched = apply_filters(data, [dict(expression='not (5 / x > 3) or tag == "A"')])
         self.assertEqual(matched.index.tolist(), [0, 1])
 
-    def test_formula_only_pauses_and_restores_dropdown_conditions(self):
-        from streamlit.testing.v1 import AppTest
-        code = r'''
-import pandas as pd
-import streamlit as st
-from filter_ui import render_filters, seed_filters
-if not st.session_state.get('fixture'):
-    seed_filters('formula-toggle', [dict(field='ATR', op='\u5c0f\u65bc', value='5')])
-    st.session_state['fixture'] = True
-filtered, _ = render_filters(pd.DataFrame({'ATR': [3, 8, 12]}), 'formula-toggle', allow_formula=True)
-st.session_state['matched'] = filtered.ATR.tolist()
-'''
-        page = AppTest.from_string(code).run()
-        apply_formula(page, 'ATR > 6')
-        self.assertEqual(page.session_state['matched'], [])
-        page.toggle[0].set_value(False).run()
-        self.assertFalse(page.selectbox)
-        self.assertFalse(page.radio)
-        self.assertEqual(page.session_state['matched'], [8, 12])
-        page.toggle[0].set_value(True).run()
-        self.assertEqual(page.text_input[0].value, '5')
-        self.assertEqual(page.session_state['matched'], [])
-
     def test_monthly_stats_and_positive_lag_are_exact(self):
         bars = pd.DataFrame({'Time': pd.to_datetime(['2025-12-31', '2026-01-01', '2026-01-02']),
                              'x': [1., 2., 9.], 'y': [0., 1., 2.]})
@@ -220,95 +173,6 @@ st.session_state['matched'] = filtered.ATR.tolist()
         lag = lag_relationship(self.bars, 'other', 'other', np.ones(len(self.bars), dtype=bool), [0, 5])
         np.testing.assert_allclose(lag.Spearman, [1., 1.])
         self.assertEqual(lag['樣本數'].tolist(), [600, 595])
-
-    def test_large_combination_details_preview_and_export_are_bounded(self):
-        import json
-        from streamlit.testing.v1 import AppTest
-        code = '''
-import hashlib, numpy as np, pandas as pd, streamlit as st
-from research_ui import render_research, TOOLS
-key=hashlib.sha256(b'KBars_short:1T:TX').hexdigest()[:12]
-st.session_state.setdefault('study-tool-'+key,TOOLS[-1])
-times=pd.date_range('2026-01-01',periods=7000,freq='min')
-bars=pd.DataFrame({'Time':times,'close':100+np.arange(7000)*.01,'ATR':np.arange(7000,dtype=float)})
-render_research(bars,['ATR'],{'created_at':'large-fixture','Records':pd.DataFrame()},None,'KBars_short','1T','TX')
-'''
-        page = AppTest.from_string(code).run(timeout=20)
-        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-        self.assertFalse(page.exception)
-        details = page.session_state['_research_result'][1]['tables'][1][1]
-        self.assertGreater(len(details), 20000)
-        payloads = [json.loads(e.proto.json_args) for e in page.get('component_instance')]
-        tables = [json.loads(item['payload']) for item in payloads if 'payload' in item]
-        self.assertEqual(max(len(table['data']) for table in tables), 1000)
-        self.assertNotIn('_research_table_csv', page.session_state.filtered_state)
-        next(w for w in page.button if w.label == '產生完整 符合條件的前瞻樣本 CSV').click().run(timeout=20)
-        self.assertFalse(page.exception)
-        self.assertEqual(page.session_state['_research_table_csv'][2].count(b'\n'), len(details)+1)
-
-    def test_research_streamlit_tools_render_and_apply(self):
-        from streamlit.testing.v1 import AppTest
-        code = '''
-import pandas as pd, numpy as np, streamlit as st
-from research_ui import render_research
-times=pd.date_range('2026-01-01 09:00',periods=300,freq='min')
-bars=pd.DataFrame({'Time':times,'tTime':times+pd.Timedelta(minutes=1),
-    'close':100+np.arange(300)*.1,'high':102+np.arange(300)*.1,
-    'low':98+np.arange(300)*.1,'ATR':10+np.sin(np.arange(300)/10),'other':np.arange(300),
-    'diff_atr30':np.sin(np.arange(300)/10)})
-records=pd.DataFrame({'open_Time':times[[3,50,100]],'close_Time':times[[15,65,120]],
-    'entry_price':[100.]*3,'profit':[1.,-1.,0.],'trade_type':['long']*3})
-render_research(bars,['close','high','low','ATR','other','diff_atr30'],{'created_at':'fixture','Records':records},None,'KBars_short','1T','TX',
-                lambda names, program, scale: st.caption('Preview: '+', '.join(names)))
-'''
-        page = AppTest.from_string(code).run(timeout=20)
-        self.assertFalse(page.exception)
-        self.assertEqual(next(w for w in page.radio if w.label == '資料處理方式').value, '直接分析原始欄位')
-        self.assertTrue(next(w for w in page.button if w.label == '加入交易策略').proto.disabled)
-        for tool in TOOLS[1:]:
-            next(w for w in page.selectbox if w.label == '分析工具').set_value(tool).run()
-            self.assertFalse(page.exception, tool)
-            if tool == TOOLS[-1]:
-                apply_formula(page, 'atr < other and Close > 100')
-            next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-            self.assertFalse(page.exception, tool)
-            self.assertFalse(page.error, tool)
-        helpers = '''def rolling_zscore(df: pd.DataFrame, target_col):
-    values = df[target_col]
-    history = values.shift().rolling(10)
-    return (values - history.mean()) / history.std()
-'''
-        next(w for w in page.text_area if w.label == '自訂共用函數（Python）').set_value(helpers).run()
-        assignment = "df['z_diff_atr30'] = rolling_zscore(df, 'diff_atr30')"
-        next(w for w in page.text_area if w.label == '特徵指定式（Python）').set_value(assignment).run()
-        self.assertEqual(next(w for w in page.selectbox if w.label == '研究欄位').value, 'z_diff_atr30')
-        next(w for w in page.selectbox if w.label == '分析工具').set_value(TOOLS[0]).run()
-        next(w for w in page.radio if w.label == '分析樣本').set_value('只分析研究欄位').run()
-        self.assertTrue(next(w for w in page.button if w.label == '加入交易策略').proto.disabled)
-        self.assertNotIn('_research_python_values', page.session_state)
-        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-        export = next(w for w in page.button if w.label == '加入交易策略')
-        self.assertFalse(export.proto.disabled)
-        export.click().run(timeout=20)
-        self.assertTrue(any(item.value == 'Preview: z_diff_atr30' for item in page.caption))
-        next(w for w in page.button if w.label == '關閉預覽').click().run()
-        self.assertFalse(any(item.value == 'Preview: z_diff_atr30' for item in page.caption))
-        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-        self.assertFalse(page.exception)
-        self.assertFalse(page.error)
-        _, result = page.session_state['_research_result']
-        self.assertEqual(result['timeline'].data[0].name, 'z_diff_atr30')
-        expected = pd.Series(np.sin(np.arange(300)/10))
-        history = expected.shift().rolling(10)
-        expected = (expected-history.mean())/history.std()
-        np.testing.assert_allclose(result['timeline'].data[0].y, expected, equal_nan=True)
-        next(w for w in page.radio if w.label == '分析樣本').set_value('加上條件篩選').run()
-        apply_formula(page, 'z_diff_atr30 > 0')
-        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-        self.assertEqual(page.session_state['_research_result'][1]['quality']['有效'], expected.gt(0).sum())
-        next(w for w in page.selectbox if w.label == '研究欄位').set_value('ATR').run()
-        next(w for w in page.button if w.label == '套用區間並分析').click().run(timeout=20)
-        self.assertEqual(page.session_state['_research_result'][1]['timeline'].data[0].name, 'ATR')
 
     def test_export_preserves_python_source_and_matches_research(self):
         from workspace import STRATEGY_CLASSES, read_workspace, save_workspace
@@ -439,98 +303,6 @@ render_research(bars,['close','high','low','ATR','other','diff_atr30'],{'created
         result = config.add_features(self.bars.copy())
         np.testing.assert_allclose(result['first'], result.ATR * 3)
         np.testing.assert_allclose(result['second'], result.ATR * 3 + 1)
-
-    def test_conditions_also_filter_distribution(self):
-        bars = research_frame(self.bars, ['ATR', 'other'])
-        config = self.config(TOOLS[0])
-        config['conditions'] = [{'expression': 'max(ATR * 2, sqrt(other)) < 22 and log(ATR) > 2'}]
-        result = compute(bars, self.records, pd.DataFrame(), config)
-        expected = (np.maximum(bars.ATR*2, np.sqrt(bars.other)).lt(22) & np.log(bars.ATR).gt(2)).sum()
-        self.assertEqual(result['quality']['有效'], expected)
-
-    def test_batch_reuses_forward_data_and_radar_explains_scores(self):
-        from research_ui import compute_batch
-        from research_results import radar_figure
-        from research_scores import DEFAULT_WEIGHTS, aggregate_scores
-
-        bars = research_frame(self.bars, ['ATR', 'other', 'high', 'low'])
-        config = self.config(TOOLS[0])
-        config.update(horizons=[5, 20], horizon=20, score_minimum=5, score_reference=.2,
-                      conditions=[{'expression': 'ATR > 10'}], match='AND')
-        with patch('research_ui.forward_samples', wraps=forward_samples) as forward:
-            with patch('research_ui.matching_mask', wraps=__import__('research_ui').matching_mask) as mask:
-                results, scores, _, _ = compute_batch(bars, pd.DataFrame(), pd.DataFrame(), config)
-        self.assertEqual([call.args[2] for call in forward.call_args_list], [5, 20])
-        self.assertEqual(mask.call_count, 1)
-        self.assertEqual(len(results), 8)
-        self.assertIsNotNone(scores[0]['value'])
-        self.assertIsNone(scores[2]['value'])
-        self.assertIsNone(scores[5]['value'])
-        value, coverage, normalized = aggregate_scores(scores, DEFAULT_WEIGHTS)
-        self.assertIsNotNone(value)
-        self.assertLessEqual(coverage, 80.)
-        np.testing.assert_allclose(normalized, DEFAULT_WEIGHTS)
-        self.assertEqual(aggregate_scores(scores, [1, 0, 0, 0, 0, 0, 0, 0])[:2], (scores[0]['value'], 100.))
-        figure = radar_figure(scores, 'light')
-        self.assertIn('N/A', figure.data[-1].customdata[2])
-        self.assertIn(scores[0]['evidence'], figure.data[-1].customdata[0])
-
-    def test_radar_crosses_missing_axes_with_dashed_lines_and_no_filled_area(self):
-        from research_results import radar_figure
-
-        scores = [dict(value=70, evidence='fixture', parts=()) for _ in range(8)]
-        complete = radar_figure(scores, 'light')
-        self.assertEqual(complete.data[4].fill, 'toself')
-        scores[1]['value'] = None
-        scores[6]['value'] = None
-        partial = radar_figure(scores, 'light')
-        self.assertEqual(partial.data[4].fill, 'none')
-        bridge = next(trace for trace in partial.data if trace.line.dash == 'dash')
-        self.assertEqual(sum(x is None for x in bridge.x), 2)
-        self.assertIn('N/A', partial.data[-1].text[1])
-        self.assertIn('fixture', partial.data[-1].customdata[6])
-        for score in scores[2:]:
-            score['value'] = None
-        single = radar_figure(scores, 'light')
-        self.assertFalse(any(trace.line.dash == 'dash' for trace in single.data))
-        self.assertEqual(np.count_nonzero(np.isfinite(single.data[4].x[:-1])), 1)
-
-    def test_score_weights_update_and_save_without_recalculating_scores(self):
-        from streamlit.testing.v1 import AppTest
-
-        fixture = """
-import streamlit as st
-from research_results import render_aggregate
-scores = [{'value': 50 + i*5, 'evidence': 'fixture', 'parts': ()} for i in range(8)]
-scores[2] = {'value': None, 'evidence': 'No trade records', 'parts': ()}
-with st.columns([39, 61])[1]:
-    render_aggregate(scores, 'oled')
-"""
-        page = AppTest.from_string(fixture).run()
-        self.assertFalse(page.exception)
-        initial = page.metric[0].value
-        self.assertEqual(page.metric[1].value, '90.0%')
-        self.assertEqual(len(page.get('plotly_chart')), 1)
-        next(widget for widget in page.number_input if widget.label == '樣本外驗證').set_value(50.).run()
-        changed = page.metric[0].value
-        self.assertNotEqual(initial, changed)
-        self.assertEqual(sum(round(widget.value*100) for widget in page.number_input), 10_000)
-        self.assertEqual(next(widget for widget in page.number_input if widget.label == '分位報酬').value, 10.)
-        slider = next(widget for widget in page.slider if widget.label == '樣本外驗證權重滑桿')
-        self.assertEqual(slider.value, 50.)
-        slider.set_value(62.5).run()
-        self.assertEqual(next(widget for widget in page.number_input if widget.label == '樣本外驗證').value, 62.5)
-        next(widget for widget in page.button if widget.key and widget.key.endswith(':more:6')).click().run()
-        self.assertEqual(next(widget for widget in page.slider if widget.label == '樣本外驗證權重滑桿').value, 63.5)
-        next(widget for widget in page.button if widget.key and widget.key.endswith(':less:6')).click().run()
-        self.assertEqual(next(widget for widget in page.number_input if widget.label == '樣本外驗證').value, 62.5)
-        self.assertEqual(sum(round(widget.value*100) for widget in page.number_input), 10_000)
-        changed = page.metric[0].value
-        next(widget for widget in page.button if widget.label == '儲存權重').click().run()
-        reopened = AppTest.from_string(fixture).run()
-        self.assertEqual(reopened.metric[0].value, changed)
-        next(widget for widget in reopened.button if widget.label == '恢復預設').click().run()
-        self.assertEqual(reopened.metric[0].value, initial)
 
     def test_balance_weights_preserves_requested_value_and_exact_total(self):
         from research_scores import DEFAULT_WEIGHTS, balance_weights

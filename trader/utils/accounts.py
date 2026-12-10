@@ -534,6 +534,9 @@ class AccountHandler(AccountInfo):
 
         # Futures
         self.ProfitAccCount = 0  # 權益總值
+        # 啟動時查到的帳戶資料，給盤中監控網頁顯示 (不另外查詢)
+        self.account_balance = None
+        self.margin_info = None
 
     def _set_trade_risks(self):
         '''設定交易風險值: 可交割金額、總市值'''
@@ -571,6 +574,8 @@ class AccountHandler(AccountInfo):
             margin = self.get_account_margin()
             desposal_margin = margin.available_margin
             self.ProfitAccCount = margin.equity  # 權益總值
+            self.account_balance = account_balance
+            self.margin_info = margin
 
         TradeData.Account.DesposalMargin = min(
             account_balance+desposal_margin, self.env.MARGIN_AMOUNT)

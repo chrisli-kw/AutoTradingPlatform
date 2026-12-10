@@ -35,6 +35,7 @@ from .utils.bot import TelegramBot
 from .utils import runtime
 from .utils.connection import ConnectionGuard
 from .utils.strategy_reload import StrategyReloader
+from .utils.live_publish import LivePublisher
 
 
 ssl._create_default_https_context = ssl._create_unverified_context
@@ -46,6 +47,8 @@ class StrategyExecutor(AccountHandler, Subscriber):
         AccountHandler.__init__(self, account_name)
         Subscriber.__init__(self)
         StrategyList.init_config(account_name)
+        # 盤中監控網頁讀取的 runtime 資料
+        self.live = LivePublisher(account_name)
         # 記住剛載入的策略版本；監控開始後才啟動背景偵測
         self.reloader = StrategyReloader(
             account_name, self, self.lock,
@@ -144,7 +147,11 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
         elif stat == sj.OrderState.StockDeal:
             self._safe_notify(self.notifier.post_tftDeal, stat, msg)
+            position = self.live.position_of(msg.get('code', ''))
             self.Order.StockDeal(msg)
+            self.live.record_deal(
+                msg.get('code', ''), msg.get('action', ''), msg.get('price'),
+                msg.get('quantity'), msg.get('ts'), position=position)
 
         elif stat == sj.OrderState.FuturesOrder:
             self._safe_notify(self.notifier.post_fOrder, stat, msg)
@@ -152,7 +159,15 @@ class StrategyExecutor(AccountHandler, Subscriber):
 
         elif stat == sj.OrderState.FuturesDeal:
             self._safe_notify(self.notifier.post_fDeal, stat, msg)
+            try:
+                symbol = CallbackHandler.fut_deal_symbol(msg)
+            except Exception:
+                symbol = msg.get('code', '')
+            position = self.live.position_of(symbol)
             self.Order.FuturesDeal(msg)
+            self.live.record_deal(
+                symbol, msg.get('action', ''), msg.get('price'),
+                msg.get('quantity'), msg.get('ts'), position=position)
 
     def init_account(self):
         # 登入
@@ -883,6 +898,7 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 strategies=list(StrategyList.Config.keys()),
                 monitor_targets=list(TradeData.Securities.Monitor.keys()),
                 pid=os.getpid(),
+                **self.live.status_extra(self),
             )
         except Exception:
             logging.exception('Update runtime status failed:')
@@ -1006,12 +1022,21 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 text += f"\n【庫存部位】{target}: {info.get('action', '')} - {info.get('quantity', 0)}"
         self.notifier.send.post(text)
 
+        self.live.publish_account(
+            balance=self.account_balance,
+            margin=self.margin_info,
+            usage=usage,
+            simulate=TradeData.Account.Simulate,
+        )
+        self.live.publish_kbars(force=True)
+
         def periodic_check():
             # Check if the connection is still alive
             # TODO: delete in the future
             # 斷線恢復中由 ConnectionGuard 負責檢查與通知，這裡不重複
             if now.minute % 10 == 0 and now.second == 30 and self.conn.is_ready():
                 balance = self.balance(mode='debug')
+                self.live.update_balance(balance)
                 if balance == -1:
                     self._log_and_notify(
                         f"【連線異常】{self.env.ACCOUNT_NAME} 無法查詢餘額")
@@ -1045,6 +1070,8 @@ class StrategyExecutor(AccountHandler, Subscriber):
                     if now.minute % freq == 0:
                         self.updateKBars(f'{freq}T')
 
+            self.live.publish_kbars()
+
             # 兩輪監控之間、沒有未回報的委託時，切換背景已準備好的新版策略
             if self.reloader:
                 try:
@@ -1077,6 +1104,11 @@ class StrategyExecutor(AccountHandler, Subscriber):
                         continue
 
                     order_data = self.Order.place_order(order)
+                    self.live.record_order(
+                        order,
+                        TradeDataHandler.getQuotesNow(order.target).get('price'),
+                        simulated=TradeData.Account.Simulate and bool(order_data),
+                    )
                     self.update_position_(order, order_data)
 
         if self.reloader:
