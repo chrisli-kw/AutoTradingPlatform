@@ -119,8 +119,8 @@ function numberField(key,label,helpText){
   return `<label class="bts-field"><span>${esc(label)}${helpText?help(helpText):''}</span>
     <input type="number" data-k="${key}" step="${n.step}"${n.min!==undefined?` min="${n.min}"`:''}${n.max!==undefined?` max="${n.max}"`:''} inputmode="decimal" required></label>`;
 }
-const textField=(key,label,helpText)=>`<label class="bts-field"><span>${esc(label)}${helpText?help(helpText):''}</span>
-  <input type="text" data-k="${key}" spellcheck="false" autocomplete="off"></label>`;
+const textField=(key,label,helpText,date=false)=>`<label class="bts-field"><span>${esc(label)}${helpText?help(helpText):''}</span>
+  <input type="text" data-k="${key}" spellcheck="false" autocomplete="off"${date?' data-date':''}></label>`;
 const range=(id,label,min,max,step,helpText)=>`<div class="bts-range" data-range="${id}">
   <span class="bts-label" id="${id}-label">${esc(label)}${helpText?help(helpText):''}</span>
   <div class="bts-range-row">
@@ -210,8 +210,8 @@ function build(){
       </div></details>
       <details data-x="engine"><summary>回測初始化設定</summary><div class="bts-body">
         ${textField('account_name','回測帳號')}
-        ${textField('start_date','起始日期','YYYY-MM-DD；空白代表不限制。')}
-        ${textField('end_date','結束日期','YYYY-MM-DD，或 today 代表執行當日。')}
+        ${textField('start_date','起始日期','YYYY-MM-DD；空白代表不限制。',true)}
+        ${textField('end_date','結束日期','YYYY-MM-DD，或 today 代表執行當日。',true)}
         ${textField('data_path','回測資料目錄','空白沿用專案 DATA_PATH/train；相對路徑以專案根目錄為基準。')}
       </div></details>
       <p class="bts-cap">資料集與特徵變更需手動初始化。</p>

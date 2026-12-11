@@ -15,6 +15,7 @@ from .config import (
     PATH,
     TODAY_STR,
     ACCOUNTS,
+    holidays,
     TimeEndStock,
     ConvertScales,
     NotifyConfig
@@ -116,10 +117,101 @@ def runSelectStock(**kwargs):
     notifier.post_stock_selection(tb)
 
 
+#  ------------------------------------------------------------ 每日爬蟲補爬框架
+# 1. 啟動時先檢查前一個交易日 (跳過六日與 holidays 國定假日) 是否已下載，沒有就先補下載
+# 2. 再抓當天資料：抓完立刻檢查，失敗就等 10 分鐘重試，最多重試 3 次；仍失敗則拋出例外 (tasker 會推播錯誤)
+CRAWL_RETRY_TIMES = 3
+CRAWL_RETRY_WAIT = 600  # 秒
+
+
+def is_trading_day(date: str):
+    day = pd.to_datetime(date)
+    return day.weekday() < 5 and day not in holidays
+
+
+def previous_trading_day(date: str):
+    return time_tool.last_business_day(date).strftime('%Y-%m-%d')
+
+
+def crawl_with_backfill(name: str, date: str, fetch, downloaded, succeeded=None):
+    '''每日爬蟲的補爬流程
+
+    fetch(date)：下載該日資料，回傳值交給 succeeded 判斷
+    downloaded(date)：該日資料是否已完整下載 (用來決定前一交易日要不要補爬)
+    succeeded(date, result)：這次下載是否成功，預設與 downloaded(date) 相同
+    '''
+    succeeded = succeeded or (lambda day, result: downloaded(day))
+
+    def attempt(day: str):
+        try:
+            return succeeded(day, fetch(day))
+        except Exception:
+            logging.exception(f'【{name}】{day} 下載失敗：')
+            return False
+
+    prev = previous_trading_day(date)
+    if downloaded(prev):
+        logging.info(f'【{name}】前一交易日 {prev} 已下載')
+    elif attempt(prev):
+        logging.info(f'【{name}】已補下載前一交易日 {prev}')
+    else:
+        logging.warning(f'【{name}】前一交易日 {prev} 補下載失敗')
+
+    if not is_trading_day(date):
+        logging.info(f'【{name}】{date} 非交易日，不抓當天資料')
+        return
+
+    for retry in range(CRAWL_RETRY_TIMES + 1):
+        if attempt(date):
+            if retry:
+                logging.info(f'【{name}】{date} 第 {retry} 次重試成功')
+            return
+        if retry < CRAWL_RETRY_TIMES:
+            logging.warning(
+                f'【{name}】{date} 下載失敗，{CRAWL_RETRY_WAIT // 60} 分鐘後重試 ({retry + 1}/{CRAWL_RETRY_TIMES})')
+            time.sleep(CRAWL_RETRY_WAIT)
+    raise RuntimeError(f'【{name}】{date} 重試 {CRAWL_RETRY_TIMES} 次仍下載失敗')
+
+
+def _published_after(filename: str, hour: int, minute: int = 0):
+    '''檔案存在，且「公布日期時間」不早於指定時間 (收盤後的最終版)'''
+    if not os.path.exists(filename):
+        return False
+    try:
+        published = pd.read_csv(filename, dtype=str, usecols=['公布日期時間'], nrows=1).iloc[0, 0]
+        stamp = pd.to_datetime(published, errors='coerce')
+    except Exception:
+        return False
+    return pd.notna(stamp) and (stamp.hour, stamp.minute) >= (hour, minute)
+
+
+def _not_empty(day, df):
+    return isinstance(df, pd.DataFrame) and not df.empty
+
+
 @tasker
-def runCrawlPutCallRatio(**kwargs):
-    df_pcr_new = crawler.FromHTML.PutCallRatio()
-    crawler.FromHTML.export_put_call_ratio(df_pcr_new)
+def runCrawlPutCallRatio(date=TODAY_STR, **kwargs):
+    def stored_dates():
+        if not db.HAS_DB:
+            return None
+        from .utils.database.tables import PutCallRatioList
+        dates = db.query(PutCallRatioList.Date).Date
+        return set(pd.to_datetime(dates).dt.strftime('%Y-%m-%d'))
+
+    def fetch(day):
+        d = day.replace('-', '/')
+        df = crawler.FromHTML.PutCallRatio(d, d)
+        crawler.FromHTML.export_put_call_ratio(df)
+        return df
+
+    def downloaded(day):
+        dates = stored_dates()
+        return True if dates is None else day in dates  # 沒有資料庫就無從檢查，不補爬
+
+    def succeeded(day, df):
+        return isinstance(df, pd.DataFrame) and (df.Date.dt.strftime('%Y-%m-%d') == day).any()
+
+    crawl_with_backfill('Put/Call Ratio', date, fetch, downloaded, succeeded)
 
 
 @tasker
@@ -130,7 +222,12 @@ def runCrawlExDividendList(**kwargs):
 
 @tasker
 def runCrawlFuturesTickData(date=TODAY_STR, **kwargs):
-    crawler.FromHTML.get_FuturesTickData(date)
+    def downloaded(day):
+        y, m, d = day.split('-')
+        return os.path.exists(f'{PATH}/ticks/futures/{y}/Daily_{y}_{m}/Daily_{y}_{m}_{d}.csv')
+
+    crawl_with_backfill(
+        '期貨逐筆成交', date, crawler.FromHTML.get_FuturesTickData, downloaded)
 
     # # 轉換&更新期貨逐筆成交資料
     # df = tdp.convert_daily_tick(date, '1T')
@@ -139,14 +236,28 @@ def runCrawlFuturesTickData(date=TODAY_STR, **kwargs):
 
 @tasker
 def runCrawlDeltaTable(date=TODAY_STR, **kwargs):
-    '''下載期交所每日選擇權 Delta 值到 data/option-delta'''
-    crawler.FromHTML.get_OptionDelta(date)
+    '''下載期交所每日選擇權 Delta 值到 data/option-delta
+
+    前一交易日以收盤後 (14:00 以後公布) 的版本為準，只有盤前版就補下載最終版'''
+    def downloaded(day):
+        y, m, _ = day.split('-')
+        return _published_after(f'{PATH}/option-delta/{y}/{y}{m}/{day}-delta.csv', 14)
+
+    crawl_with_backfill(
+        '選擇權 Delta', date, crawler.FromHTML.get_OptionDelta, downloaded, _not_empty)
 
 
 @tasker
 def runCrawlOptionLiquidity(date=TODAY_STR, **kwargs):
-    '''下載期交所每日選擇權流動性資訊 (含各履約價未平倉量) 到 data/option-liquidity'''
-    crawler.FromHTML.get_OptionLiquidity(date)
+    '''下載期交所每日選擇權流動性資訊 (含各履約價未平倉量) 到 data/option-liquidity
+
+    前一交易日以 16:30 以後公布的最終版為準，只有 14:50 的初版就補下載最終版'''
+    def downloaded(day):
+        y, m, _ = day.split('-')
+        return _published_after(f'{PATH}/option-liquidity/{y}/{y}{m}/{day}-liquidity.csv', 16, 30)
+
+    crawl_with_backfill(
+        '選擇權流動性', date, crawler.FromHTML.get_OptionLiquidity, downloaded, _not_empty)
 
 
 @tasker

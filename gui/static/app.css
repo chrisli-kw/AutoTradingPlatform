@@ -34,7 +34,7 @@ a{color:var(--accent)}
 .app[data-collapsed] #collapse svg{transform:scaleX(-1)}
 .app[data-collapsed] .side-nav a{justify-content:center;padding:8px}
 .content{min-width:0;display:flex;flex-direction:column;min-height:100vh}
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px max(16px,2vw);background:var(--surface);border-bottom:1px solid var(--line);min-height:59px}
+.top{position:sticky;top:0;z-index:15;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px max(16px,2vw);background:var(--surface);border-bottom:1px solid var(--line);min-height:59px}
 .page-title{margin:0;font-size:17px;font-weight:700;white-space:nowrap}
 .right{margin-left:auto;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .menu,.scrim{display:none}
@@ -59,6 +59,24 @@ select:focus-visible,input:focus-visible,.btn:focus-visible,.chip:focus-visible{
 
 /* 頁面 */
 .page{padding:14px max(16px,2vw) 28px;display:grid;gap:14px;max-width:1600px;width:100%;margin:0 auto;align-content:start}
+/* 統一捲動 (桌面)：整個網頁不捲動，頁面填滿頂端列以下的畫面，內容在頁面內捲動；
+   有左右區塊的頁面 (策略編輯、資料研究、回測結果分析) 左右各自捲動 */
+@media(min-width:780px){
+  .app{height:100vh;min-height:0}
+  .content{height:100vh;min-height:0;overflow:hidden}
+  .content>.page{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain}
+  #ws .ws-perf{top:0}
+}
+@media(min-width:1201px){
+  #ws.page{overflow:hidden}
+  .ws-main{grid-template-rows:minmax(0,1fr)}
+  .ws-editor,.ws-analysis{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+  .ws-analysis{scrollbar-gutter:stable}
+  .ws-editor>*,.ws-analysis>*{flex-shrink:0}
+  .ws-analysis>.ws-pane{flex:1 0 auto}
+  /* 編輯器填滿左區塊剩餘高度 (拖曳 ⠿ 的自訂高度優先)；只留編輯器自己的捲軸，左區塊不再另外出現捲軸 */
+  .ws-editor>.editor{flex:1 1 0;min-height:280px}
+}
 /* 即時監控依螢幕解析度填滿：不限寬度，K 棒圖高度隨視窗 */
 #live.page{max-width:none;padding:12px 16px 20px;gap:12px}
 .strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));background:var(--surface);border:1px solid var(--line);border-radius:12px}
@@ -72,6 +90,20 @@ select:focus-visible,input:focus-visible,.btn:focus-visible,.chip:focus-visible{
 .card h2{margin:0;font-size:14px;font-weight:700}
 .head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .head .note{color:var(--muted);font-size:12px}
+/* 日期文字框右側的日曆按鈕 (app.js attachCal) */
+.dp-wrap{position:relative;display:block;min-width:0}
+.dp-wrap>input:not(.dp-native){width:100%;padding-right:34px!important;box-sizing:border-box}
+.dp-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer}
+.dp-btn:hover{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.dp-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.dp-wrap>.dp-native{position:absolute;right:0;bottom:0;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;border:0!important;opacity:0;pointer-events:none}
+/* 更新回測資料集的執行紀錄 */
+.ds-box summary{cursor:pointer;font-size:13px;font-weight:600}
+.ds-box .dg-log{max-height:260px;overflow:auto;margin-top:6px}
+.ds-box.dg-error summary{color:var(--up)}
+/* 長短線開關旁的資料起訖日期 */
+.ws-range{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ws-range:empty{display:none}
 .push{margin-left:auto}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:5px 10px;cursor:pointer;min-height:32px;white-space:nowrap}
@@ -108,6 +140,15 @@ tr.excluded td{color:var(--muted)}
 /* ①③ 只在金額欄加 n (損益、價格、成本、MFE…)，所以這兩頁的 td.n 靠右；標題一律置中 */
 :where(#pg-research,#pg-trades) td.n{text-align:right;font-variant-numeric:tabular-nums}
 .scroll{overflow:auto}
+/* 表格分頁 (app.js tpg*)：超過 25 列才出現，每頁 25／50／100 筆 */
+tr.tpg-off{display:none!important}
+.tpg{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding-top:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tpg .tpg-count{margin-right:auto}
+.tpg .tpg-page{min-width:54px;text-align:center;color:var(--ink)}
+.tpg .btn.small{min-height:28px;padding:0 9px;font-size:12px}
+.tpg .btn:disabled{opacity:.45;cursor:default}
+.tpg label{display:inline-flex;align-items:center;gap:4px;margin-left:6px}
+.tpg select{font-size:12px;padding:2px 6px;min-height:28px;border-radius:7px}
 .fills{max-height:max(320px,calc(100vh - 760px))}
 .row3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr) minmax(0,1.5fr);gap:14px}
 .btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -134,16 +175,19 @@ form input,form select{font-size:15px;padding:8px 10px;min-height:40px}
 .set{color:var(--down)}.unset{color:var(--muted)}
 
 /* ② 策略編輯 & 測試 */
-#ws.page{max-width:none;padding:12px 16px 16px;gap:12px;grid-template-rows:auto minmax(0,1fr);min-height:calc(100vh - 59px)}
-.ws-head{gap:8px;padding:10px 14px}
-.ws-hist{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.ws-hist .acct select{min-width:min(420px,60vw);font-size:14px}
-.ws-acts{display:flex;gap:6px}
+#ws.page{max-width:none;padding:12px 16px 16px;gap:12px;grid-template-rows:auto minmax(0,1fr)}
+/* 績效資訊在回測紀錄列上方，捲動時固定在頂端列下方 */
+.ws-perf{position:sticky;top:calc(var(--top-h,59px) / var(--bt-zoom,1));z-index:12;padding:8px 14px;box-shadow:0 6px 12px -10px rgba(0,0,0,.5)}
+.ws-perf .metrics{border-top:0;padding-top:0}
+/* 回測總損益兼回測紀錄選單的開關 */
+.metric[data-rec]{cursor:pointer;border-radius:8px}
+.metric[data-rec]:hover,.metric[data-rec][aria-expanded=true]{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.metric[data-rec]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.metric[data-rec] small::after{content:" ▾";color:var(--muted)}
+#ws .ace_editor{isolation:isolate}  /* Ace 內部圖層 (z-index 4～6) 不跟固定的績效列搶上層 */
 .icon-btn:disabled{opacity:.4;cursor:not-allowed}
 .icon-btn.danger{color:var(--up)}
 .icon-btn.armed{background:var(--up);border-color:var(--up);color:#fff}
-#wsMark[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
-#wsMark[aria-pressed=true] svg{fill:currentColor}
 .seg{display:inline-flex;gap:4px}
 /* 分隔線用左側陰影，換行後最左欄的陰影落在裁切範圍外 */
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));row-gap:6px;border-top:1px solid var(--line);padding-top:8px;overflow:hidden;margin-left:-12px}
@@ -188,14 +232,12 @@ form input,form select{font-size:15px;padding:8px 10px;min-height:40px}
 .ov-chart{min-height:max(300px,calc(100vh - 560px))}
 .ov-tables{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:14px}
 .ov-tables h3{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--muted)}
-.ov-tables .scroll{max-height:240px}
 .ov-tables td:nth-child(2){overflow:hidden;text-overflow:ellipsis;max-width:260px}
 @media(max-width:1200px){.ws-main{grid-template-columns:minmax(0,1fr)}.editor{min-height:420px}.ov-chart{min-height:320px}}
-@media(max-width:600px){.ov-tables{grid-template-columns:minmax(0,1fr)}.ws-hist .acct select{min-width:0;width:100%}}
+@media(max-width:600px){.ov-tables{grid-template-columns:minmax(0,1fr)}}
 
 /* 統計 */
 .btn.small{min-height:30px;padding:0 10px;font-size:13px}
-.st-table{max-height:340px}
 .st-table td{padding:5px 6px}
 tr.pick{cursor:pointer}
 tr.pick:hover td{background:var(--soft)}
@@ -225,6 +267,13 @@ select.mini{padding:4px 8px;font-size:13px;min-height:30px}
 .legend .sw{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
 .legend .sw.dash{background:repeating-linear-gradient(90deg,var(--c) 0 4px,transparent 4px 7px)}
 .tip{position:fixed;z-index:60;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 6px 18px #0005;font-variant-numeric:tabular-nums}
+/* 即時 K 線圖：滑鼠指向的 K 棒 (時間、OHLC、特徵與指標值) */
+.bar-tip{min-width:180px}
+.bar-tip strong{display:block;margin-bottom:4px}
+.bar-tip-row{display:flex;justify-content:space-between;gap:16px;line-height:1.55}
+.bar-tip-row span{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.bar-tip-row i{width:8px;height:8px;border-radius:2px;flex:none}
+.bar-tip hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 @media(max-width:700px){.pf-pair{grid-template-columns:minmax(0,1fr)}}
 
 /* K 棒特徵疊圖 */

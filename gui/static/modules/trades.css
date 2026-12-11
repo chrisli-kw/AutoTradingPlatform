@@ -1,22 +1,34 @@
 /* ③ 回測結果分析 */
-#pg-trades.page{max-width:none;padding:12px 16px 16px;gap:10px}
-.tr-recbar{gap:8px;padding:10px 14px}
-.tr-recbar .ws-hist .acct select{min-width:min(420px,60vw);font-size:14px}
+/* 整頁填滿頂端列以下的畫面 (介面縮放的 zoom 會放大 vh，要除回來)，左右欄撐滿剩餘高度，內容太多才各自捲動 */
+#pg-trades.page{max-width:none;padding:12px 16px 16px;gap:10px;display:flex;flex-direction:column}
+#pg-trades.page>:not(.tr-split){flex:none}
+.tr-recbar{gap:8px;padding:8px 14px;position:relative}
+.tr-recbar .metrics{border-top:0;padding-top:0}
 .tr-recbar .note{color:var(--muted);font-size:12px}
+.tr-recbar .note[hidden]{display:none}
+/* 回測總損益兼回測紀錄選單的開關，列表掛在績效列下方 */
+.tr-recpop{position:absolute;left:14px;top:calc(100% + 6px);z-index:20;width:min(460px,90vw);max-height:min(70vh,640px);display:flex;flex-direction:column;gap:8px;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0005;font-size:13px}
+.tr-recpop[hidden]{display:none}
+.tr-reclist{overflow:auto;display:grid;gap:6px;min-height:0;padding-right:2px}
+.tr-recitem{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--ink);text-align:left;cursor:pointer;font:inherit;font-size:13px}
+.tr-recitem:hover{background:color-mix(in srgb,var(--accent) 8%,var(--soft))}
+.tr-recitem.on{border-color:var(--accent)}
+.tr-recitem span{color:var(--muted)}
+.tr-recitem .num{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
 .tr-titlebar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 16px}
-.tr-titlebar h2{margin:0 12px 6px 2px;font-size:17px}
+.tr-titlebar:has(.tr-market:empty){display:none}
 .tr-market{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
 .tr-market .tr-field{min-width:150px}
 
 /* 左右兩欄 (可拖曳中間的分隔線) */
-.tr-split{--tr-split:.39;display:grid;grid-template-columns:clamp(240px,calc((100% - 14px)*var(--tr-split)),calc(100% - 314px)) 14px minmax(0,1fr);align-items:start}
-.tr-pane{height:calc(100vh - 300px);min-height:520px;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable}
+.tr-split{--tr-split:.39;display:grid;grid-template-columns:clamp(240px,calc((100% - 14px)*var(--tr-split)),calc(100% - 314px)) 14px minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:stretch;flex:1 1 auto;min-height:420px}
+.tr-pane{height:auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable}
 .tr-gutter{align-self:stretch;cursor:col-resize;position:relative;touch-action:none}
 .tr-gutter::after{content:"";position:absolute;left:6px;top:20%;bottom:20%;width:2px;border-radius:2px;background:var(--line)}
 .tr-gutter:hover::after,.tr-gutter:focus-visible::after,.tr-split.dragging .tr-gutter::after{background:var(--accent)}
 .tr-gutter:focus-visible{outline:none}
 .tr-split.dragging{user-select:none}
-@media(max-width:779px){.tr-split{grid-template-columns:minmax(0,1fr)}.tr-gutter{display:none}.tr-pane{height:auto;min-height:0;overflow:visible}}
+@media(max-width:779px){#pg-trades.page{height:auto}.tr-split{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.tr-gutter{display:none}.tr-pane{height:auto;min-height:0;overflow:visible}.tr-viewbar{top:calc(var(--top-h,0px) - 12px)}}
 
 .tr-viewbar{position:sticky;top:-12px;z-index:5;background:var(--surface);margin-top:-12px;padding-top:12px}
 .tr-view{display:flex;flex-direction:column;gap:10px;min-width:0}

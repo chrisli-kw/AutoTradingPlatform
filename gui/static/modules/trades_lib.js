@@ -144,11 +144,10 @@ TR.table = (host, opts) => {
     <footer><span class="tr-count"></span><div class="tr-pager"><label>每頁 <select><option>25</option><option>50</option><option>100</option></select></label>
     <button type="button" data-p="first">第一頁</button><button type="button" data-p="prev">上一頁</button><span class="tr-page"></span><button type="button" data-p="next">下一頁</button><button type="button" data-p="last">最後一頁</button>
     <input type="number" min="1" aria-label="跳到頁碼"><button type="button" data-p="go">前往</button></div></footer></div>`);
-  if (opts.maxHeight) box.querySelector('.tr-scroll').style.maxHeight = opts.maxHeight + 'px';
   host.replaceChildren(box);
   const head = box.querySelector('thead'), body = box.querySelector('tbody'), sizeEl = box.querySelector('select');
   sizeEl.value = String(view.size);
-  const paged = () => rows.length > 201;
+  const paged = () => rows.length > 25;
   const pages = () => Math.max(1, Math.ceil(rows.length / view.size));
   const draw = () => {
     view.page = Math.max(0, Math.min(view.page, pages() - 1));

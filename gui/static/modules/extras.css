@@ -51,7 +51,6 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 .ex-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
 .ex-dates{margin-top:6px}
 .ex-dates summary{cursor:pointer;font-size:13px;font-weight:600}
-.ex-dates .scroll{max-height:240px}
 .ex-totals td,.ex-totals th{padding:4px 6px}
 .ex-download{margin-top:8px}
 .pf-body svg .ex-band{fill:transparent}

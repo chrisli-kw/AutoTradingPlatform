@@ -5,13 +5,24 @@
 #pg-payoff .po-spin{width:14px;height:14px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:poSpin .8s linear infinite}
 @keyframes poSpin{to{transform:rotate(360deg)}}
 #pg-payoff .chip small{color:var(--muted);font-weight:400;margin-left:4px}
-
 /* 參數 */
-.po-params{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px 14px;align-items:start}
+/* 參數列：寬度夠 (約 1380px) 就排成一列；不夠時第一列放標的價～股利率，第二列 Delta 與 X 軸範圍各半
+   各欄的最小寬度依內容 (選單文字不被切、開關與數字框跟選單／滑桿同一行) */
+.po-params{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-start;container-type:inline-size}
+.po-params>.po-field{flex:1 1 96px;min-width:0}
+.po-params>.po-src{flex:2.6 1 350px}
+.po-params>.po-datefield{flex:1.3 1 140px}
+.po-params>.po-deltafield,.po-params>.po-spanfield{flex:1 1 calc(50% - 7px)}
+@container (min-width:1380px){
+  .po-params>.po-deltafield{flex:2.2 1 280px}
+  .po-params>.po-spanfield{flex:1.8 1 236px}
+}
+.po-inline{display:flex;align-items:center;gap:12px;min-height:36px}
+.po-inline select{flex:1;min-width:0}
+.po-inline .po-sw{flex:none;margin:0;white-space:nowrap}
 .po-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
-.po-field input:not([type=checkbox]):not([type=range]),.po-field select,.po-legs select,.po-legs input[type=number],.po-legs input[type=date]{font:inherit;font-size:14px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:36px;font-variant-numeric:tabular-nums}
+.po-field input:not([type=checkbox]):not([type=range]),.po-field select,.po-legs select,.po-legs input[type=number],.po-legs input[type=date],.po-legs input[type=text]{font:inherit;font-size:14px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:36px;font-variant-numeric:tabular-nums}
 .po-field .sub{font-size:11px}
-.po-src{grid-column:span 2}
 .po-src-row{display:flex;gap:6px}
 .po-src-row input{width:120px;flex:none}
 .po-src-row select{flex:1}
@@ -19,11 +30,14 @@
 .po-range{display:flex;align-items:center;gap:8px;min-height:36px}
 .po-range input{flex:1;accent-color:var(--accent)}
 .po-range output{min-width:40px;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
-
+.po-range input[type=range]{min-width:0}
+/* X 軸範圍：滑桿 (至少 140px，約原本的三倍) 與數字框同一行 */
+.po-spanfield .po-range input[type=range]{min-width:140px;max-width:360px}
+.po-range .po-spannum{flex:none;width:66px;font:inherit;font-size:13px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums}
 /* 主區 */
 .po-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1.35fr);gap:12px;align-items:start}
 @media(max-width:1200px){.po-grid{grid-template-columns:minmax(0,1fr)}}
-.po-legs{max-height:520px;overflow:auto}
+.po-legs{max-height:676px;overflow:auto}
 .po-legs table th{position:sticky;top:0;background:var(--surface);z-index:1}
 .po-legs td{vertical-align:middle}
 .po-legs tr.off td{opacity:.45}
@@ -48,24 +62,26 @@
 .po-acts{float:right;display:inline-flex;gap:6px}
 .po-mini{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding:1px 9px;font-size:12px;font-weight:400;cursor:pointer;color:var(--ink)}
 .po-mini:hover{border-color:var(--accent)}
-
 /* 圖 */
 .po-day{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:13px}
 .po-day input[type=range]{flex:1;min-width:160px;accent-color:var(--warn)}
-.po-day b{color:var(--warn);min-width:190px;font-variant-numeric:tabular-nums}
-.po-chart{position:relative;height:max(380px,calc(100vh - 520px))}
+.po-day b{color:var(--warn);min-width:190px;font-variant-numeric:tabular-nums;order:9;flex-basis:100%;padding-left:62px;margin-top:-4px}
+.po-kindsel{font:inherit;font-size:13px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:3px 8px;min-height:30px}
+.po-chart{position:relative;height:max(494px,calc((100vh - 520px) * 1.3))}
 .po-chart svg{width:100%;height:100%;display:block}
 #pg-payoff .legend i{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
 #pg-payoff .legend i.dash{border-top-style:dashed}
 .po-tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 10px;font-size:12.5px;box-shadow:0 8px 24px #0006;min-width:180px;font-variant-numeric:tabular-nums;z-index:5}
 .po-tip div{display:flex;justify-content:space-between;gap:14px}
 .po-tip strong{display:block;margin-bottom:3px}
+.po-tip small{font-size:11px;margin-left:2px}
+.po-tip .po-tip-tot{border-top:1px solid var(--line);margin-top:4px;padding-top:4px;font-weight:600}
 .po-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));border:1px solid var(--line);border-radius:10px}
 .po-stats:empty{display:none}
 .po-stats div{padding:8px 12px;box-shadow:-1px 0 0 var(--line)}
 .po-stats small{display:block;color:var(--muted);font-size:12px}
-.po-stats b{font-size:17px;font-variant-numeric:tabular-nums}
-
+.po-stats div{min-width:0}
+.po-stats b{display:block;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
 /* 每日損益矩陣 */
 .po-matrix{max-height:380px;overflow:auto}
 .po-matrix th{position:sticky;top:0;background:var(--surface);text-align:right}
@@ -76,9 +92,48 @@
 .po-matrix td.cur{outline:1px solid var(--accent);outline-offset:-1px}
 .po-matrix tr.sel td:first-child{color:var(--warn);font-weight:700}
 .po-matrix tr.exp td:first-child::after{content:" 到期";color:var(--muted);font-size:11px}
-
 /* 模型說明 */
+.po-matbox>summary{cursor:pointer;list-style:none;margin:0}
+.po-matbox>summary::-webkit-details-marker{display:none}
+.po-matbox>summary h2::before{content:"▶";display:inline-block;width:1.2em;font-size:.8em;color:var(--ink);transition:transform .15s}
+.po-matbox[open]>summary h2::before{transform:rotate(90deg)}
+.po-matbox[open]>summary{margin-bottom:10px}
 .po-model summary{cursor:pointer;font-weight:700}
 .po-model li{color:var(--muted);font-size:13px;margin:4px 0}
 .po-model code{font-family:Consolas,monospace;font-size:12.5px;background:var(--soft);border:1px solid var(--line);border-radius:5px;padding:0 4px;color:var(--ink)}
-@media(max-width:600px){.po-src{grid-column:auto}.po-src-row{flex-wrap:wrap}}
+@media(max-width:600px){.po-params>.po-src{flex-basis:100%}.po-src-row{flex-wrap:wrap}}
+/* 假設部位到期日：可手動輸入 + 月曆按鈕 (月曆裡非到期日鎖成暗灰色) */
+.po-dateinp{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
+.po-legs .po-dateinp input{flex:1;min-width:0;padding:3px 6px;min-height:30px;font-size:13px;font-variant-numeric:tabular-nums}
+.po-datebtn{flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.po-datebtn:hover{border-color:var(--accent);color:var(--ink)}
+.po-datebtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+/* 點商品列任一處切換勾選 */
+.po-legs tbody tr:has(input[data-on]:not(:disabled)){cursor:pointer}
+.po-legs tbody tr:has(input[data-on]:not(:disabled)) :is(input:not([type=checkbox]),select){cursor:auto}
+.po-legs tbody tr:has(input[data-on]:not(:disabled)):hover td{background:color-mix(in srgb,var(--soft) 70%,transparent)}
+.po-cal{position:fixed;z-index:40;width:252px;padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #0006;font-size:13px}
+.po-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.po-cal-head button{width:30px;height:30px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:8px;cursor:pointer;font-size:16px;line-height:1}
+.po-cal-head button:hover{border-color:var(--accent)}
+.po-cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.po-cal-grid i{font-style:normal;color:var(--muted);font-size:12px;padding:2px 0}
+.po-cal-grid button{height:30px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);cursor:pointer;font:inherit;font-weight:600;font-variant-numeric:tabular-nums}
+.po-cal-grid button:hover:not(:disabled){border-color:var(--accent)}
+.po-cal-grid button.today{box-shadow:inset 0 0 0 1px var(--muted)}
+.po-cal-grid button.sel{background:var(--accent);color:#fff;font-weight:600}
+.po-cal-grid button:disabled{background:color-mix(in srgb,var(--muted) 22%,var(--surface));border-color:transparent;color:color-mix(in srgb,var(--muted) 70%,var(--surface));font-weight:400;cursor:not-allowed}
+.po-cal-note{margin-top:8px;color:var(--muted);font-size:12px}
+.po-exphead{display:inline-flex;align-items:center;gap:3px;font:inherit;font-weight:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:7px;padding:2px 4px 2px 6px;margin-left:-6px;cursor:pointer;white-space:nowrap}
+.po-exphead:hover:not(:disabled){border-color:var(--line);background:var(--soft)}
+.po-exphead small{color:var(--accent);font-size:11px;font-weight:600}
+.po-exphead svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.po-exppop{position:fixed;z-index:40;min-width:220px;max-height:360px;overflow:auto;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #0006;font-size:13px}
+.po-exppop-act{display:flex;gap:6px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+.po-exppop-act button{flex:1;min-height:30px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:8px;cursor:pointer;font:inherit}
+.po-exppop-act button:hover{border-color:var(--accent)}
+.po-exppop label{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:7px;cursor:pointer;font-variant-numeric:tabular-nums}
+.po-exppop label:hover{background:var(--soft)}
+.po-exppop label span{flex:1}
+.po-exppop label small{color:var(--muted)}
+.po-exppop input{accent-color:var(--accent);width:16px;height:16px;margin:0}

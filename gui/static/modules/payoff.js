@@ -14,12 +14,12 @@ const parseDay = s => new Date(String(s).slice(0, 10) + 'T00:00:00');
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const md = d => `${d.getMonth() + 1}/${d.getDate()}`;
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
-const KIND = { fut: ['fut', '期貨'], call: ['call', '買權'], put: ['put', '賣權'], stk: ['stk', '股票'] };
+const KIND = { fut: ['fut', 'Futures'], call: ['call', 'Call'], put: ['put', 'Put'], stk: ['stk', '股票'] };
 const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>';
 
 // ------------------------------------------------------------ 偏好 (所有畫面選擇都記住)
-const DEF = { S: 0, spotSrc: 'index', vol: 18, rate: 1.6, divy: 0, span: 8, useDelta: true, deltaDate: '', daily: true,
-  tab: 'all', scope: 'all', evalDate: '', day: 0, modelOpen: false,
+const DEF = { S: 0, spotSrc: 'index', vol: 18, rate: 1.6, divy: 0, span: 10, useDelta: true, deltaDate: '', daily: true,
+  tab: 'all', scope: 'all', evalDate: '', day: 0, modelOpen: false, matrixOpen: false, kind: 'all',
   ov: {}, manual: {}, combos: {}, split: {} };
 // 偏好在網站讀完 /api/bootstrap 後才有：第一次進入這頁時才讀 (loadPrefs)，之前不寫回
 const st = { ...DEF };
@@ -51,13 +51,13 @@ root.innerHTML = `
           <select id="poSpotSrc" aria-label="標的價來源"></select></span>
         <span class="sub" id="poPcp">查詢庫存後可選加權指數、近月台指期或 put-call parity 推算</span>
       </label>
-      <label class="po-field">估價日 (T+0)<input type="date" id="poEval"><span class="sub">預設今天，可改成未來日期</span></label>
+      <label class="po-field po-datefield">估價日 (T+0)<input type="date" id="poEval"><span class="sub">預設今天，可改成未來日期</span></label>
       <label class="po-field">波動率 σ (年化 %)<input type="number" id="poVol" step="0.5" min="1"><span class="sub">預設值；部位可個別覆寫</span></label>
       <label class="po-field">無風險利率 r (%)<input type="number" id="poRate" step="0.1"><span class="sub">年化，連續複利</span></label>
       <label class="po-field">股利率 q (%)<input type="number" id="poDivy" step="0.1"><span class="sub">指數現金股利殖利率</span></label>
-      <div class="po-field">Delta 資料 (期交所)<select id="poDeltaDate" aria-label="Delta 資料日期"></select>
-        <label class="switch po-sw"><input type="checkbox" id="poUseDelta" role="switch"><span aria-hidden="true"></span>由 Δ 反推各部位 IV</label></div>
-      <label class="po-field">X 軸範圍 (S ±%)<span class="po-range"><input type="range" id="poSpan" min="3" max="20"><output id="poSpanOut"></output></span><span class="sub">曲線的標的價範圍</span></label>
+      <div class="po-field po-deltafield">Delta 資料 (期交所)<span class="po-inline"><select id="poDeltaDate" aria-label="Delta 資料日期"></select>
+        <label class="switch po-sw" title="由期交所 Δ 反推各部位 IV"><input type="checkbox" id="poUseDelta" role="switch"><span aria-hidden="true"></span>Δ 反推 IV</label></span><span class="sub">開啟時由 Δ 反推各部位 IV</span></div>
+      <label class="po-field po-spanfield">X 軸範圍 (S ±%)<span class="po-range"><input type="range" id="poSpan" min="1" max="100" aria-label="X 軸範圍"><input type="number" id="poSpanNum" class="po-spannum" min="1" max="100" step="1" aria-label="X 軸範圍 (%)">%</span><span class="sub">曲線的標的價範圍</span></label>
     </div>
   </section>
   <div class="po-grid">
@@ -81,14 +81,19 @@ root.innerHTML = `
         <input type="range" id="poDay" min="0" max="30" aria-label="模擬日期">
         <b id="poDayLabel">—</b>
         <label class="switch"><input type="checkbox" id="poDaily" role="switch"><span aria-hidden="true"></span>每日曲線</label>
+        <select id="poKind" class="po-kindsel" aria-label="商品類型" title="只畫某一類商品 (統計與每日矩陣也跟著)">
+          <option value="all">全部商品</option><option value="fut">期貨</option><option value="opt">選擇權 (Call + Put)</option><option value="call">Call</option><option value="put">Put</option>
+        </select>
       </div>
       <div class="po-chart" id="poChartBox"><svg id="poChart"></svg><div class="po-tip" id="poTip" hidden></div></div>
       <div class="po-stats" id="poStats"></div>
     </section>
   </div>
   <section class="card" aria-label="每日損益推算">
-    <div class="head"><h2>每日損益推算</h2><span class="note">列 = 日期 (交易日，到最後一個到期日)；欄 = 標的價相對 S 的變動。紅色獲利、綠色虧損，外框為目前價位。點一列可把模擬日期切到那天。</span></div>
-    <div class="po-matrix" id="poMatrix"></div>
+    <details class="po-matbox" id="poMatBox">
+      <summary class="head"><h2>每日損益推算</h2><span class="note">列 = 日期 (交易日，到最後一個到期日)；欄 = 標的價相對 S 的變動。紅色獲利、綠色虧損，外框為目前價位。點一列可把模擬日期切到那天。</span></summary>
+      <div class="po-matrix" id="poMatrix"></div>
+    </details>
   </section>
   <section class="card">
     <details class="po-model" id="poModelBox">
@@ -117,7 +122,6 @@ function readParams() {
   const ev = $('poEval').value;
   P.t0 = ev ? parseDay(ev) : today(); P.span = +$('poSpan').value / 100;
   P.ddate = $('poDeltaDate').value; P.useDelta = $('poUseDelta').checked;
-  $('poSpanOut').textContent = $('poSpan').value + '%';
 }
 
 // ------------------------------------------------------------ 定價
@@ -137,6 +141,17 @@ function bsCall(S, K, T, r, q, s) { if (T <= 0) return Math.max(S - K, 0); const
 // put-call parity：P = C − S·e^(−qT) + K·e^(−rT)
 function bsPut(S, K, T, r, q, s) { if (T <= 0) return Math.max(K - S, 0); return bsCall(S, K, T, r, q, s) - S * Math.exp(-q * T) + K * Math.exp(-r * T); }
 const isOpt = l => l.kind === 'call' || l.kind === 'put';
+// 商品名稱拆成 { head: '202612W4 39000P', prod: '台指選擇權' }，到期用期交所的「到期月份(週別)」命名：
+// 月選 202612、週選 202612W4 (從 Delta 表找同一到期日)。API 名稱像「臺指選擇權F512月 40000P」，其中 F5 月選也有、不是週別
+// Delta 表找不到該到期日時，用到期日的年份 + 名稱裡的月份 (只能當月選顯示)；沒有月份的 (期貨「微型臺指期貨12」) 整個當 head
+function splitName(l) {
+  const s = String(l.name || '').replace(/臺/g, '台').trim();
+  const m = s.match(/^(\D*?)\s*(?:[FW]\d)?\s*(\d{1,2})月\s*(?:[FW]\d)?\s*(.*)$/);
+  if (!m || !m[1]) return { head: s, prod: '' };
+  const e = isOpt(l) ? deltaExp(l, P.ddate) : null;
+  const code = /^\d{6}/.test(String(e?.code || '')) ? e.code : String(l.expiry || '').slice(0, 4) + m[2].padStart(2, '0');
+  return { head: [code, m[3]].filter(Boolean).join(' '), prod: m[1] };
+}
 function yearsTo(l, date) { return Math.max(0, (parseDay(l.expiry) - date) / DAY) / 365; }
 
 // ------------------------------------------------------------ Delta
@@ -185,8 +200,15 @@ const dir = l => l.side === 'Buy' ? 1 : -1;
 // sigShift：Vega 用，所有部位的 σ 同時 +1%
 function legPnl(l, S, date, sigShift = 0) { return dir(l) * l.qty * l.mult * (legValue(l, S, date, sigShift ? legSigma(l) + sigShift : undefined) - l.entry); }
 const inScope = l => scope === 'all' || (scope === 'single' ? !l.combo : l.combo === scope);
-const active = () => legs.filter(l => l.on && l.plot && inScope(l));
-function pnl(S, date, sigShift) { let v = 0; for (const l of active()) v += legPnl(l, S, date, sigShift); return v; }
+const KINDS = { all: '全部商品', fut: '期貨', opt: '選擇權', call: 'Call', put: 'Put' };
+const inKind = l => !st.kind || st.kind === 'all' || (st.kind === 'opt' ? isOpt(l) : l.kind === st.kind);
+// 庫存清單目前的分頁 (全部／期貨／選擇權／股票)：曲線只畫這個分頁裡有勾選的部位
+const inTab = l => tab === 'all' || (tab === 'opt' ? isOpt(l) : l.kind === tab);
+const active = () => legs.filter(l => l.on && l.plot && inTab(l) && inScope(l) && inKind(l));
+// 部位在 at 這天還沒到期 (到期日當天仍算在內，之後就不畫)
+const alive = (l, at) => parseDay(l.expiry).getTime() + DAY > at.getTime();
+// at：用哪一天判斷哪些部位還在 (預設同 date；Theta 用前一天的部位組合，避免到期那天跳一格)
+function pnl(S, date, sigShift, at = date) { let v = 0; for (const l of active()) if (alive(l, at)) v += legPnl(l, S, date, sigShift); return v; }
 
 // ------------------------------------------------------------ 日期
 function lastExpiry() { const e = active().map(l => parseDay(l.expiry)); return e.length ? new Date(Math.max(...e)) : new Date(P.t0.getTime() + 30 * DAY); }
@@ -332,6 +354,48 @@ function renderTabs() {
   const n = k => legs.filter(l => k === 'all' || (k === 'opt' ? isOpt(l) : l.kind === k)).length;
   $('poTabs').innerHTML = [['all', '全部'], ['fut', '期貨'], ['opt', '選擇權'], ['stk', '股票']].map(([k, t]) => `<button type="button" class="chip" data-k="${k}" aria-pressed="${tab === k}">${t}<small>${loaded ? n(k) : '–'}</small></button>`).join('');
 }
+// 到期日表頭 = 依到期日勾選的下拉面板：各到期日可複選 (勾 = 那天到期的商品全勾、取消 = 全取消)，另有全部勾選／全部取消
+const expCan = () => legs.filter(l => l.plot && inTab(l));
+function expHeadHtml() {
+  const can = expCan(), on = can.filter(l => l.on).length;
+  return `<button type="button" class="po-exphead" data-exphead="1" ${can.length ? '' : 'disabled'} aria-haspopup="true" title="依到期日勾選 (可複選)">到期日${can.length && on < can.length ? `<small>${new Set(can.filter(l => l.on).map(l => l.expiry)).size}/${new Set(can.map(l => l.expiry)).size}</small>` : ''}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`;
+}
+const expPop = document.createElement('div');
+expPop.className = 'po-exppop'; expPop.hidden = true;
+document.body.appendChild(expPop);
+function drawExpPop() {
+  const can = expCan();
+  if (!can.length) { expPop.hidden = true; return; }
+  const days = [...new Set(can.map(l => l.expiry))].sort();
+  expPop.innerHTML = `<div class="po-exppop-act"><button type="button" data-expall="1">全部勾選</button><button type="button" data-expall="0">全部取消</button></div>`
+    + days.map(d => {
+      const g = can.filter(l => l.expiry === d), n = g.filter(l => l.on).length;
+      return `<label><input type="checkbox" data-expday="${d}" ${n === g.length ? 'checked' : ''} data-ind="${n > 0 && n < g.length ? 1 : ''}"><span>${d.replace(/-/g, '')} (${WEEK[parseDay(d).getDay()]})</span><small>${n < g.length && n ? `${n}/` : ''}${g.length} 筆</small></label>`;
+    }).join('');
+  for (const b of expPop.querySelectorAll('[data-ind="1"]')) b.indeterminate = true;
+}
+function openExpPop(btn) {
+  if (!expPop.hidden) { expPop.hidden = true; return; }
+  drawExpPop(); expPop.hidden = false;
+  const r = btn.getBoundingClientRect(), w = expPop.offsetWidth;
+  expPop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  expPop.style.top = r.bottom + 6 + 'px';
+}
+expPop.addEventListener('click', e => e.stopPropagation());
+expPop.addEventListener('change', e => {
+  const d = e.target.dataset.expday;
+  if (d) for (const l of expCan()) if (l.expiry === d) setOv(l.key, { on: e.target.checked ? null : false });
+  hover = null; render(); drawExpPop();
+});
+expPop.addEventListener('click', e => {
+  const b = e.target.closest('[data-expall]');
+  if (!b) return;
+  for (const l of expCan()) setOv(l.key, { on: b.dataset.expall === '1' ? null : false });
+  hover = null; render(); drawExpPop();
+});
+document.addEventListener('click', () => { expPop.hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') expPop.hidden = true; });
+addEventListener('scroll', e => { if (!expPop.contains(e.target)) expPop.hidden = true; }, true);
 function comboKind(g) {
   const o = g.filter(isOpt);
   if (o.length === 2 && g.length === 2 && o[0].kind === o[1].kind && o[0].expiry === o[1].expiry && o[0].side !== o[1].side) {
@@ -365,12 +429,15 @@ function renderScope() {
 }
 function manualRow(l) {
   const i = +l.id.slice(1), sel = (f, opts, v) => `<select data-m="${i}" data-f="${f}">${opts.map(([k, t]) => `<option value="${k}"${String(v) === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
-  const inp = (f, v, step, w) => `<input type="${f === 'expiry' ? 'date' : 'number'}" data-m="${i}" data-f="${f}" value="${esc(v ?? '')}" ${step ? `step="${step}"` : ''} style="width:${w}px">`;
+  const inp = (f, v, step, w) => f === 'expiry'
+    // 到期日：可手動輸入任何日期 (國定假日、連假順延時用)；旁邊的月曆按鈕只能選商品的到期日
+    ? `<span class="po-dateinp" style="width:${w}px"><input type="text" data-m="${i}" data-f="expiry" value="${esc(v ?? '')}" placeholder="YYYY-MM-DD" maxlength="10" title="可直接輸入日期 (YYYY-MM-DD)"><button type="button" class="po-datebtn" data-cal="${i}" title="從到期日月曆選擇" aria-label="開啟到期日月曆"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button></span>`
+    : `<input type="number" data-m="${i}" data-f="${f}" value="${esc(v ?? '')}" ${step ? `step="${step}"` : ''} style="width:${w}px">`;
   const days = Math.round((parseDay(l.expiry) - P.t0) / DAY), pl = legPnl(l, P.S, P.t0);
   return `<tr class="po-manual ${l.on ? '' : 'off'}"><td><input type="checkbox" data-on="${esc(l.key)}" ${l.on ? 'checked' : ''} aria-label="納入曲線"></td>
     <td class="po-code"><b>假設部位 <button type="button" class="po-mini" data-del="${i}" title="刪除這個假設部位">刪除</button></b><small>乘數 ${inp('mult', l.mult, 1, 56)}</small></td>
-    <td>${sel('kind', [['call', '買權'], ['put', '賣權'], ['fut', '期貨']], l.kind)}</td>
-    <td>${sel('side', [['Buy', '買進'], ['Sell', '賣出']], l.side)}</td><td class="n">${inp('qty', l.qty, 1, 54)}</td>
+    <td>${sel('kind', [['call', 'Call'], ['put', 'Put'], ['fut', 'Futures']], l.kind)}</td>
+    <td>${sel('side', [['Buy', 'Buy'], ['Sell', 'Sell']], l.side)}</td><td class="n">${inp('qty', l.qty, 1, 54)}</td>
     <td class="n">${l.kind === 'fut' ? '<span class="mut">—</span>' : inp('strike', l.strike, 100, 84)}</td>
     <td class="po-exp">${inp('expiry', l.expiry, 0, 136)}<small>${days >= 0 ? days + ' 天' : ''}</small></td>
     <td class="n">${inp('entry', l.entry, l.kind === 'fut' ? 1 : .5, 80)}</td><td class="n">${fmt(legValue(l, P.S, P.t0), l.kind === 'fut' ? 0 : 1)}</td>
@@ -388,22 +455,25 @@ function renderLegs() {
     $('poLegs').innerHTML = `<div class="po-empty"><b>${data && dataAcct === G.account ? '這個帳號目前沒有庫存' : '尚未查詢庫存'}</b>按右上角「查詢庫存」才會登入 API (另開程序，查完即登出)：<br>取得股票、期貨、選擇權庫存，再用 Contracts 帶出名稱、履約價、到期日。</div>`;
     return;
   }
-  const rows = legs.filter(l => tab === 'all' || (tab === 'opt' ? isOpt(l) : l.kind === tab));
-  $('poLegs').innerHTML = `<table><thead><tr><th></th><th>商品</th><th>類別</th><th>買賣</th><th class="n">口數</th><th class="n">履約價</th><th>到期日</th><th class="n">進場價</th><th class="n" title="BS 理論價 (估價日、標的價 S)；期貨為理論價">理論價</th><th class="n" title="期交所 Delta 值 (所選資料日期)，可手動覆寫">Δ</th><th class="n" title="空白時用 Δ 反推的 IV，再空白用預設 σ">IV %</th><th class="n" title="估價日、標的價 S 的模型損益 (股票為 API 未實現損益)">損益</th></tr></thead><tbody>${groupRows(rows).map(l => {
+  const rows = legs.filter(inTab);
+  // 表頭核取方塊：全選／取消全選目前分頁裡可以畫的部位 (股票等不能畫的略過)
+  const can = rows.filter(l => l.plot), on = can.filter(l => l.on).length;
+  $('poLegs').innerHTML = `<table><thead><tr><th><input type="checkbox" id="poAll" data-all="1" ${can.length && on === can.length ? 'checked' : ''} ${can.length ? '' : 'disabled'} aria-label="全選／取消全選" title="全選／取消全選 (目前分頁)"></th><th>商品</th><th>類別</th><th>買賣</th><th class="n">口數</th><th class="n">履約價</th><th>${expHeadHtml()}</th><th class="n">進場價</th><th class="n" title="BS 理論價 (估價日、標的價 S)；期貨為理論價">理論價</th><th class="n" title="期交所 Delta 值 (所選資料日期)，可手動覆寫">Δ</th><th class="n" title="空白時用 Δ 反推的 IV，再空白用預設 σ">IV %</th><th class="n" title="估價日、標的價 S 的模型損益 (股票為 API 未實現損益)">損益</th></tr></thead><tbody>${groupRows(rows).map(l => {
     if (l.header) return l.header;
     if (l.manual) return manualRow(l);
     const [kc, kt] = KIND[l.kind] || ['stk', l.kind];
-    if (l.kind === 'stk') return `<tr><td></td><td class="po-code"><b>${esc(l.code)}</b><small>${esc(l.name || '')}</small></td><td><span class="po-kind stk">${kt}</span></td><td class="${l.side === 'Buy' ? 'up' : 'down'}">${l.side === 'Buy' ? '買進' : '賣出'}</td><td class="n">${fmt(l.qty)} 股</td><td class="n mut">—</td><td class="mut">—</td><td class="n">${fmt(l.entry, 2)}</td><td class="n" title="API 現價">${fmt(l.last, 2)}</td><td class="n mut">—</td><td class="n mut">—</td><td class="n ${cls(l.pnl)}">${sgn(l.pnl)}</td></tr>`;
-    const days = Math.round((parseDay(l.expiry) - P.t0) / DAY);
+    if (l.kind === 'stk') return `<tr><td></td><td class="po-code"><b>${esc(l.code)}</b><small>${esc(l.name || '')}</small></td><td><span class="po-kind stk">${kt}</span></td><td class="${l.side === 'Buy' ? 'up' : 'down'}">${l.side === 'Buy' ? 'Buy' : 'Sell'}</td><td class="n">${fmt(l.qty)} 股</td><td class="n mut">—</td><td class="mut">—</td><td class="n">${fmt(l.entry, 2)}</td><td class="n" title="API 現價">${fmt(l.last, 2)}</td><td class="n mut">—</td><td class="n mut">—</td><td class="n ${cls(l.pnl)}">${sgn(l.pnl)}</td></tr>`;
+    const days = Math.round((parseDay(l.expiry) - P.t0) / DAY), nm = splitName(l);
     const val = l.plot ? legValue(l, P.S, P.t0) : null, pl = l.plot ? legPnl(l, P.S, P.t0) : l.pnl;
     const note = l.plot ? '' : '<span class="po-expired" title="標的不是加權指數，不納入曲線">非臺指</span>';
     return `<tr class="${l.on ? '' : 'off'}"><td><input type="checkbox" data-on="${esc(l.key)}" ${l.on ? 'checked' : ''} ${l.plot ? '' : 'disabled'} aria-label="納入曲線"></td>
-      <td class="po-code"><b>${esc(l.code)}${note}</b><small>${esc(l.name || '')} · 乘數 ${fmt(l.mult)}${l.last ? ` · 現價 ${fmt(l.last, isOpt(l) ? 1 : 0)}` : ''}</small></td><td><span class="po-kind ${kc}">${kt}</span></td>
-      <td class="${l.side === 'Buy' ? 'up' : 'down'}">${l.side === 'Buy' ? '買進' : '賣出'}</td><td class="n">${fmt(l.qty)}</td>
+      <td class="po-code"><b>${esc(nm.head || l.code)}${note}</b><small>${[nm.prod, l.code, l.last ? `現價 ${fmt(l.last, isOpt(l) ? 1 : 0)}` : ''].filter(Boolean).map(esc).join(' ')}</small></td><td><span class="po-kind ${kc}">${kt}</span></td>
+      <td class="${l.side === 'Buy' ? 'up' : 'down'}">${l.side === 'Buy' ? 'Buy' : 'Sell'}</td><td class="n">${fmt(l.qty)}</td>
       <td class="n">${fmt(l.strike)}</td><td class="po-exp">${esc(String(l.expiry).slice(5).replace('-', '/'))}<small>${days >= 0 ? days + ' 天' : ''}</small>${days < 0 ? '<span class="po-expired">已到期</span>' : ''}</td>
       <td class="n">${fmt(l.entry, isOpt(l) ? 1 : 0)}</td><td class="n">${val == null ? '—' : fmt(val, l.kind === 'fut' ? 0 : 1)}</td>
       ${l.plot ? greekCells(l) : '<td class="n mut">—</td><td class="n mut">—</td>'}<td class="n ${cls(pl)}">${pl == null ? '—' : sgn(pl)}</td></tr>`;
   }).join('')}</tbody></table>`;
+  $('poAll').indeterminate = on > 0 && on < can.length;
 }
 function renderLast() {
   if (!(data && dataAcct === G.account)) { $('poLast').textContent = G.account ? `${G.account} 尚未查詢` : '尚未選擇交易帳號'; $('navPayoff').textContent = '手動查詢庫存 · BS 模型'; return; }
@@ -418,7 +488,7 @@ function renderLast() {
 
 // ------------------------------------------------------------ 圖
 function curves() {
-  const lo = P.S * (1 - P.span), hi = P.S * (1 + P.span), n = 240, xs = Array.from({ length: n + 1 }, (_, i) => lo + (hi - lo) * i / n);
+  const lo = P.S * Math.max(.01, 1 - P.span), hi = P.S * (1 + P.span), n = 240, xs = Array.from({ length: n + 1 }, (_, i) => lo + (hi - lo) * i / n);
   const out = [], sel = selDate();
   if ($('poDaily').checked) { const days = tradingDays(); days.forEach((d, i) => out.push({ date: d, ys: xs.map(x => pnl(x, d)), kind: 'daily', t: i / (days.length || 1) })); }
   const ex = expiries();
@@ -437,7 +507,7 @@ function drawChart() {
   const C = G.colors();
   if (!active().length || !(P.S > 0)) {
     geo = null;
-    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C.muted}" font-size="14">${!(P.S > 0) && legs.length ? '請輸入標的價 S' : legs.some(l => l.plot) ? '沒有勾選的期貨或選擇權部位' : '查詢庫存後顯示獲利曲線'}</text>`;
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C.muted}" font-size="14">${!(P.S > 0) && legs.length ? '請輸入標的價 S' : legs.some(l => l.plot) ? (tab === 'stk' ? '股票分頁不畫獲利曲線 (切到全部、期貨或選擇權)' : st.kind && st.kind !== 'all' ? `沒有勾選的「${KINDS[st.kind]}」部位` : '沒有勾選的期貨或選擇權部位') : '查詢庫存後顯示獲利曲線'}</text>`;
     $('poLegend').innerHTML = ''; return;
   }
   const { xs, out } = curves(), m = { l: 72, r: 16, t: 14, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
@@ -456,7 +526,7 @@ function drawChart() {
   for (const c of out) g += `<path d="${path(c.ys)}" fill="none" ${style[c.kind](c)}/>`;
   const sel = out.find(c => c.kind === 'sel');
   for (let i = 1; i < xs.length; i++) { const a = sel.ys[i - 1], b = sel.ys[i]; if (a * b < 0) { const x = xs[i - 1] + (xs[i] - xs[i - 1]) * (-a / (b - a)); g += `<circle cx="${X(x)}" cy="${Y(0)}" r="4.5" fill="${C.warn}" stroke="${C.surface}" stroke-width="2"/><text x="${X(x)}" y="${Y(0) + 18}" text-anchor="middle" fill="${C.warn}" font-size="11.5">${fmt(x)}</text>`; } }
-  if (hover !== null && hover < xs.length) { const i = hover; g += `<line x1="${X(xs[i])}" x2="${X(xs[i])}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.muted}"/>`; for (const c of out.filter(c => c.kind !== 'daily')) g += `<circle cx="${X(xs[i])}" cy="${Y(c.ys[i])}" r="4" fill="${color(c)}" stroke="${C.surface}" stroke-width="2"/>`; }
+  if (hover !== null && hover < xs.length) { const i = hover; g += `<line x1="${X(xs[i])}" x2="${X(xs[i])}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.muted}"/>`; g += `<circle cx="${X(xs[i])}" cy="${Y(sel.ys[i])}" r="4" fill="${C.warn}" stroke="${C.surface}" stroke-width="2"/>`; }
   svg.innerHTML = g;
   geo = { xs, out, m, iw, W };
   $('poLegend').innerHTML = out.filter(c => c.kind !== 'daily').map(c => `<span><i class="${c.kind === 'expiry' ? 'dash' : ''}" style="border-color:${color(c)}"></i>${c.label}</span>`).join('') + ($('poDaily').checked ? `<span><i style="border-color:${C.accent};opacity:.35"></i>每日 (交易日)</span>` : '');
@@ -468,9 +538,20 @@ $('poChart').addEventListener('mousemove', e => {
   const i = Math.round((x - m.l) / iw * (xs.length - 1));
   if (i !== hover) { hover = i; drawChart(); }
   const t = $('poTip'); t.hidden = false;
-  t.innerHTML = `<strong>S ${fmt(xs[i])} (${sgn((xs[i] / P.S - 1) * 100, 1)}%)</strong>` + geo.out.filter(c => c.kind !== 'daily').map(c => `<div><span class="mut">${c.label}</span><b class="${cls(c.ys[i])}">${sgn(c.ys[i])}</b></div>`).join('');
+  // 模擬日當天：每個勾選、還沒到期的商品各自的預期損益 + 合計 (各到期日的曲線由每日曲線呈現，不另列)
+  const d = selDate(), rows = active().filter(l => alive(l, d)).map(l => ({ l, v: legPnl(l, xs[i], d) }));
+  const tot = rows.reduce((a, r) => a + r.v, 0);
+  t.innerHTML = `<strong>結算價 ${fmt(xs[i])} (${sgn((xs[i] / P.S - 1) * 100, 1)}%) · 模擬日 ${md(d)}</strong>`
+    + rows.map(({ l, v }) => `<div><span>${esc(tipName(l))} <small class="mut">${l.side === 'Buy' ? 'Buy' : 'Sell'} ${fmt(l.qty)}</small></span><b class="${cls(v)}">${sgn(v)}</b></div>`).join('')
+    + `<div class="po-tip-tot"><span>合計</span><b class="${cls(tot)}">${sgn(tot)}</b></div>`;
   t.style.left = Math.min(x + 14, W - t.offsetWidth - 6) + 'px'; t.style.top = Math.max(6, e.clientY - r.top - t.offsetHeight - 10) + 'px';
 });
+// 浮動提示的商品名稱：API 部位用交易所命名 (202701 40000C、小型台指12)；假設部位用到期日 + 履約價
+function tipName(l) {
+  if (!l.manual) return splitName(l).head || l.code;
+  const ex = String(l.expiry).slice(5).replace('-', '/');
+  return l.kind === 'fut' ? `假設 期貨 ${ex}` : `假設 ${ex} ${+l.strike}${l.kind === 'call' ? 'C' : 'P'}`;
+}
 function hideTip() { $('poTip').hidden = true; if (hover !== null) { hover = null; drawChart(); } }
 $('poChart').addEventListener('mouseleave', hideTip);
 
@@ -479,15 +560,29 @@ function renderStats() {
   if (!active().length || !(P.S > 0)) { $('poStats').innerHTML = ''; return; }
   const S = P.S, d = selDate(), h = S * .001, v0 = pnl(S, d);
   const delta = (pnl(S + h, d) - pnl(S - h, d)) / (2 * h), gamma = (pnl(S + h, d) - 2 * v0 + pnl(S - h, d)) / (h * h);
-  const theta = pnl(S, new Date(d.getTime() + DAY)) - v0, vega = pnl(S, d, .01) - v0;
-  const fin = lastExpiry(), xs = Array.from({ length: 401 }, (_, i) => S * (1 - P.span) + S * 2 * P.span * i / 400), ys = xs.map(x => pnl(x, fin));
+  const theta = pnl(S, new Date(d.getTime() + DAY), 0, d) - v0, vega = pnl(S, d, .01) - v0;
+  const fin = lastExpiry(), lo = S * Math.max(.01, 1 - P.span), xs = Array.from({ length: 401 }, (_, i) => lo + (S * (1 + P.span) - lo) * i / 400), ys = xs.map(x => pnl(x, fin));
   const mi = ys.indexOf(Math.min(...ys)), ma = ys.indexOf(Math.max(...ys));
   const tDelta = active().reduce((a, l) => a + dir(l) * l.qty * l.mult * (l.kind === 'fut' ? 1 : (legDelta(l) ?? 0)), 0);
-  const items = [['模擬日損益 @S', sgn(v0), cls(v0)], ['到期最大損失', sgn(ys[mi]), cls(ys[mi]), `@ ${fmt(xs[mi])}`], ['到期最大獲利', sgn(ys[ma]), cls(ys[ma]), `@ ${fmt(xs[ma])}`],
+  const items = [['模擬日損益 @S', sgn(v0), cls(v0)], ['到期最大損失', sgn(ys[mi]), cls(ys[mi]), `@ ${fmt(xs[mi])} · ${md(fin)} 到期`], ['到期最大獲利', sgn(ys[ma]), cls(ys[ma]), `@ ${fmt(xs[ma])} · ${md(fin)} 到期`],
     ['Delta (元/點)', fmt(delta, 1), '', 'BS 模型'], ['Δ 期交所 (元/點)', P.ddate ? fmt(tDelta, 1) : '—', '', P.ddate ? `${P.ddate.slice(5).replace('-', '/')} 資料` : '尚無資料'],
     ['Gamma (元/點²)', fmt(gamma, 3), ''], ['Theta (元/日)', sgn(theta), cls(theta)], ['Vega (元/1% σ)', sgn(vega), cls(vega)]];
+  // 損益兩平點：模擬日曲線 (圖上黃線) 穿過 0 的標的價，多個用「/」隔開
+  //   取樣點與圖相同 (curves() 的 241 點，同一個範圍)，數字才會跟圖上標的一致
+  const bx = Array.from({ length: 241 }, (_, i) => lo + (S * (1 + P.span) - lo) * i / 240), by = bx.map(x => pnl(x, d)), be = [];
+  for (let i = 1; i < bx.length; i++) { const a = by[i - 1], b = by[i]; if (a * b < 0) be.push(bx[i - 1] + (bx[i] - bx[i - 1]) * (-a / (b - a))); }
+  items.push(['損益兩平點', be.length ? be.map(x => fmt(x)).join(' / ') : '—', 'po-be', `模擬日 ${md(d)}${be.length ? '' : ' · 無'}`]);
   $('poStats').innerHTML = items.map(([k, v, c, s]) => `<div><small>${k}</small><b class="${c}">${v}</b>${s ? `<small>${s}</small>` : ''}</div>`).join('');
+  fitStats();
 }
+// 數值太長 (例如多個損益兩平點) 時等比例縮小字級，不超出小卡
+function fitStats() {
+  for (const b of $('poStats').querySelectorAll('b')) {
+    b.style.fontSize = '';
+    if (b.scrollWidth > b.clientWidth + 1) b.style.fontSize = Math.max(9, 17 * b.clientWidth / b.scrollWidth).toFixed(1) + 'px';
+  }
+}
+new ResizeObserver(() => fitStats()).observe($('poStats'));
 
 // ------------------------------------------------------------ 每日矩陣
 function renderMatrix() {
@@ -509,9 +604,77 @@ function render() {
   $('poDay').max = maxDay;
   if (+$('poDay').value > maxDay) $('poDay').value = maxDay;
   const d = selDate(), toNext = expiries().find(e => e >= d);
-  $('poDayLabel').textContent = `${md(d)} (${WEEK[d.getDay()]}) T+${$('poDay').value}` + (toNext ? ` · 距 ${md(toNext)} 到期 ${Math.round((toNext - d) / DAY)} 天` : '');
+  // 模擬日當天還沒到期、會畫進曲線的部位數 (已到期的不算)
+  const left = active().filter(l => alive(l, d)).length;
+  $('poDayLabel').textContent = `${md(d)} (${WEEK[d.getDay()]}) T+${$('poDay').value}` + (toNext ? ` · 距 ${isoDay(toNext)} ${Math.round((toNext - d) / DAY)} 天` : '') + (active().length ? ` · 共 ${left} 筆` : '');
   renderLegs(); renderLast(); drawChart(); renderStats(); renderMatrix();
 }
+
+// ------------------------------------------------------------ 假設部位到期日月曆 (只能選商品到期日)
+// 期貨：每月第三個星期三；選擇權：每週三、週五。另把期交所 Delta 表列出的實際到期日 (遇假日順延) 也算合法
+//   (月選 = 期貨同日，所以 6 碼月份代號的到期日也給期貨用)
+function tableExpDays(kind) {
+  const out = new Set();
+  for (const d of Object.values(DT)) for (const e of d?.expiries || []) if (kind !== 'fut' || /^\d{6}$/.test(String(e.code || ''))) out.add(e.expiry);
+  return out;
+}
+function isExpDay(kind, iso) {
+  const d = parseDay(iso), w = d.getDay();
+  if (Number.isNaN(w)) return false;
+  if (tableExpDays(kind).has(iso)) return true;
+  return kind === 'fut' ? w === 3 && d.getDate() >= 15 && d.getDate() <= 21 : w === 3 || w === 5;
+}
+function nextExpDay(kind, iso) {
+  let d = parseDay(iso);
+  if (Number.isNaN(d.getTime())) d = new Date(P.t0);
+  for (let i = 0; i < 62; i++, d = new Date(d.getTime() + DAY)) if (isExpDay(kind, isoDay(d))) return isoDay(d);
+  return iso;
+}
+const cal = document.createElement('div');
+cal.className = 'po-cal'; cal.hidden = true;
+document.body.appendChild(cal);
+let calLeg = -1, calMonth = null;
+function openCal(btn) {
+  const i = +btn.dataset.cal, leg = acctOf('manual', [])[i];
+  if (!leg) return;
+  if (!cal.hidden && calLeg === i) { closeCal(); return; }
+  calLeg = i;
+  const cur = leg.expiry ? parseDay(leg.expiry) : new Date(P.t0);
+  calMonth = new Date(cur.getFullYear(), cur.getMonth(), 1);
+  drawCal();
+  cal.hidden = false;
+  const r = btn.getBoundingClientRect(), w = cal.offsetWidth, h = cal.offsetHeight;
+  cal.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  cal.style.top = (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0 ? r.top - 6 - h : r.bottom + 6) + 'px';
+}
+function closeCal() { cal.hidden = true; calLeg = -1; }
+function drawCal() {
+  const leg = acctOf('manual', [])[calLeg];
+  if (!leg) { closeCal(); return; }
+  const y = calMonth.getFullYear(), m = calMonth.getMonth(), first = new Date(y, m, 1), n = new Date(y, m + 1, 0).getDate();
+  const t0 = isoDay(P.t0), cells = [];
+  for (let k = 0; k < first.getDay(); k++) cells.push('<span></span>');
+  for (let dd = 1; dd <= n; dd++) {
+    const iso = isoDay(new Date(y, m, dd)), ok = isExpDay(leg.kind, iso);
+    cells.push(`<button type="button" ${ok ? `data-day="${iso}"` : 'disabled'} class="${iso === leg.expiry ? 'sel' : ''} ${iso === t0 ? 'today' : ''}"${ok ? '' : ' title="非到期日"'}>${dd}</button>`);
+  }
+  cal.innerHTML = `<div class="po-cal-head"><button type="button" data-mv="-1" aria-label="上個月">‹</button><b>${y} 年 ${m + 1} 月</b><button type="button" data-mv="1" aria-label="下個月">›</button></div>
+    <div class="po-cal-grid">${[...WEEK].map(w => `<i>${w}</i>`).join('')}${cells.join('')}</div>
+    <div class="po-cal-note">${leg.kind === 'fut' ? '期貨：每月第三個星期三' : '選擇權：每週三、週五'}</div>`;
+}
+cal.addEventListener('click', e => {
+  e.stopPropagation();
+  const mv = e.target.closest('[data-mv]'), day = e.target.closest('[data-day]');
+  if (mv) { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + +mv.dataset.mv, 1); drawCal(); }
+  else if (day) {
+    const leg = acctOf('manual', [])[calLeg];
+    if (leg) { leg.expiry = day.dataset.day; save(); render(); }
+    closeCal();
+  }
+});
+document.addEventListener('click', () => { if (!cal.hidden) closeCal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !cal.hidden) closeCal(); });
+addEventListener('scroll', () => { if (!cal.hidden) closeCal(); }, true);
 
 // ------------------------------------------------------------ 事件
 $('poQuery').onclick = query;
@@ -519,12 +682,22 @@ $('poAdd').onclick = () => {
   const list = acctOf('manual', []);
   readParams();
   const exp = (legs.find(isOpt) || {}).expiry || DT[P.ddate]?.expiries.find(e => e.expiry >= isoDay(P.t0))?.expiry || isoDay(new Date(P.t0.getTime() + 7 * DAY));
-  list.push({ kind: 'call', side: 'Buy', qty: 1, strike: Math.round((P.S || 20000) / 100) * 100 + 500, expiry: exp, entry: 100, mult: 50 });
+  list.push({ kind: 'call', side: 'Buy', qty: 1, strike: Math.round((P.S || 20000) / 100) * 100 + 500, expiry: isExpDay('call', exp) ? exp : nextExpDay('call', exp), entry: 100, mult: 50 });
   save(); render();
 };
 $('poTabs').onclick = e => { const b = e.target.closest('[data-k]'); if (b) { tab = st.tab = b.dataset.k; save(); render(); } };
 $('poScope').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { scope = st.scope = b.dataset.s; save(); render(); } };
 $('poLegs').onclick = e => {
+  const cb = e.target.closest('[data-cal]');
+  if (cb) { e.stopPropagation(); openCal(cb); return; }
+  const eh = e.target.closest('[data-exphead]');
+  if (eh) { e.stopPropagation(); openExpPop(eh); return; }
+  // 點商品列任何非輸入元件 = 切換該列勾選 (點第二次取消)；選取文字時不切換
+  const tr = e.target.closest('tbody tr');
+  if (tr && !e.target.closest('input,select,button,textarea,a,label') && !String(getSelection?.() || '')) {
+    const box = tr.querySelector('input[data-on]:not(:disabled)');
+    if (box) { box.click(); return; }
+  }
   const t = e.target, ok = t.dataset.ok, split = t.dataset.split, del = t.dataset.del;
   if (ok) {
     const user = acctOf('combos', {});
@@ -553,13 +726,25 @@ $('poLegs').onclick = e => {
 };
 $('poLegs').onchange = e => {
   const t = e.target, d = t.dataset;
-  if (d.on !== undefined) setOv(d.on, { on: t.checked ? null : false });
+  if (d.all !== undefined) {
+    for (const l of legs.filter(l => l.plot && inTab(l))) setOv(l.key, { on: t.checked ? null : false });
+  } else if (d.on !== undefined) setOv(d.on, { on: t.checked ? null : false });
   else if (d.delta !== undefined) { const v = parseFloat(t.value); setOv(d.delta, { delta: Number.isFinite(v) && Math.abs(v) <= 1 ? v : null }); }
   else if (d.iv !== undefined) { const v = parseFloat(t.value); setOv(d.iv, { iv: v > 0 ? v : null }); }
   else if (d.m !== undefined) {
     const leg = acctOf('manual', [])[+d.m];
     if (!leg) return;
+    if (d.f === 'expiry') {
+      // 手動輸入：接受 2027-1-6、2027/01/06、20270106，不合法就還原
+      const m = /^(\d{4})[-/.]?(\d{1,2})[-/.]?(\d{1,2})$/.exec(t.value.trim());
+      const dt = m && new Date(+m[1], +m[2] - 1, +m[3]);
+      if (!dt || dt.getMonth() !== +m[2] - 1) { t.value = leg.expiry || ''; toast('日期格式不對，請輸入 YYYY-MM-DD', true); return; }
+      leg.expiry = isoDay(dt);
+      save(); render(); return;
+    }
     leg[d.f] = ['qty', 'strike', 'entry', 'mult'].includes(d.f) ? (+t.value || 0) : t.value;
+    // 換種類後到期日不合規則 (例如選擇權週五 → 期貨) 就移到之後最近的合法到期日
+    if (d.f === 'kind' && leg.expiry && !isExpDay(leg.kind, leg.expiry)) leg.expiry = nextExpDay(leg.kind, leg.expiry);
     save();
   } else return;
   render();
@@ -567,12 +752,21 @@ $('poLegs').onchange = e => {
 $('poSpotSrc').onchange = () => { st.spotSrc = $('poSpotSrc').value; const v = spotFrom(st.spotSrc); if (v) $('poSpot').value = Math.round(v); st.S = +$('poSpot').value || 0; save(); render(); };
 $('poSpot').oninput = () => { st.spotSrc = 'manual'; st.S = +$('poSpot').value || 0; $('poSpotSrc').value = 'manual'; save(); render(); };
 const bindNum = (id, key) => $(id).addEventListener('input', () => { st[key] = +$(id).value; save(); render(); });
-bindNum('poVol', 'vol'); bindNum('poRate', 'rate'); bindNum('poDivy', 'divy'); bindNum('poSpan', 'span'); bindNum('poDay', 'day');
+// X 軸範圍：滑桿與輸入框同步 (1~100%)
+$('poSpan').addEventListener('input', () => { st.span = +$('poSpan').value; $('poSpanNum').value = st.span; save(); render(); });
+$('poSpanNum').addEventListener('change', () => {
+  const v = Math.round(Math.min(100, Math.max(1, +$('poSpanNum').value || DEF.span)));
+  st.span = v; $('poSpanNum').value = v; $('poSpan').value = v; save(); render();
+});
+bindNum('poVol', 'vol'); bindNum('poRate', 'rate'); bindNum('poDivy', 'divy'); bindNum('poDay', 'day');
 $('poEval').addEventListener('input', () => { st.evalDate = $('poEval').value; save(); render(); });
 $('poDaily').onchange = () => { st.daily = $('poDaily').checked; save(); render(); };
+$('poKind').onchange = () => { st.kind = $('poKind').value; hover = null; save(); render(); };
 $('poUseDelta').onchange = () => { st.useDelta = $('poUseDelta').checked; save(); render(); };
 $('poDeltaDate').onchange = () => { st.deltaDate = $('poDeltaDate').value === dates[0]?.date ? '' : $('poDeltaDate').value; save(); render(); };
 $('poModelBox').addEventListener('toggle', () => { st.modelOpen = $('poModelBox').open; save(); });
+// 每日損益推算：預設收合，展開狀態記在偏好
+$('poMatBox').addEventListener('toggle', () => { st.matrixOpen = $('poMatBox').open; save(); });
 $('accounts').addEventListener('change', () => { data = null; dataAcct = ''; hover = null; if (visible) render(); else renderLast(); });
 G.onTheme(() => { if (visible) render(); });
 new ResizeObserver(() => { if (visible) drawChart(); }).observe($('poChartBox'));
@@ -580,11 +774,13 @@ new ResizeObserver(() => { if (visible) drawChart(); }).observe($('poChartBox'))
 // ------------------------------------------------------------ 初始值
 function initControls() {
   $('poSpot').value = st.S || '';
-  $('poVol').value = st.vol; $('poRate').value = st.rate; $('poDivy').value = st.divy; $('poSpan').value = st.span;
+  $('poVol').value = st.vol; $('poRate').value = st.rate; $('poDivy').value = st.divy; $('poSpan').value = st.span; $('poSpanNum').value = st.span;
   $('poDaily').checked = st.daily !== false; $('poUseDelta').checked = st.useDelta !== false;
   $('poEval').value = st.evalDate && st.evalDate >= isoDay(today()) ? st.evalDate : isoDay(today());
   $('poDay').value = st.day || 0;
+  $('poKind').value = KINDS[st.kind] ? st.kind : 'all';
   $('poModelBox').open = !!st.modelOpen;
+  $('poMatBox').open = !!st.matrixOpen;
 }
 $('navPayoff').textContent = '手動查詢庫存 · BS 模型';
 

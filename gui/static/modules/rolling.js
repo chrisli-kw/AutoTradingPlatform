@@ -39,8 +39,8 @@ el.innerHTML=`
 <section class="rl-card" id="rlMain">
   <div class="head"><h2 class="rl-help" title="${esc(ROLLING_HELP)}">滾動評估</h2></div>
   <form class="rl-form" id="rlForm" autocomplete="off">
-    <label title="空白代表紀錄的第一天。">起始日期<input id="rlStart" inputmode="numeric" placeholder="YYYY-MM-DD"></label>
-    <label title="空白代表紀錄的最後一天。">結束日期<input id="rlEnd" inputmode="numeric" placeholder="YYYY-MM-DD"></label>
+    <label title="空白代表紀錄的第一天。">起始日期<input id="rlStart" inputmode="numeric" placeholder="YYYY-MM-DD" data-date></label>
+    <label title="空白代表紀錄的最後一天。">結束日期<input id="rlEnd" inputmode="numeric" placeholder="YYYY-MM-DD" data-date></label>
     <label>窗長（月）<input id="rlLength" type="number" min="1" max="120" step="1"></label>
     <label>每次移動（月）<input id="rlStep" type="number" min="1" max="120" step="1"></label>
   </form>
@@ -84,7 +84,7 @@ el.innerHTML=`
 <section class="rl-card" id="rlHold">
   <div class="head"><h2 class="rl-help" title="${esc(HOLDOUT_HELP)}">保留期檢驗：開發期 vs 保留期</h2></div>
   <form class="rl-form three" id="hoForm" autocomplete="off">
-    ${PERIOD_FIELDS.map(([k,label,help])=>`<label title="${esc(help)}"><span data-label="${k}">${esc(label)}</span><input id="ho_${k}" data-f="${k}" placeholder="YYYY-MM-DD"></label>`).join('')}
+    ${PERIOD_FIELDS.map(([k,label,help])=>`<label title="${esc(help)}"><span data-label="${k}">${esc(label)}</span><input id="ho_${k}" data-f="${k}" data-date placeholder="YYYY-MM-DD"></label>`).join('')}
   </form>
   <p class="rl-msg error" id="hoError" hidden></p>
   <p class="phase" id="hoPeriod"></p>

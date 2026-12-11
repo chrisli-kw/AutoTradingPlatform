@@ -4,6 +4,8 @@
 const G=window.GUI;
 const RS=window.RS=window.RS||{};
 const esc=G.esc;
+// 從策略條件加入：研究頁的類別代號 → 策略類別名稱
+const ST_CLASSES={open:'ExamineOpen',raise_position:'RaisePosition',stop_profit:'StopProfit',stop_loss:'StopLoss'};
 const MODES=['直接分析原始欄位','自訂特徵／條件'];
 const FORMATS=['Python','快速算式'];
 const SAMPLES=['只分析研究欄位','加上條件篩選'];
@@ -84,7 +86,10 @@ async function load(){
   const savedCond=G.ui('research.cond.'+R.ctx.key,null)||l.conditions||{};
   R.cond={rows:Array.isArray(savedCond.rows)?savedCond.rows.slice(0,20).filter(r=>r&&typeof r==='object').map(r=>({...r,id:r.id||uid()})):[],
     match:savedCond.match==='OR'?'OR':'AND',formula:typeof savedCond.formula==='string'?savedCond.formula:'',
-    show_rows:savedCond.show_rows!==false,show_formula:savedCond.show_formula!==false};
+    show_rows:savedCond.show_rows!==false,show_formula:savedCond.show_formula!==false,
+    // 從策略條件加入：類別 (open…)、條件編號 (c1…)、加入方式 (replace／and／or)
+    show_strategy:savedCond.show_strategy===true,st_class:ST_CLASSES[savedCond.st_class]?savedCond.st_class:'open',
+    st_code:typeof savedCond.st_code==='string'?savedCond.st_code:'',st_mode:['replace','and','or'].includes(savedCond.st_mode)?savedCond.st_mode:'and'};
   if(!R.cond.rows.length)R.cond.rows=[{id:uid()}];
   R.chk=null;R.loading=false;
   if(!G.ui('research.weights.'+R.ctx.workspace_hash,null)&&l.weights)R.legacyWeights=l.weights;
@@ -208,6 +213,7 @@ function renderLeft(){
     <section class="card rs-step" id="rsActions"></section>`;
   renderActions();
   mountFormula();
+  loadStrategyConditions();
   updateCheck();
 }
 function renderPrep(){
@@ -274,7 +280,9 @@ function renderFilters(){
   const expanded=open!==null?open:(python()||formulaActive()||rowsActive());
   return `<details class="rs-filter" id="rsFilter"${expanded?' open':''}><summary>欄位條件篩選</summary><div class="rs-filter-body">
     <div class="rs-toggles"><label class="switch"${tipAttr('關閉後只套用手動算式。先前設定的下拉條件會保留，重新開啟即可繼續使用。')}><input type="checkbox" role="switch" data-cond="show_rows"${m.show_rows?' checked':''}><span aria-hidden="true"></span>使用下拉條件</label>
-    <label class="switch"${tipAttr('關閉後保留現有算式，暫停使用這條條件。')}><input type="checkbox" role="switch" data-cond="show_formula"${m.show_formula?' checked':''}><span aria-hidden="true"></span>使用手動條件算式</label></div>
+    <label class="switch"${tipAttr('關閉後保留現有算式，暫停使用這條條件。')}><input type="checkbox" role="switch" data-cond="show_formula"${m.show_formula?' checked':''}><span aria-hidden="true"></span>使用手動條件算式</label>
+    <label class="switch"${tipAttr('從策略的 open、raise_position、stop_profit、stop_loss 條件 (c1、c2…) 轉成算式，加入手動條件算式。三個開關可同時開啟。')}><input type="checkbox" role="switch" data-cond="show_strategy"${m.show_strategy?' checked':''}><span aria-hidden="true"></span>從策略條件加入</label></div>
+    ${m.show_strategy?renderStrategyBox():''}
     <div id="rsCondRows">${renderRows()}</div>
     ${m.show_formula?`<fieldset class="rs-formula" id="rsFormulaBox"><span class="rs-lab">手動條件算式${help('支援欄位、四則運算、比較、and／or／not，以及 min、max、sqrt、log、exp、rolling_zscore。算式視為一條條件，可與上方下拉條件一起使用。欄位優先採用完全相同的名稱，找不到 price 時會使用當根 K 棒的 close。')}</span>
       <div class="rs-ace" id="rsFormula"></div><div class="rs-formula-foot"><span class="note" id="rsFormulaHint">Ctrl+Enter 套用算式</span><button type="button" class="btn small" data-act="formula">套用算式</button></div></fieldset>`:''}
@@ -294,13 +302,13 @@ function renderRows(){
     if(col)row.op=op;
     let value='';
     if(!col)value='';
-    else if(op==='介於'){value=`<label class="rs-field"><span>下限</span><input type="text" data-row="${row.id}" data-attr="value" value="${esc(row.value??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':''}" title="包含下限。"></label><label class="rs-field"><span>上限</span><input type="text" data-row="${row.id}" data-attr="upper" value="${esc(row.upper??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':''}" title="包含上限；日期包含當天全部時間。"></label>`;}
+    else if(op==='介於'){value=`<label class="rs-field"><span>下限</span><input type="text" data-row="${row.id}" data-attr="value" value="${esc(row.value??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':''}"${kind==='datetime'?' data-date="time"':''} title="包含下限。"></label><label class="rs-field"><span>上限</span><input type="text" data-row="${row.id}" data-attr="upper" value="${esc(row.upper??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':''}"${kind==='datetime'?' data-date="time"':''} title="包含上限；日期包含當天全部時間。"></label>`;}
     else if(![...NULL_OPS,...EMPTY_OPS].includes(op)){
       let cats=null;if(kind==='bool')cats=['true','false'];else if((kind==='str'||col.categories)&&['等於','不等於'].includes(op))cats=col.categories||[];
       if(cats){const cur=String(row.value??''),choices=[...new Set(['',...cats,...(cur?[cur]:[]),'自行輸入…'])],def=row.choice??cur;
         value=`<label class="rs-field"><span>條件值</span><select data-row="${row.id}" data-attr="choice">${choices.map(o=>`<option value="${esc(o)}"${o===(choices.includes(def)?def:'')?' selected':''}>${esc(o)}</option>`).join('')}</select></label>`;
         if(def==='自行輸入…')value+=`<label class="rs-field"><span>條件 ${i+1} 自訂值</span><input type="text" data-row="${row.id}" data-attr="value" value="${esc(cur)}"></label>`;}
-      else value=`<label class="rs-field"><span>條件值</span><input type="text" data-row="${row.id}" data-attr="value" value="${esc(row.value??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':'輸入條件值'}"></label>`;}
+      else value=`<label class="rs-field"><span>條件值</span><input type="text" data-row="${row.id}" data-attr="value" value="${esc(row.value??'')}" placeholder="${kind==='datetime'?'YYYY-MM-DD HH:mm:ss':'輸入條件值'}"${kind==='datetime'?' data-date="time"':''}></label>`;}
     else value='<span class="phase rs-noval">不需要條件值</span>';
     h+=`<div class="rs-cond-row">${warn}<label class="rs-field"><span>條件 ${i+1} 欄位</span><select data-row="${row.id}" data-attr="field">${names.includes(row.field)?'':'<option value="" selected></option>'}${names.map(n=>`<option value="${esc(n)}"${n===row.field?' selected':''}>${esc(n)}</option>`).join('')}</select></label>
       <label class="rs-field"${tipAttr('欄位型態：'+kind)}><span>運算子</span><select data-row="${row.id}" data-attr="op">${list.map(o=>`<option${o===op?' selected':''}>${esc(o)}</option>`).join('')}</select></label>
@@ -341,7 +349,7 @@ function appliedConditions(){
 function mountFormula(){
   const box=document.getElementById('rsFormula');if(!box||!window.ace)return;
   ace.config.set('basePath','/vendor/ace');
-  const ed=R.ace=ace.edit(box);
+  const ed=R.ace=G.aceZoomFix(ace.edit(box));
   ed.setOptions({showPrintMargin:false,tabSize:4,useSoftTabs:true,fontSize:'13px',highlightActiveLine:false,showGutter:false,minLines:3,maxLines:10,wrap:true,
     fontFamily:'ui-monospace,Consolas,"Cascadia Mono",monospace',placeholder:'ATR < std15 and (ATR * 3 < cum_high - price)'});
   ed.session.setMode('ace/mode/python');ed.session.setUseWorker(false);
@@ -354,11 +362,59 @@ function mountFormula(){
 }
 function applyFormula(explicit=true){
   if(!R.ace)return;const v=R.ace.getValue(),hint=document.getElementById('rsFormulaHint');
-  if(v.length>2000){if(hint)hint.textContent='算式最多 2,000 字元';if(explicit)G.focusField('#rsFormula','條件算式最多 2,000 個字元。');return false;}
+  if(v.length>8000){if(hint)hint.textContent='算式最多 8,000 字元';if(explicit)G.focusField('#rsFormula','條件算式最多 8,000 個字元。');return false;}
   if(v===R.cond.formula)return;
   R.cond.formula=v;saveCond();if(hint)hint.textContent='Ctrl+Enter 套用算式';
   const rows=document.getElementById('rsCondRows');if(rows)rows.innerHTML=renderRows();
   runCheck();
+}
+
+// ------------------------------------------------------------------ 從策略條件加入
+// 讀編輯器目前的策略類別 (含未存檔修改)，由後端把 check() 裡回傳 ('cN', True) 的條件轉成算式
+const ST_MODES=[['replace','取代目前算式'],['and','以 AND 加入'],['or','以 OR 加入']];
+let stData={key:'',conditions:[],error:'',loading:false};
+function renderStrategyBox(){
+  const m=R.cond;
+  return `<fieldset class="rs-formula rs-strat" id="rsStratBox"><span class="rs-lab">從策略條件加入${help('選擇策略類別與條件編號，轉成算式後加入下方的手動條件算式 (會自動開啟)。區域變數會代入、trade.get 的別名換回欄位名稱，類別開頭回傳 (\'\', False) 的排除條件以 not (...) 加上。策略執行時才有的值 (args、reasons…) 無法轉換，會列在警告中請手動修改。')}</span>
+    <div class="rs-strat-row">
+      <label class="rs-field"><span>類別</span><select data-st="st_class">${Object.entries(ST_CLASSES).map(([k,c])=>`<option value="${k}"${k===m.st_class?' selected':''}>${k} (${c})</option>`).join('')}</select></label>
+      <label class="rs-field"><span>條件</span><select data-st="st_code" id="rsStCode"><option>讀取中…</option></select></label>
+      <label class="rs-field"><span>加入方式</span><select data-st="st_mode">${ST_MODES.map(([k,l])=>`<option value="${k}"${k===m.st_mode?' selected':''}>${l}</option>`).join('')}</select></label>
+      <button type="button" class="btn small" data-act="st-add" id="rsStAdd" disabled>加入</button>
+    </div>
+    <pre class="rs-strat-pre" id="rsStPre" hidden></pre><div id="rsStWarn"></div></fieldset>`;
+}
+async function loadStrategyConditions(){
+  if(!document.getElementById('rsStratBox'))return;
+  const cls=ST_CLASSES[R.cond.st_class];
+  let classes=G.editor.classes();
+  if(typeof classes[cls]!=='string'){try{classes=(await G.api('/api/bt/strategy')).classes||{};}catch(_){classes={};}}
+  const source=classes[cls]||'',names=columns().map(c=>c.name),key=cls+'|'+source+'|'+names.join(',');
+  if(key===stData.key&&!stData.loading){renderStrategyPreview();return;}
+  stData={key,conditions:[],error:'',loading:true};renderStrategyPreview();
+  if(!source){stData={key,conditions:[],error:`策略腳本沒有 ${cls} 類別。`,loading:false};renderStrategyPreview();return;}
+  try{const r=await G.api('/api/research/strategy-conditions',{method:'POST',body:{source,columns:names}});
+    if(stData.key===key)stData={key,conditions:r.conditions||[],error:(r.conditions||[]).length?'':`${cls} 沒有回傳 ('cN', True) 的條件。`,loading:false};}
+  catch(error){if(stData.key===key)stData={key,conditions:[],error:error.message,loading:false};}
+  renderStrategyPreview();
+}
+function currentStrategyCondition(){return stData.conditions.find(c=>c.code===R.cond.st_code)||stData.conditions[0]||null;}
+function renderStrategyPreview(){
+  const sel=document.getElementById('rsStCode'),pre=document.getElementById('rsStPre'),warn=document.getElementById('rsStWarn'),btn=document.getElementById('rsStAdd');
+  if(!sel)return;
+  if(stData.loading){sel.innerHTML='<option>讀取中…</option>';pre.hidden=true;warn.innerHTML='';btn.disabled=true;return;}
+  const cur=currentStrategyCondition();
+  sel.innerHTML=stData.conditions.length?stData.conditions.map(c=>`<option value="${esc(c.code)}"${cur&&c.code===cur.code?' selected':''}>${esc(c.code)}${c.warnings.length?' ⚠':''}</option>`).join(''):'<option value="">—</option>';
+  btn.disabled=!cur;pre.hidden=!cur;pre.textContent=cur?cur.expression:'';
+  warn.innerHTML=stData.error?`<p class="excl warn">${esc(stData.error)}</p>`
+    :cur&&cur.warnings.length?`<p class="excl warn">加入後需要修改：研究資料沒有下列值<br>${cur.warnings.map(w=>'• '+esc(w)).join('<br>')}</p>`:'';
+}
+function addStrategyCondition(){
+  const cur=currentStrategyCondition();if(!cur)return;
+  const old=(R.ace?R.ace.getValue():R.cond.formula).trim(),mode=R.cond.st_mode;
+  R.cond.formula=!old||mode==='replace'?cur.expression:`(\n${old}\n) ${mode} (\n${cur.expression}\n)`;
+  R.cond.show_formula=true;saveCond();renderLeft();runCheck();
+  G.toast(`已加入 ${R.cond.st_class} ${cur.code} 的條件${cur.warnings.length?'，請修改標示的部分':''}`,!!cur.warnings.length);
 }
 
 // ------------------------------------------------------------------ 即時檢查 (衍生欄位、條件筆數)
@@ -540,7 +596,9 @@ function bindLeft(){
     if(act==='reload')load();
     else if(act==='run')RS.run();
     else if(act==='formula')applyFormula(true);
-    else if(act==='clear-cond'){R.cond={rows:[{id:uid()}],match:'AND',formula:'',show_rows:R.cond.show_rows,show_formula:R.cond.show_formula};saveCond();renderLeft();runCheck();}
+    else if(act==='clear-cond'){const m=R.cond;R.cond={rows:[{id:uid()}],match:'AND',formula:'',show_rows:m.show_rows,show_formula:m.show_formula,
+      show_strategy:m.show_strategy,st_class:m.st_class,st_code:m.st_code,st_mode:m.st_mode};saveCond();renderLeft();runCheck();}
+    else if(act==='st-add')addStrategyCondition();
     else if(act==='unfold'){G.setUi('research.folded',false);renderLeft();}
     else if(act==='export')openExport();
     else if(act==='validation')toValidation();
@@ -549,6 +607,7 @@ function bindLeft(){
     const t=e.target;
     if(t.dataset.act==='fold'){G.setUi('research.folded',t.checked);renderLeft();return;}
     if(t.dataset.cond){R.cond[t.dataset.cond]=t.checked;saveCond();renderLeft();runCheck();return;}
+    if(t.dataset.st){R.cond[t.dataset.st]=t.value;saveCond();if(t.dataset.st==='st_class'){R.cond.st_code='';loadStrategyConditions();}else renderStrategyPreview();return;}
     if(t.dataset.row){const row=R.cond.rows.find(r=>r.id===t.dataset.row);if(!row)return;const a=t.dataset.attr;row[a]=t.value;
       if(a==='choice'&&t.value!=='自行輸入…')row.value=t.value;
       if(a==='field'){for(const k of ['op','value','upper','choice'])delete row[k];}
@@ -624,7 +683,7 @@ async function openExport(){
   dlg.querySelector('[data-close]').onclick=()=>dlg.close();
   const view=dlg.querySelector('#rsDraftView');
   dlg.querySelector('details').addEventListener('toggle',function once(){if(!window.ace||view.dataset.ok)return;view.dataset.ok='1';
-    const ed=ace.edit(view);ed.setOptions({readOnly:true,showPrintMargin:false,fontSize:'12px',maxLines:30,minLines:6,highlightActiveLine:false,fontFamily:'ui-monospace,Consolas,monospace'});
+    const ed=G.aceZoomFix(ace.edit(view));ed.setOptions({readOnly:true,showPrintMargin:false,fontSize:'12px',maxLines:30,minLines:6,highlightActiveLine:false,fontFamily:'ui-monospace,Consolas,monospace'});
     ed.session.setMode('ace/mode/python');ed.session.setUseWorker(false);ed.setTheme(G.prefs.theme==='dark'?'ace/theme/tomorrow_night':'ace/theme/textmate');ed.setValue(p.source,-1);});
   dlg.querySelector('#rsExportSave').onclick=async()=>{
     const btn=dlg.querySelector('#rsExportSave');btn.disabled=true;

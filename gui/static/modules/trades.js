@@ -16,15 +16,15 @@ const S = TR.state = { visible: false, mode: null, snapshot: null, rec: null, fl
 // ------------------------------------------------------------ 版面
 const root = $('pg-trades');
 root.innerHTML = `
-  <section class="card tr-recbar" aria-label="回測紀錄與績效">
-    <div class="ws-hist">
-      <label class="switch mode-switch" id="trMode" title="切換 short／long 回測紀錄。關閉為短線，開啟為長線。"><input type="checkbox" id="trModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label>
-      <label class="acct"><span>回測紀錄</span><select id="trHistory" aria-label="回測紀錄"></select></label>
-      <span class="note" id="trRecNote"></span>
-    </div>
+  <section class="card tr-recbar" aria-label="回測績效與回測紀錄">
     <div class="metrics" id="trMetrics"></div>
+    <select id="trHistory" aria-label="回測紀錄" hidden></select>
+    <div class="pop tr-recpop" id="trRecPop" role="dialog" aria-label="回測紀錄列表" hidden>
+      <b id="trRecTitle">回測紀錄</b><div class="tr-reclist" id="trRecList"></div>
+    </div>
+    <span class="note" id="trRecNote"></span>
   </section>
-  <div class="tr-titlebar"><h2>回測結果分析</h2><div class="tr-market" id="trMarket"></div></div>
+  <div class="tr-titlebar"><div class="tr-market" id="trMarket"></div></div>
   <div class="tr-split" id="trSplit">
     <section class="card tr-pane tr-left" id="trLeft" aria-label="回測交易明細"></section>
     <div class="tr-gutter" id="trGutter" role="separator" aria-orientation="vertical" aria-label="中間分隔線（可拖曳或使用方向鍵，雙擊重設）" tabindex="0"></div>
@@ -101,8 +101,15 @@ TR.refreshView = () => renderView();
 TR.market = $('trMarket');
 
 // ------------------------------------------------------------ 回測紀錄列 (全站共用的紀錄選取與績效)
-$('trModeLong').onchange = async () => {
-  const mode = $('trModeLong').checked ? 'long' : 'short'; if (mode === S.mode) return;
+// 長短線開關放在「回測交易明細」的「全部」左邊；左欄每次重畫都把同一個開關放回去 (沒有交易時放在標題列)
+const modeSwitch = document.createElement('div'); modeSwitch.innerHTML = '<label class="switch mode-switch" id="trMode" title="切換 short／long 回測紀錄。關閉為短線，開啟為長線。"><input type="checkbox" id="trModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label>';
+const modeInput = modeSwitch.querySelector('input');
+// trades_lib.js 可能還沒載入，不用 TR.el；取出 label 本身
+const modeLabel = modeSwitch.firstElementChild;
+const modeRange = document.createElement('span'); modeRange.className = 'note ws-range';
+modeLabel.after(modeRange);
+modeInput.onchange = async () => {
+  const mode = modeInput.checked ? 'long' : 'short'; if (mode === S.mode) return;
   S.mode = mode; S.trial = null;
   try { await api('/api/bt/mode', { method: 'PUT', body: { mode: S.mode } }); } catch (error) { toast(error.message, true); }
   G.refreshResults(); loadAll();
@@ -112,20 +119,52 @@ $('trHistory').onchange = async () => {
   try { await api('/api/bt/select', { method: 'POST', body: { mode: S.mode, id: $('trHistory').value } }); } catch (error) { toast(error.message, true); }
   G.refreshResults(); loadAll();
 };
+// 回測紀錄列表 (點「回測總損益」開關；驗證試驗期間不能切換紀錄)
+function recPop(open) {
+  const pop = $('trRecPop');
+  if (open && $('trHistory').disabled) { if (S.rec?.trial) toast('目前顯示策略驗證試驗；請先回到策略驗證', true); return; }
+  pop.hidden = !open;
+  $('trMetrics').querySelector('[data-rec]')?.setAttribute('aria-expanded', String(open));
+  if (open) pop.querySelector('.tr-recitem.on')?.scrollIntoView({ block: 'nearest' });
+}
+$('trMetrics').addEventListener('click', e => { if (e.target.closest('[data-rec]')) recPop($('trRecPop').hidden); });
+$('trMetrics').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-rec]')) { e.preventDefault(); recPop($('trRecPop').hidden); }
+});
+$('trRecList').addEventListener('click', e => {
+  const item = e.target.closest('.tr-recitem');
+  if (!item) return;
+  recPop(false);
+  const select = $('trHistory');
+  if (select.value !== item.dataset.id) { select.value = item.dataset.id; select.dispatchEvent(new Event('change')); }
+});
+document.addEventListener('click', e => {
+  if (!$('trRecPop').hidden && !e.target.closest('#trRecPop,#trMetrics [data-rec]')) recPop(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('trRecPop').hidden) { recPop(false); $('trMetrics').querySelector('[data-rec]')?.focus(); }
+});
 function renderResults() {
   const r = S.results || { history: { cards: [] }, summary: { items: [] } };
-  $('trModeLong').checked = S.mode === 'long';
+  modeInput.checked = S.mode === 'long';
+  G.showDataRange?.(modeRange, S.mode);
   const cards = r.history?.cards || [];
   $('trHistory').innerHTML = cards.length ? cards.map(c => `<option value="${esc(c.id)}"${c.id === r.history.current ? ' selected' : ''}>${c.benchmark ? '★ ' : ''}${c.marked ? '◆ ' : ''}${esc(c.title)} · ${esc(c.time)} · ${esc(c.profit)}${c.holdout ? ' · 🔒保留期' : ''}</option>`).join('') : '<option value="">尚無回測紀錄</option>';
   $('trHistory').disabled = !cards.length || !!S.rec?.trial;
   $('trRecNote').textContent = S.rec?.trial ? '目前顯示策略驗證試驗；回到策略驗證或切換紀錄即可恢復' : '';
+  $('trRecNote').hidden = !S.rec?.trial;
+  $('trRecTitle').textContent = `回測紀錄 · ${S.mode || ''}`;
+  $('trRecList').innerHTML = cards.length ? cards.map(c => `<button type="button" class="tr-recitem${c.id === r.history.current ? ' on' : ''}" data-id="${esc(c.id)}" aria-pressed="${c.id === r.history.current}"><b>${c.benchmark ? '★ ' : ''}${c.marked ? '◆ ' : ''}${esc(c.title)}</b><span>${esc(c.time)}</span><span class="num">${esc(c.profit)}</span>${c.holdout ? '<span>🔒保留期</span>' : ''}</button>`).join('') : '<p class="empty">尚無回測紀錄</p>';
   const items = r.summary?.items || [];
   $('trMetrics').innerHTML = items.length ? items.map(item => {
     const value = item.record_high ? 'gold' : item.change > 0 ? 'inc' : item.change < 0 ? 'dec' : '';
     const delta = item.key === 'TotalProfit' && item.record_high ? 'gold' : item.delta_change > 0 ? 'inc' : item.delta_change < 0 ? 'dec' : 'mut';
-    return `<div class="metric" title="${esc(item.help)}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
+    // 回測總損益：點一下展開回測紀錄列表
+    const open = item.key === 'TotalProfit' ? ` data-rec tabindex="0" role="button" aria-haspopup="dialog" aria-expanded="${!$('trRecPop').hidden}"` : '';
+    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open ? '\n點一下展開回測紀錄' : ''}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
   }).join('') : '';
   $('trMetrics').hidden = !items.length;
+  if (!items.length) recPop(false);
 }
 
 // ------------------------------------------------------------ 讀取
@@ -150,7 +189,7 @@ async function loadAll() {
     renderResults();
     await loadFilter(seq);
   } catch (error) {
-    if (seq === S.seq) { $('trLeft').innerHTML = `<p class="tr-err">${esc(error.message)}</p>`; $('trView').innerHTML = ''; }
+    if (seq === S.seq) { $('trLeft').innerHTML = `<p class="tr-err">${esc(error.message)}</p>`; $('trLeft').prepend(modeLabel, modeRange); $('trView').innerHTML = ''; }
   }
 }
 // 統計／交易抽屜帶來的條件 (_statistics_drill)：取代交易篩選、清除勾選、交易篩選設為「全部」
@@ -179,7 +218,7 @@ async function loadFilter(seq = ++S.seq) {
 function renderLeft() {
   const left = $('trLeft');
   left.replaceChildren();
-  if (!S.rec) { left.innerHTML = `<p class="tr-info">${esc(S.recNone || '讀取中…')}</p>`; return; }
+  if (!S.rec) { left.append(TR.el('<div class="head"><h2>回測交易明細</h2></div>')); left.lastChild.append(modeLabel, modeRange); left.append(TR.el(`<p class="tr-info">${esc(S.recNone || '讀取中…')}</p>`)); return; }
   const rec = S.rec;
   if (rec.trial) {
     const row = TR.el(`<div class="tr-trial"><span>策略驗證 · ${esc(rec.trial_label || S.trial?.label || '')}</span><button type="button" class="btn small">← 回到策略驗證</button></div>`);
@@ -196,8 +235,9 @@ function renderLeft() {
     row.querySelector('button').onclick = () => G.go('workspace:statistics', { returnFrom: 'trades', section: origin.section || 'reason', origin });
     left.append(row);
   }
-  if (!rec.rows.length) { left.append(TR.el('<p class="tr-info">本次沒有交易，仍可瀏覽 KBar 與技術指標。</p>')); return; }
+  if (!rec.rows.length) { left.querySelector('.head').append(modeLabel, modeRange); left.append(TR.el('<p class="tr-info">本次沒有交易，仍可瀏覽 KBar 與技術指標。</p>')); return; }
   const actions = TR.el('<div class="tr-actions"></div>');
+  actions.append(modeLabel, modeRange);
   actions.append(TR.radio(['全部', '獲利', '虧損'], TR.profit(), v => { TR.set(TR.profitKey(), v); loadFilter(); }, '交易篩選'));
   const clear = TR.el('<button type="button" class="btn small">顯示全部 K 線／清除選取</button>');
   clear.onclick = () => { TR.setSelection([]); TR.openPanel('price'); renderLeft(); renderView(); };

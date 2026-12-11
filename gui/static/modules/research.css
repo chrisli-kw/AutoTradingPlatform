@@ -79,6 +79,11 @@
 .rs-ace-ro{min-height:120px}
 .rs-formula-foot,.rs-filter-foot{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .rs-formula-foot .note{font-size:12px;color:var(--muted)}
+/* 從策略條件加入：類別、條件、加入方式一列，下方預覽轉換後的算式 */
+.rs-strat-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px}
+.rs-strat-row .rs-field{min-width:110px;flex:1}
+.rs-strat-pre{margin:6px 0 0;max-height:180px;overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.rs-strat .excl{margin-top:6px}
 #rsCondCount.bad{color:var(--up)}
 
 /* 步驟 3 */
@@ -98,7 +103,7 @@
 .rs-stale{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;padding:8px 12px;border-radius:10px;border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);font-size:13px}
 .rs-res-layout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:12px;align-items:start}
 .rs-res-layout.stale .rs-res-content{opacity:.55}
-.rs-res-tabs{display:grid;gap:3px;position:sticky;top:8px}
+.rs-res-tabs{display:grid;gap:3px;position:sticky;top:calc(var(--top-h,0px) + 8px)}
 .rs-res-tab{display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid transparent;background:none;border-radius:8px;padding:7px 10px;cursor:pointer;text-align:left;color:var(--ink)}
 .rs-res-tab:hover{background:var(--soft)}
 .rs-res-tab[aria-selected=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
@@ -129,7 +134,7 @@
 .rs-wrow{display:grid;grid-template-columns:76px 30px minmax(0,1fr) 30px 78px;gap:6px;align-items:center;font-size:13px}
 .rs-wrow input[type=range]{width:100%;accent-color:var(--accent)}
 .rs-wrow input[type=number]{padding:4px 6px;min-height:30px;width:100%}
-.rs-table .scroll{max-height:420px;border:1px solid var(--line);border-radius:8px}
+.rs-table .scroll{border:1px solid var(--line);border-radius:8px}
 .rs-table thead th{position:sticky;top:0;background:var(--surface);cursor:pointer;user-select:none}
 .rs-table td{padding:5px 6px}
 .rs-table tbody tr:hover td{background:var(--soft)}
@@ -169,6 +174,14 @@
 /* 左右分隔線 (舊版 splitter)：預設 39:61，拖曳／←→ 調整 */
 .rs-main{position:relative;column-gap:24px}
 .rs-main.stacked{grid-template-columns:minmax(0,1fr)!important}
+/* 統一捲動 (桌面，左右並排時)：設定與結果兩個區塊各自捲動，整頁不捲動 */
+@media(min-width:780px){
+  #pg-research.page:has(.rs-main:not(.stacked)){overflow:hidden}
+  #pg-research .rs-main:not(.stacked){align-items:stretch;min-height:0;grid-template-rows:minmax(0,1fr)}
+  #pg-research .rs-main:not(.stacked)>:is(.rs-left,.rs-right){min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable}
+  #pg-research .rs-main:not(.stacked)>.rs-right>*{flex-shrink:0}
+  #pg-research .rs-main:not(.stacked) .rs-res-tabs{top:0}
+}
 .rs-split{position:absolute;top:0;bottom:0;width:12px;z-index:5;cursor:col-resize;touch-action:none;border-radius:4px}
 .rs-split::before{content:"";position:absolute;top:0;bottom:0;left:5px;width:2px;border-radius:3px;background:var(--line)}
 .rs-split:hover::before,.rs-split:focus-visible::before{background:var(--accent)}

@@ -11,11 +11,12 @@
   const { esc, api, toast } = G;
 
   // ------------------------------------------------------------ 回測紀錄列表與清除
-  const hist = $('wsHistory')?.closest('.ws-hist');
-  if (!hist) return;
+  const perf = $('wsHistory')?.closest('.ws-perf');
+  if (!perf) return;
   const more = document.createElement('details');
   more.className = 'menu-pop wsx-more';
-  more.innerHTML = `<summary class="icon-btn" title="切換回測紀錄、標記 Benchmark 與清除紀錄" aria-label="展開其他回測紀錄"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+  // 點績效列的「回測總損益」展開列表；原生 select 隱藏 (仍負責目前選取與 change 流程)，summary 不顯示
+  more.innerHTML = `<summary tabindex="-1" aria-hidden="true"></summary>
     <div class="pop wsx-pop" role="dialog" aria-label="回測紀錄列表">
       <div class="wsx-pop-head"><b id="wsxTitle">回測紀錄</b><span class="note">點選紀錄會固定顯示完整 Summary，可再點另一筆並排比較</span></div>
       <div class="wsx-list" id="wsxList"></div>
@@ -24,7 +25,14 @@
         <span id="wsxClearTip" hidden></span>
       </div>
     </div>`;
-  $('wsHistory').closest('label').after(more);
+  $('wsHistory').after(more);
+  const recBtn = () => $('wsMetrics').querySelector('[data-rec]');
+  const syncExpanded = () => recBtn()?.setAttribute('aria-expanded', String(more.open));
+  new MutationObserver(syncExpanded).observe($('wsMetrics'), { childList: true });
+  $('wsMetrics').addEventListener('click', e => { if (e.target.closest('[data-rec]')) more.open = !more.open; });
+  $('wsMetrics').addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-rec]')) { e.preventDefault(); more.open = !more.open; }
+  });
   let previews = [], previewKey = '', clearSeen;
   const armed = { id: null, timer: 0 };   // 列表 × 刪除：按兩次才刪除
 
@@ -68,12 +76,12 @@
     clear.textContent = history.clearing ? '清除中…' : '清除回測紀錄';
     $('wsxClearTip').textContent = clearHelp();
   }
-  more.addEventListener('toggle', () => { if (more.open) loadPreviews(); else hideClearTip(); });
-  document.addEventListener('click', e => { if (more.open && !more.contains(e.target) && !e.target.closest('.wsx-compare,.wsx-summary')) more.open = false; });
+  more.addEventListener('toggle', () => { syncExpanded(); if (more.open) loadPreviews(); else hideClearTip(); });
+  document.addEventListener('click', e => { if (more.open && !more.contains(e.target) && !e.target.closest('.wsx-compare,.wsx-summary,#wsMetrics [data-rec]')) more.open = false; });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || !more.open) return;
     if (pinned.length || popup) return;   // 先關閉 Summary，再按一次 Esc 才收起列表
-    more.open = false; more.querySelector('summary').focus();
+    more.open = false; recBtn()?.focus();
   });
   async function itemAction(button, id) {
     const busy = historyBusy();
@@ -122,7 +130,7 @@
   function scheduleClose() { clearTimeout(hideTimer); hideTimer = setTimeout(closePreview, 250); }
   function anchorRect() {
     const pop = more.open ? more.querySelector('.wsx-pop') : null;
-    return (pop || $('wsHistory').closest('label')).getBoundingClientRect();
+    return (pop || recBtn() || perf).getBoundingClientRect();
   }
   function place(el, wide) {
     const r = anchorRect(), side = more.open;
@@ -186,14 +194,14 @@
       const id = idOf(e);
       if (!id) return;
       clearTimeout(hideTimer); clearTimeout(showTimer);
-      const anchor = e.target.closest('.wsx-card') || el;
+      const anchor = e.target.closest('.wsx-card,[data-rec]') || el;
       showTimer = setTimeout(() => { if (anchor.matches(':hover')) showPreview(id); }, HOVER_DELAY);
     });
     el.addEventListener('pointerout', e => { if (!el.contains(e.relatedTarget)) { clearTimeout(showTimer); scheduleClose(); } });
   }
-  hoverable($('wsHistory').closest('label'), () => $('wsHistory').value);
+  hoverable($('wsMetrics'), e => e.target.closest('[data-rec]') ? $('wsHistory').value : '');
   hoverable($('wsxList'), e => e.target.closest('.wsx-card')?.dataset.id);
-  $('wsHistory').addEventListener('mousedown', () => { clearTimeout(showTimer); closePreview(); });
+  $('wsMetrics').addEventListener('mousedown', e => { if (e.target.closest('[data-rec]')) { clearTimeout(showTimer); closePreview(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && (popup || pinned.length)) { e.preventDefault(); closeAll(); } }, true);
   document.addEventListener('pointerdown', e => {
     if (popup && !popup.contains(e.target) && !e.target.closest('.wsx-card')) closePreview();
@@ -272,9 +280,11 @@
   head.append(tools);
   const foot = document.createElement('div');
   foot.className = 'wsx-foot';
-  foot.innerHTML = `<span id="wsxPos">Ln 1, Col 1</span><span class="note">Ctrl+Enter 回測 · Ctrl+S 儲存 · Ctrl+E 視窗 · Ctrl+F 搜尋 · Ctrl+H 取代</span>
+  foot.innerHTML = `<span id="wsxPos">Ln 1, Col 1</span>
     <span class="wsx-grip" id="wsxGrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="拖曳調整編輯區高度" title="拖曳調整編輯區高度 (↑↓ 微調，雙擊還原)">⠿</span>`;
   $('wsEditor').after(foot);
+  // 儲存／執行回測／資料操作 (含儲存狀態與說明) 放在編輯區右下角、拖曳調整高度圖示的左邊
+  $('wsxGrip').before(card.querySelector('.ws-run'));
   // 策略編輯視窗的標題列 (拖曳移動) 與右側「差異與佇列」
   const winbar = document.createElement('div');
   winbar.className = 'wsx-winbar';
@@ -496,6 +506,8 @@
     else { editorEl.style.height = ''; editorEl.style.minHeight = ''; editorEl.style.flex = ''; }
     G.editor.ace?.resize();
   }
+  // 沒有自訂高度時編輯器由 CSS (flex) 填滿左區塊剩餘高度；尺寸一變就讓 Ace 重新排版
+  new ResizeObserver(() => G.editor.ace?.resize()).observe(editorEl);
   function setHeight(h, save = true) {
     h = h ? Math.max(280, Math.min(1800, Math.round(h))) : 0;
     if (save) G.setUi('wsEditorHeight', h); else { editorEl.style.height = h + 'px'; editorEl.style.minHeight = '0'; editorEl.style.flex = 'none'; G.editor.ace?.resize(); return; }
@@ -625,6 +637,8 @@
     if (expanded) runActs.append(...runRow.children);
     else runRow.append(...runActs.children);
     runRow.hidden = expanded;
+    // 進度條平常在置頂的績效列下方；視窗模式放回編輯區內 (與原本相同)，關閉時再放回績效列
+    if (expanded) head.before($('wsProgress')); else $('wsMetrics').after($('wsProgress'));
     $('wsxExpand').setAttribute('aria-pressed', String(expanded));
     $('wsxExpand').title = expanded ? '關閉策略編輯視窗 (Ctrl+E／Esc)' : '在大視窗編輯策略並回測 (Ctrl+E)，Esc 關閉';
     if (remember) saveWin({ open: expanded });

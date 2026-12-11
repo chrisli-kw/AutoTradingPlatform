@@ -354,7 +354,7 @@ function buildChart(){
     lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>({priceRange:{minValue:-1,maxValue:1}})});
     s.priceScale().applyOptions({scaleMargins:{top,bottom}});return s;};
   chart.sellMarks=band('sellMarks',.01,.95);chart.buyMarks=band('buyMarks',.74,.21);
-  chart.subscribeCrosshairMove(param=>{featHover=param.time?param:null;renderFeatLegend();});
+  chart.subscribeCrosshairMove(param=>{featHover=param.time?param:null;renderFeatLegend();barTip(param,$('chart'));});
   chart.timeScale().subscribeVisibleLogicalRangeChange(()=>queueMarkLines());
   main.priceScale().applyOptions({scaleMargins:{top:.08,bottom:.27}});
   chart.colors=c;
@@ -438,6 +438,7 @@ function drawChart(){
   const grid=[];
   if(session&&session.close>session.open){const size=minutes*60;for(let t=bucketOf(session.open+60,size);t<=bucketOf(session.close,size);t+=size)grid.push(t);}
   const byTime=new Map(bars.map(b=>[b[0],b]));
+  chart.barsByTime=byTime;
   const times=[...new Set([...grid,...bars.map(b=>b[0])])].sort((a,b)=>a-b);
   if(chart.mode==='line'){
     main.applyOptions({baseValue:{type:'price',price:base}});
@@ -573,7 +574,7 @@ function drawFeatures(bars,minutes){
       if(!priceLike)series.priceScale().applyOptions({scaleMargins:{top:.08,bottom:.22}});
       series.scaleId=scaleId;featSeries[name]=series;
     }
-    series.setData(points);series.lastValue=points.length?points[points.length-1].value:null;series.priceLike=priceLike;
+    series.setData(points);series.byTime=new Map(points.map(p=>[p.time,p.value]));series.lastValue=points.length?points[points.length-1].value:null;series.priceLike=priceLike;
   }
   renderFeatLegend();
 }
@@ -585,6 +586,29 @@ function renderFeatLegend(){
     return `<span title="${s.priceLike?'價格軸':'獨立縮放'}"><i style="background:${featColor(name)}"></i>${esc(name)} <b class="flat">${v===null||v===undefined?'—':Math.abs(v)>=1000?fmt(v,1):(+v).toPrecision(5).replace(/\.?0+$/,'')}</b>${s.priceLike?'':' <small class="mut">(獨立刻度)</small>'}</span>`;
   }).join('');
 }
+
+// 滑鼠指向的 K 棒：圖上有疊特徵或技術指標時，浮動提示顯示該根的時間、OHLC、各特徵與指標值
+let indHover=[];
+const tipNum=v=>v===null||v===undefined||!Number.isFinite(+v)?'—':Math.abs(v)>=1000?fmt(v,1):(+v).toPrecision(5).replace(/\.?0+$/,'');
+function barTip(param,host){
+  const feats=Object.entries(featSeries);
+  if(!chart||!param.time||!param.point||(!feats.length&&!indHover.length)){hideTip();return;}
+  const t=param.time,b=chart.barsByTime?.get(t);
+  // 圖的時間是「把本地時鐘當 UTC」的秒數，所以用 UTC 欄位格式化
+  const d=new Date(t*1000),p2=n=>String(n).padStart(2,'0');
+  const head=`${d.getUTCFullYear()}-${p2(d.getUTCMonth()+1)}-${p2(d.getUTCDate())} (${'日一二三四五六'[d.getUTCDay()]}) ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+  const row=(k,v,c='',dot='')=>`<div class="bar-tip-row"><span>${dot?`<i style="background:${dot}"></i>`:''}${esc(k)}</span><b class="${c}">${v}</b></div>`;
+  let html=`<strong>${head}</strong>`;
+  if(b){const up=b[4]>=b[1]?'up':'down';html+=row('開',fmt(b[1],b[1]%1?1:0))+row('高',fmt(b[2],b[2]%1?1:0))+row('低',fmt(b[3],b[3]%1?1:0))+row('收',fmt(b[4],b[4]%1?1:0),up);}
+  else html+=row('K 棒','無成交');
+  const lines=[...feats.map(([name,s])=>({name,color:featColor(name),v:s.byTime?.get(t)})),...indHover.map(l=>({name:l.name,color:l.color,v:l.byTime.get(t)}))];
+  if(lines.length)html+='<hr>'+lines.map(l=>row(l.name,tipNum(l.v),'',l.color)).join('');
+  // 圖在套用介面縮放 (CSS zoom) 的容器裡：param.point 是圖內座標，換成畫面座標
+  const r=host.getBoundingClientRect(),z=host.offsetWidth?r.width/host.offsetWidth:1;
+  const at={clientX:r.left+param.point.x*z,clientY:r.top+param.point.y*z};
+  showTip(html,at);tip.classList.add('bar-tip');moveTip(at);
+}
+for(const id of ['chart','indChart'])$(id).addEventListener('mouseleave',()=>hideTip());
 
 // ------------------------------------------------------------------ 回測區頁首的即時報價
 let pcr=null;
@@ -684,6 +708,7 @@ function indSubChart(){
   const link=(from,to)=>from.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(!r||indSync)return;indSync=true;to.timeScale().setVisibleLogicalRange(r);indSync=false;});
   link(chart,indChart);link(indChart,chart);
   indChart.owner=chart;
+  indChart.subscribeCrosshairMove(param=>barTip(param,$('indChart')));
   return indChart;
 }
 function dropSubChart(){if(indChart){indChart.remove();indChart=null;}indSub=new Map();$('indChart').hidden=true;}
@@ -691,6 +716,7 @@ function drawIndicators(bars,times){
   if(indChart&&indChart.owner!==chart)dropSubChart();
   const active=INDICATORS.filter(d=>indConf(d.id).on);
   const legend=[];
+  indHover=[];
   if(!chart||!bars.length||!active.length){if(chart)indPrune(indSeries,chart);dropSubChart();$('indLegend').hidden=true;return;}
   const index=new Map(bars.map((b,i)=>[b[0],i]));
   const toData=values=>times.map(t=>{const i=index.get(t),v=i===undefined?null:values[i];return v===null||v===undefined||!Number.isFinite(v)?{time:t}:{time:t,value:v};});
@@ -701,6 +727,7 @@ function drawIndicators(bars,times){
       const col=IND_COLORS[color++%IND_COLORS.length];
       const s=indLine(indSeries,chart,line.name,()=>chart.addLineSeries({lineWidth:1.5,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false}));
       s.applyOptions({color:col});s.setData(toData(line.values));
+      indHover.push({name:line.name,color:col,byTime:new Map(bars.map((b,i)=>[b[0],line.values[i]]))});
       legend.push({name:line.name,color:col,value:line.values[line.values.length-1]});
     }
   }
@@ -718,6 +745,7 @@ function drawIndicators(bars,times){
         else{s.applyOptions({color:col});s.setData(toData(line.values));}
         s.priceScale().applyOptions({scaleMargins:{top:top+.06,bottom:bottom+.04}});
         if(fresh)for(const level of line.levels||[])s.createPriceLine({price:level,color:chart.colors.muted,lineWidth:1,lineStyle:2,axisLabelVisible:false});
+        indHover.push({name:line.name,color:line.kind==='hist'?chart.colors.muted:col,byTime:new Map(bars.map((b,i)=>[b[0],line.values[i]]))});
         if(line.kind!=='hist')legend.push({name:line.name,color:col,value:line.values[line.values.length-1]});
       }
     });
@@ -822,10 +850,32 @@ const wsNative=()=>page==='workspace';
 const wsDirty=()=>ws.strategy?ws.strategy.order.filter(name=>ws.sessions[name]&&ws.sessions[name].getValue()!==ws.saved[name]):[];
 const DRAFT_KEY='gui-ws-draft';
 
+// 回測區 (#ws 等) 套用「介面縮放」(CSS zoom) 時，Ace 換算滑鼠位置 → 行列沒有考慮 zoom，越往下偏越多
+// (點折疊箭頭沒反應、點文字游標跑到別行)。依編輯區實際縮放比例把滑鼠座標換回 Ace 的座標系
+function aceZoomFix(editor){
+  const r=editor?.renderer;
+  if(!r||r.__zoomFix)return editor;
+  r.__zoomFix=true;
+  const zoom=()=>{const el=r.scroller,h=el.offsetHeight;return h?el.getBoundingClientRect().height/h:1;};
+  const toAce=(x,y)=>{const z=zoom();if(Math.abs(z-1)<.001)return [x,y];const b=r.scroller.getBoundingClientRect();return [b.left+(x-b.left)/z,b.top+(y-b.top)/z];};
+  for(const name of ['screenToTextCoordinates','pixelToScreenCoordinates']){
+    const orig=r[name].bind(r);
+    r[name]=(x,y)=>orig(...toAce(x,y));
+  }
+  // 反方向 (自動完成、提示框位置)：Ace 座標 → 畫面座標
+  const origText=r.textToScreenCoordinates.bind(r);
+  r.textToScreenCoordinates=(row,column)=>{
+    const p=origText(row,column),z=zoom();
+    if(Math.abs(z-1)<.001)return p;
+    const b=r.scroller.getBoundingClientRect();
+    return {pageX:b.left+(p.pageX-b.left)*z,pageY:b.top+(p.pageY-b.top)*z};
+  };
+  return editor;
+}
 function wsEditor(){
   if(ws.editor||!window.ace)return ws.editor;
   ace.config.set('basePath','/vendor/ace');
-  ws.editor=ace.edit('wsEditor');
+  ws.editor=aceZoomFix(ace.edit('wsEditor'));
   // 與舊版編輯器相同：無選取時 Ctrl+C／X 整行複製、標示目前行
   ws.editor.setOptions({showPrintMargin:false,tabSize:4,useSoftTabs:true,fontSize:'14px',showFoldWidgets:true,
     fontFamily:'ui-monospace,Consolas,"Cascadia Mono",monospace',scrollPastEnd:0.15,copyWithEmptySelection:true,highlightActiveLine:true});
@@ -850,7 +900,7 @@ function wsChanged(){clearTimeout(draftTimer);draftTimer=setTimeout(wsDraftSave,
 
 async function wsLoadStrategy(force){
   let data;
-  try{data=await api('/api/bt/strategy');}catch(error){$('wsFile').textContent='';toast(`無法讀取策略腳本：${error.message}`,true);return;}
+  try{data=await api('/api/bt/strategy');}catch(error){toast(`無法讀取策略腳本：${error.message}`,true);return;}
   const dirty=wsDirty();
   if(!force&&ws.strategy&&ws.strategy.hash===data.hash)return;
   if(!force&&dirty.length&&ws.strategy&&ws.strategy.path===data.path){
@@ -872,7 +922,7 @@ async function wsLoadStrategy(force){
   }
   if(!data.order.includes(prefs.wsClass))prefs.wsClass=data.order[0];
   if(editor)editor.setSession(ws.sessions[prefs.wsClass]);
-  $('wsFile').textContent=data.name;$('wsFile').title=data.path;
+  
   $('workspaceTag').textContent=data.name;$('workspaceTag').hidden=!BT_PAGES.includes(page);
   wsRenderClasses();
   for(const fn of registry.editorHooks)try{fn(data,!!force);}catch(error){console.error(error);}
@@ -941,6 +991,35 @@ $('wsReload').onclick=()=>{
   wsLoadStrategy(true).then(()=>toast('已重新載入策略腳本'));
 };
 document.addEventListener('click',e=>{if($('wsData').open&&!$('wsData').contains(e.target))$('wsData').open=false;});
+// 資料操作 → 更新回測資料集：背景執行 run.py -TASK update_dataset，執行紀錄即時顯示在編輯區下方 (與回測執行紀錄相同樣式)
+const ds={timer:0,running:false};
+function dsRender(st){
+  const box=$('wsDsBox');if(!st||!st.started){box.hidden=true;return;}
+  const wasRunning=ds.running;ds.running=!!st.running;
+  box.hidden=false;box.classList.toggle('dg-error',!!st.error);
+  const secs=st.elapsed==null?'':` · ${st.elapsed>=60?`${Math.floor(st.elapsed/60)} 分 ${Math.round(st.elapsed%60)} 秒`:`${st.elapsed} 秒`}`;
+  $('wsDsState').textContent=(st.running?'執行中':st.error?`失敗（${st.error}）`:'完成')+secs;
+  const pre=$('wsDsLog'),atEnd=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-8;
+  pre.textContent=st.log||'';if(atEnd||st.running)pre.scrollTop=pre.scrollHeight;
+  $('wsDataset').disabled=!!st.running;$('wsDataset').textContent=st.running?'更新回測資料集（執行中…）':'更新回測資料集';
+  if(wasRunning&&!st.running){
+    toast(st.error?`更新回測資料集失敗：${st.error}`:'回測資料集已更新，按「重新初始化並回測」載入新資料',!!st.error);
+    rangeCache.short=rangeCache.long=null;showDataRange($('wsRange'),ws.mode);  // 資料期間跟著更新
+  }
+}
+async function dsPoll(){
+  clearTimeout(ds.timer);
+  let st=null;try{st=await api('/api/bt/dataset-update');}catch(_){}
+  dsRender(st);
+  if(st?.running)ds.timer=setTimeout(dsPoll,1000);
+}
+$('wsDataset').onclick=async()=>{
+  $('wsData').open=false;
+  if(!confirm('更新回測資料集會把 1T、5T、15T 的 train／valid 資料補到今天並覆寫資料檔，確定嗎？'))return;
+  try{const st=await api('/api/bt/dataset-update',{method:'POST'});$('wsDsBox').open=true;dsRender(st);ds.timer=setTimeout(dsPoll,1000);}
+  catch(error){focusField('#wsDataset',`無法更新回測資料集：${error.message}`);}
+};
+dsPoll();
 $('wsStop').onclick=()=>api('/api/bt/stop',{method:'POST'}).then(r=>toast(r.message)).catch(error=>focusField('#wsStop',error.message));
 addEventListener('beforeunload',e=>{if(wsDirty().length){wsDraftSave();e.preventDefault();e.returnValue='';}});
 
@@ -984,7 +1063,6 @@ function wsRenderProgress(){
   // 回測完成 · 更新分析結果：先以回測程序回報的 Summary 預覽績效列 (舊版相同)
   const preview=p.preview&&p.preview.mode===ws.mode?p.preview:null;
   if(preview||ws.previewShown){ws.previewShown=!!preview;wsRenderMetrics(preview?preview.items:ws.results?.summary?.items||[]);}
-  wsRenderHistoryLock();
   const nav=$('navWorkspace').textContent;
   $('navWorkspace').textContent=p.running?`回測中 ${Math.round((p.fraction||0)*100)}%`:p.queued?'回測排隊中':nav.startsWith('回測中')||nav==='回測排隊中'?'':nav;
 }
@@ -994,17 +1072,127 @@ async function wsLoadResults(){
   catch(error){toast(`無法讀取回測紀錄：${error.message}`,true);return;}
   wsRenderResults();
 }
+// ------------------------------------------------------------------ 日期文字框的日曆
+// 標了 data-date 的文字框 (data-date="time" 表示可含時間)：框內右側加日曆按鈕，點一下開啟瀏覽器日曆，
+//   選好的日期寫回文字框並觸發 input／change，各頁原本的檢查與儲存流程不變；之後才加入頁面的文字框也會自動加上
+const CAL_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+function attachCal(input){
+  if(!input||input.dataset.calReady)return;input.dataset.calReady='1';
+  const wrap=document.createElement('span');wrap.className='dp-wrap';
+  input.before(wrap);wrap.append(input);
+  const btn=document.createElement('button');btn.type='button';btn.className='dp-btn';btn.tabIndex=-1;
+  btn.title='選擇日期';btn.setAttribute('aria-label','選擇日期');btn.innerHTML=CAL_ICON;
+  const native=document.createElement('input');native.type='date';native.className='dp-native';native.tabIndex=-1;native.setAttribute('aria-hidden','true');
+  wrap.append(btn,native);
+  const day=text=>{const m=/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(String(text||'').trim());return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:'';};
+  btn.onclick=()=>{
+    if(input.disabled||input.readOnly)return;
+    native.value=day(input.value)||day(input.placeholder);
+    try{native.showPicker();}catch(_){native.focus();native.click();}
+  };
+  native.onchange=()=>{
+    if(!native.value)return;
+    // 可含時間的欄位：保留原本的時間部分
+    const time=input.dataset.date==='time'?(/^\S+\s+(\S.*)$/.exec(input.value.trim())?.[1]||''):'';
+    input.value=native.value+(time?' '+time:'');
+    input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+    input.focus();
+  };
+}
+function scanCal(root){
+  if(root.matches?.('input[data-date]'))attachCal(root);
+  root.querySelectorAll?.('input[data-date]:not([data-cal-ready])').forEach(attachCal);
+}
+scanCal(document);
+new MutationObserver(list=>{for(const m of list)for(const n of m.addedNodes)if(n.nodeType===1)scanCal(n);}).observe(document.documentElement,{childList:true,subtree:true});
+
+// 表格分頁：所有分頁的表格超過 25 列就在下方加「上一頁／下一頁」與每頁 25／50／100 筆 (預設 50，全站共用並記住)。
+// 表格本身不再單獨捲動；回測結果分析與資料研究的表格自帶分頁，不重複處理。
+const TPG_SIZES=[25,50,100],TPG_SKIP='.tr-table,.rs-table,.op-table,.po-matrix,.menu-pop,.wsx-pop,dialog,[data-nopage]';
+const tpgState=new WeakMap(),tpgDirty=new Set();let tpgRaf=0;
+const tpgSize=()=>{const n=+uiPref('tablePageSize',50);return TPG_SIZES.includes(n)?n:50;};
+function tpgHost(table){const p=table.parentElement;return p&&p.children.length===1&&!p.matches('td,th,li')?p:table;}
+function tpgRows(body){return [...body.rows].filter(r=>!r.hidden&&r.style.display!=='none');}
+function tpgDraw(table){
+  const st=tpgState.get(table),body=table.tBodies[0];if(!st||!body)return;
+  const rows=tpgRows(body),size=tpgSize(),pages=Math.max(1,Math.ceil(rows.length/size)),on=rows.length>TPG_SIZES[0];
+  st.page=Math.max(0,Math.min(st.page,pages-1));
+  rows.forEach((r,i)=>r.classList.toggle('tpg-off',on&&(i<st.page*size||i>=(st.page+1)*size)));
+  const pg=st.pager;pg.hidden=!on;if(!on)return;
+  pg.querySelector('.tpg-count').textContent=`共 ${rows.length.toLocaleString('en-US')} 筆`;
+  pg.querySelector('.tpg-page').textContent=`${st.page+1} / ${pages}`;
+  pg.querySelector('[data-p=first]').disabled=pg.querySelector('[data-p=prev]').disabled=st.page===0;
+  pg.querySelector('[data-p=next]').disabled=pg.querySelector('[data-p=last]').disabled=st.page>=pages-1;
+  pg.querySelector('select').value=String(size);
+}
+function tpgAttach(table){
+  if(!table.isConnected||table.closest(TPG_SKIP)||!table.tBodies[0])return;
+  let st=tpgState.get(table);
+  const body=table.tBodies[0],first=body.rows[0]||null,count=body.rows.length;
+  if(!st){
+    const host=tpgHost(table);let pager=host.nextElementSibling;
+    if(!pager?.classList.contains('tpg')){
+      pager=document.createElement('div');pager.className='tpg';pager.hidden=true;
+      pager.innerHTML=`<span class="tpg-count"></span><button type="button" class="btn small" data-p="first" title="第一頁" aria-label="第一頁">«</button><button type="button" class="btn small" data-p="prev">上一頁</button><span class="tpg-page"></span><button type="button" class="btn small" data-p="next">下一頁</button><button type="button" class="btn small" data-p="last" title="最後一頁" aria-label="最後一頁">»</button><label>每頁 <select aria-label="每頁筆數">${TPG_SIZES.map(n=>`<option>${n}</option>`).join('')}</select></label>`;
+      host.after(pager);
+    }
+    pager._tpgTable=table;
+    st={page:0,first:null,count:-1,pager};tpgState.set(table,st);
+  }
+  if(st.first!==first||st.count!==count){
+    // 表格重新繪製：有選取的列就翻到它那一頁，列數相同 (同一份資料更新) 維持頁碼，否則回到第一頁
+    const rows=tpgRows(body),sel=rows.findIndex(r=>r.matches('.on,.sel,[aria-selected=true]'));
+    if(sel>=0)st.page=Math.floor(sel/tpgSize());else if(st.count!==count)st.page=0;
+    st.first=first;st.count=count;
+  }
+  tpgDraw(table);
+}
+function tpgFlush(){tpgRaf=0;const list=[...tpgDirty];tpgDirty.clear();list.forEach(tpgAttach);}
+function tpgMark(node){
+  if(node.nodeType!==1)node=node.parentElement;if(!node)return;
+  const t=node.closest('table');if(t)tpgDirty.add(t);
+  if(node.querySelectorAll)node.querySelectorAll('table').forEach(x=>tpgDirty.add(x));
+  if(!tpgRaf)tpgRaf=requestAnimationFrame(tpgFlush);
+}
+new MutationObserver(list=>{for(const m of list){if(m.target.closest?.('.ace_editor'))continue;
+  if(m.target.nodeType===1&&(m.target.tagName==='TBODY'||m.target.tagName==='TABLE'))tpgMark(m.target);
+  for(const n of m.addedNodes)if(n.nodeType===1&&n.tagName!=='TD'&&!n.classList.contains('tpg'))tpgMark(n);}}).observe(document.documentElement,{childList:true,subtree:true});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('.tpg [data-p]');if(!b)return;
+  const table=b.closest('.tpg')._tpgTable,st=table&&tpgState.get(table);if(!st)return;
+  const size=tpgSize(),pages=Math.max(1,Math.ceil(tpgRows(table.tBodies[0]).length/size));
+  st.page={first:0,prev:st.page-1,next:st.page+1,last:pages-1}[b.dataset.p];tpgDraw(table);
+});
+document.addEventListener('change',e=>{
+  if(!e.target.matches('.tpg select'))return;
+  const size=+e.target.value;setUiPref('tablePageSize',size);
+  document.querySelectorAll('.tpg').forEach(pg=>{const t=pg._tpgTable,st=t&&tpgState.get(t);if(st&&t.isConnected){st.page=0;tpgDraw(t);}});
+});
+requestAnimationFrame(()=>document.querySelectorAll('table').forEach(t=>tpgDirty.add(t))||tpgFlush());
+
+// 長短線開關旁的資料起訖日期 (初始化時載入的 data_short／data_long)；後端依檔案快取，這裡 60 秒內不重問
+const rangeCache={};
+function dataRange(mode){
+  const hit=rangeCache[mode];if(hit&&Date.now()-hit.at<60000)return hit.req;
+  const req=api(`/api/bt/data-range?mode=${mode}`).catch(()=>null);rangeCache[mode]={at:Date.now(),req};return req;
+}
+function showDataRange(el,mode){
+  if(!el||!mode)return;el.dataset.mode=mode;
+  dataRange(mode).then(r=>{
+    if(el.dataset.mode!==mode)return;
+    el.textContent=r?.start?`${r.start} ~ ${r.end}`:'';
+    el.title=r?.start?`${mode==='long'?'長線 data_long':'短線 data_short'} 資料期間${r.file?`（${r.file}）`:''}`:(r?.message||'');
+  });
+}
 function wsRenderResults(){
   const r=ws.results||{history:{cards:[]},summary:{items:[]},overview:null};
   // 短線／長線滑動開關 (策略編輯視窗內另有一個同步的開關)
   for(const id of ['wsModeLong','wsxModeLong'])if($(id))$(id).checked=ws.mode==='long';
+  showDataRange($('wsRange'),ws.mode);
   const cards=r.history.cards||[];
   $('wsHistory').innerHTML=cards.length?cards.map(c=>`<option value="${esc(c.id)}"${c.id===r.history.current?' selected':''}>${c.benchmark?'★ ':''}${c.marked?'◆ ':''}${esc(c.title)} · ${esc(c.time)} · ${esc(c.profit)}${c.holdout?' · 🔒保留期':''}</option>`).join(''):'<option value="">尚無回測紀錄</option>';
   $('wsHistory').disabled=!cards.length;
   const current=cards.find(c=>c.id===r.history.current);
-  $('wsBench').disabled=!current||current.benchmark;$('wsMark').disabled=!current;$('wsDelete').disabled=!current;
-  $('wsMark').setAttribute('aria-pressed',String(!!current?.marked));
-  wsResetDelete();wsRenderHistoryLock();
   const preview=ws.progress?.preview;
   wsRenderMetrics(preview&&preview.mode===ws.mode?preview.items:r.summary.items||[]);
   // 與舊版相同：只保存 Summary 的舊紀錄提示無法還原圖表
@@ -1027,32 +1215,12 @@ function wsRenderMetrics(items){
   $('wsMetrics').innerHTML=items.length?items.map(item=>{
     const value=item.record_high?'gold':item.change>0?'inc':item.change<0?'dec':'';
     const delta=item.key==='TotalProfit'&&item.record_high?'gold':item.delta_change>0?'inc':item.delta_change<0?'dec':'mut';
-    return `<div class="metric" title="${esc(item.help)}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
+    // 回測總損益：點一下展開回測紀錄列表 (workspace.js)
+    const open=item.key==='TotalProfit'?' data-rec tabindex="0" role="button" aria-haspopup="dialog"':'';
+    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open?'\n點一下展開回測紀錄':''}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
   }).join(''):`<p class="empty">${ws.results&&!ws.results.snapshot?'尚無回測快照。請執行回測，或在設定中重新讀取已匯出的快照。':`${ws.mode} 尚無回測紀錄，請切換模式或執行回測。`}</p>`;
 }
-// 回測結果寫入快照或清除紀錄期間，Benchmark／標記／刪除暫停 (與舊版 history_writing 相同)
-function wsHistoryBusy(){return ws.progress?.saving?'回測結果仍在寫入快照，請稍候再修改回測紀錄':ws.results?.history?.clearing?'回測紀錄正在清除中，請稍候再修改回測紀錄':'';}
-function wsRenderHistoryLock(){
-  const busy=wsHistoryBusy();
-  for(const id of ['wsBench','wsMark','wsDelete']){const b=$(id);b.classList.toggle('locked',!!busy);b.setAttribute('aria-disabled',String(!!busy||b.disabled));}
-}
-async function wsHistoryAction(path,body,button){
-  const busy=wsHistoryBusy();
-  if(busy){focusField(button,busy);return;}
-  try{const result=await api(path,{method:'POST',body});toast(result.message);ws.snapshot=undefined;wsPoll(true);}
-  catch(error){focusField(button,error.message);}
-}
-$('wsBench').onclick=()=>wsHistoryAction('/api/bt/benchmark',{id:$('wsHistory').value},$('wsBench'));
-$('wsMark').onclick=()=>wsHistoryAction('/api/bt/mark',{id:$('wsHistory').value,marked:$('wsMark').getAttribute('aria-pressed')!=='true'},$('wsMark'));
-function wsResetDelete(){
-  ws.deleteArmed=false;clearTimeout(ws.deleteTimer);$('wsDelete').classList.remove('armed');$('wsDelete').title='刪除此回測紀錄 (按兩次)';
-  const marked=$('wsMark').getAttribute('aria-pressed')==='true';$('wsMark').title=marked?'取消此回測標記':'標記此回測（僅標色）';
-}
-$('wsDelete').onclick=()=>{
-  const busy=wsHistoryBusy();if(busy){focusField($('wsDelete'),busy);return;}
-  if(!ws.deleteArmed){ws.deleteArmed=true;$('wsDelete').classList.add('armed');$('wsDelete').title='再按一次確認刪除';toast('再按一次刪除這筆回測紀錄');ws.deleteTimer=setTimeout(wsResetDelete,4000);return;}
-  wsResetDelete();wsHistoryAction('/api/bt/delete',{id:$('wsHistory').value},$('wsDelete'));
-};
+// Benchmark／標記／刪除只在展開的回測紀錄列表 (workspace.js) 操作
 
 // 分析檢視
 const BUILTIN_TABS=['overview','statistics','performance'];
@@ -1112,19 +1280,21 @@ function wsDrawOverview(o){
   const value=ws.chart.addBaselineSeries({baseValue:zero,topLineColor:accent,topFillColor1:alpha(accent,.26),topFillColor2:alpha(accent,.03),
     bottomLineColor:up,bottomFillColor1:alpha(up,.03),bottomFillColor2:alpha(up,.2),lineWidth:2,priceLineVisible:false,title:'本次'});
   value.setData(points(o.series.value));
+  const tipItems=[{series:value,name:o.kind==='equity'?'淨權益':'累積損益',color:accent}];
   let legend=`<span><b style="color:${accent}">━</b> ${o.kind==='equity'?'淨權益':'累積損益'}</span>`;
   if(o.benchmark?.value){
     const bench=ws.chart.addLineSeries({color:ink,lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:true,title:'Benchmark'});
-    bench.setData(points(o.benchmark.value));legend+=`<span><b class="flat">- -</b> Benchmark</span>`;
+    bench.setData(points(o.benchmark.value));tipItems.push({series:bench,name:'Benchmark',color:ink,dash:true});legend+=`<span><b class="flat">- -</b> Benchmark</span>`;
   }
   if(o.series.drawdown){
     const dd=ws.chart.addBaselineSeries({priceScaleId:'dd',baseValue:zero,topLineColor:'transparent',topFillColor1:'transparent',topFillColor2:'transparent',
       bottomLineColor:up,bottomFillColor1:alpha(up,.15),bottomFillColor2:alpha(up,.45),lineWidth:1,priceLineVisible:false,lastValueVisible:false});
     ws.chart.priceScale('dd').applyOptions({scaleMargins:{top:.78,bottom:0},borderColor:grid});
     ws.chart.priceScale('right').applyOptions({scaleMargins:{top:.06,bottom:.26}});
-    dd.setData(points(o.series.drawdown));legend+=`<span><b class="up">▇</b> 回撤 (下方)</span>`;
+    dd.setData(points(o.series.drawdown));tipItems.push({series:dd,name:'回撤',color:up});legend+=`<span><b class="up">▇</b> 回撤 (下方)</span>`;
   }
   $('ovLegend').innerHTML=legend;
+  lwTip(ws.chart,el,tipItems);
   ws.chart.timeScale().fitContent();
 }
 // ------------------------------------------------------------------ 統計
@@ -1472,29 +1642,33 @@ function wsRenderPerf(){
       if(p?.names?.length>1){ctl.innerHTML=`<select class="mini" aria-label="價格商品">${p.names.map(n=>`<option${n===p.name?' selected':''}>${esc(n)}</option>`).join('')}</select>`;ctl.querySelector('select').onchange=e=>{savePrefs({perfProduct:e.target.value});wsLoadPerf(true);};}
       if(!p){el.innerHTML='<p class="empty">此紀錄沒有 K 棒資料。</p>';continue;}
       const chart=pfTimeChart(el,c,340);
-      chart.addCandlestickSeries({upColor:c.up,downColor:c.down,borderVisible:false,wickUpColor:c.up,wickDownColor:c.down,priceLineVisible:false})
-        .setData(p.bars.map(([time,open,high,low,close])=>({time,open,high,low,close})));
-      const maColors={MA5:'#f0b44c',MA20:'#38bdf8',MA60:'#b48cff'};
-      for(const [name,rows] of Object.entries(p.ma))chart.addLineSeries({color:maColors[name],lineWidth:1.5,priceLineVisible:false,lastValueVisible:false,title:name}).setData(rows.map(([time,value])=>({time,value})));
+      const candle=chart.addCandlestickSeries({upColor:c.up,downColor:c.down,borderVisible:false,wickUpColor:c.up,wickDownColor:c.down,priceLineVisible:false});
+      candle.setData(p.bars.map(([time,open,high,low,close])=>({time,open,high,low,close})));
+      const maColors={MA5:'#f0b44c',MA20:'#38bdf8',MA60:'#b48cff'},tipItems=[{series:candle}];
+      for(const [name,rows] of Object.entries(p.ma)){const s=chart.addLineSeries({color:maColors[name],lineWidth:1.5,priceLineVisible:false,lastValueVisible:false,title:name});s.setData(rows.map(([time,value])=>({time,value})));tipItems.push({series:s,name,color:maColors[name],format:v=>fmt(v,1)});}
+      lwTip(chart,el,tipItems);
       pfLegend(el,Object.keys(p.ma).map(n=>[maColors[n],n]));
     }else if(['balance','drawdown','returns'].includes(k)){
       if(d.empty){el.innerHTML='<p class="empty">本次沒有成交明細。</p>';continue;}
       const column={balance:'balance',drawdown:'drawdown',returns:'return_pct'}[k];
-      const chart=pfTimeChart(el,c,k==='balance'?280:230),legend=[];
+      const chart=pfTimeChart(el,c,k==='balance'?280:230),legend=[],tipItems=[];
+      const tipFmt=k==='balance'?(v=>fmt(v)):(v=>`${fmt(v,2)}%`),tipCls=k==='returns'?(v=>v>0?'up':v<0?'down':''):null;
       for(const [side,rows] of Object.entries(d.daily)){
         const series=chart.addLineSeries({color:SIDE[side]||c.accent,lineWidth:2,priceLineVisible:false,title:'',
           ...(k==='returns'?{lineVisible:false,pointMarkersVisible:true,pointMarkersRadius:3}:{})});
         series.setData(rows[column].filter(r=>r[1]!==null).map(([time,value])=>({time,value})));legend.push([SIDE[side]||c.accent,`${side} ${column}`]);
+        tipItems.push({series,name:`${side} ${column}`,color:SIDE[side]||c.accent,format:tipFmt,cls:tipCls});
         if(k==='drawdown')series.createPriceLine({price:-10,color:c.up,lineStyle:2,lineWidth:1,axisLabelVisible:false,title:'-10'});
         if(k==='returns')for(const v of [-10,10])series.createPriceLine({price:v,color:c.up,lineStyle:2,lineWidth:1,axisLabelVisible:false,title:String(v)});
       }
       if(prefs.perfCompare&&d.benchmark&&k!=='returns'){
         for(const [side,rows] of Object.entries(d.benchmark)){
-          chart.addLineSeries({color:c.ink,lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false}).setData(rows[column].filter(r=>r[1]!==null).map(([time,value])=>({time,value})));
-          legend.push([c.ink,`Benchmark · ${side}`,true]);
+          const bench=chart.addLineSeries({color:c.ink,lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false});
+          bench.setData(rows[column].filter(r=>r[1]!==null).map(([time,value])=>({time,value})));
+          legend.push([c.ink,`Benchmark · ${side}`,true]);tipItems.push({series:bench,name:`Benchmark · ${side}`,color:c.ink,dash:true,format:tipFmt,cls:tipCls});
         }
       }
-      pfLegend(el,legend);
+      pfLegend(el,legend);lwTip(chart,el,tipItems);
     }else if(k==='distribution'){
       if(d.empty){el.innerHTML='<p class="empty">本次沒有成交明細。</p>';continue;}
       svgBars(el,d.distribution.map(([a,b,n])=>({label:fmt(a),value:n,color:a+b<0?c.down:c.up,tip:`${fmt(a)} ～ ${fmt(b)}<br>${fmt(n)} 筆`})),{height:260,yTitle:'筆數',caption:d.distribution_label});
@@ -1526,6 +1700,32 @@ function mergeHist(a,b){
   for(const [lo,hi,n] of a)map.set(lo,[lo,hi,n,0]);
   for(const [lo,hi,n] of b){const r=map.get(lo)||[lo,hi,0,0];r[3]=n;map.set(lo,r);}
   return [...map.values()].sort((x,y)=>x[0]-y[0]);
+}
+// 時間圖的滑鼠提示 (與即時 K 線的 barTip 同樣式)：列出同一時間各序列的數值；K 棒列出開高低收
+//   items：[{series,name,color,format,dash}]，format 省略時用 fmt
+function lwTime(t){
+  if(typeof t==='string')return t;
+  if(t&&typeof t==='object')return `${t.year}-${String(t.month).padStart(2,'0')}-${String(t.day).padStart(2,'0')}`;
+  const d=new Date(t*1000),p2=n=>String(n).padStart(2,'0'),hm=d.getUTCHours()||d.getUTCMinutes()?` ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`:'';
+  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth()+1)}-${p2(d.getUTCDate())} (${'日一二三四五六'[d.getUTCDay()]})${hm}`;
+}
+function lwTip(chart,host,items){
+  const row=(k,v,c='',dot='',dash=false)=>`<div class="bar-tip-row"><span>${dot?`<i style="background:${dash?`repeating-linear-gradient(90deg,${dot} 0 3px,transparent 3px 5px)`:dot}"></i>`:''}${esc(k)}</span><b class="${c}">${v}</b></div>`;
+  chart.subscribeCrosshairMove(param=>{
+    if(!param.time||!param.point||param.point.x<0||param.point.y<0){hideTip();return;}
+    let body='';
+    for(const it of (typeof items==='function'?items():items)){
+      const v=param.seriesData.get(it.series);if(!v)continue;
+      if(v.open!==undefined){const f=it.format||(x=>fmt(x,x%1?1:0));body+=row('開',f(v.open))+row('高',f(v.high))+row('低',f(v.low))+row('收',f(v.close),v.close>=v.open?'up':'down');}
+      else if(v.value!==undefined&&v.value!==null)body+=row(it.name,(it.format||fmt)(v.value),it.cls?it.cls(v.value):'',it.color,it.dash);
+    }
+    if(!body){hideTip();return;}
+    // 圖在套用介面縮放 (CSS zoom) 的容器裡：param.point 是圖內座標，換成畫面座標
+    const r=host.getBoundingClientRect(),z=host.offsetWidth?r.width/host.offsetWidth:1;
+    const at={clientX:r.left+param.point.x*z,clientY:r.top+param.point.y*z};
+    showTip(`<strong>${lwTime(param.time)}</strong>${body}`,at);tip.classList.add('bar-tip');moveTip(at);
+  });
+  host.addEventListener('mouseleave',hideTip);
 }
 function pfTimeChart(el,c,height){
   el.style.height=height+'px';
@@ -1606,7 +1806,7 @@ function niceTicks(min,max,count){
   const out=[];for(let t=Math.ceil(min/step)*step;t<=max+1e-9;t+=step)out.push(+t.toFixed(10));return out;
 }
 let tip=null;
-function showTip(html,e){if(!tip){tip=document.createElement('div');tip.className='tip';document.body.append(tip);}tip.innerHTML=html;tip.hidden=false;moveTip(e);}
+function showTip(html,e){if(!tip){tip=document.createElement('div');document.body.append(tip);}tip.className='tip';tip.innerHTML=html;tip.hidden=false;moveTip(e);}
 function moveTip(e){if(!tip)return;const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.max(8,e.clientY-tip.offsetHeight-10);tip.style.left=x+'px';tip.style.top=y+'px';}
 function hideTip(){if(tip)tip.hidden=true;}
 
@@ -1669,7 +1869,7 @@ function csvDownload(filename,rows,columns){
   document.body.append(link);link.click();setTimeout(()=>{URL.revokeObjectURL(link.href);link.remove();},1000);
 }
 window.GUI={
-  api,toast,esc,num,fmt,signed,cls,cssColor,alpha,chips,svgBars,niceTicks,showTip,moveTip,hideTip,lwChart,colors,csvDownload,focusField,
+  api,toast,esc,num,fmt,signed,cls,cssColor,alpha,chips,svgBars,niceTicks,showTip,moveTip,hideTip,lwChart,colors,csvDownload,focusField,showDataRange,
   get prefs(){return prefs;},savePrefs,ui:uiPref,setUi:setUiPref,
   get page(){return page;},
   get account(){return account;},  // 頁首目前選的交易帳號
@@ -1688,6 +1888,8 @@ window.GUI={
   registerPerfChart(key,label,help,render){registry.perf.push({key,label,help,render});if(pf.data)wsRenderPerf();},
   registerSettings(open){registry.settings=open;renderHeaderTools();},
   go,takeNav,
+  // Ace 編輯器在介面縮放 (CSS zoom) 下的滑鼠座標修正
+  aceZoomFix,
   // 策略編輯器：讀寫目前分頁草稿 (研究匯出、載入歷史版本)
   editor:{
     classes(){const out={};if(ws.strategy)for(const n of ws.strategy.order)out[n]=ws.sessions[n]?ws.sessions[n].getValue():ws.strategy.classes[n];return out;},
@@ -1723,6 +1925,8 @@ $('btSettingsBtn').onclick=()=>registry.settings&&registry.settings();
 
 // ------------------------------------------------------------------ 啟動
 async function init(){
+  // 頂端列固定在畫面上方：把它的實際高度給其他會黏在頂端的元素 (var(--top-h)) 用，避免被蓋住
+  {const top=document.querySelector('.content>.top');if(top)new ResizeObserver(()=>document.documentElement.style.setProperty('--top-h',top.offsetHeight+'px')).observe(top);}
   let boot;
   try{boot=await api('/api/bootstrap');}catch(error){$('connection').textContent='無法連線到網站';$('connection').classList.add('bad');return;}
   prefs={...prefs,...boot.prefs};accounts=boot.accounts||[];strategies=boot.strategies||[];

@@ -37,6 +37,18 @@ async def legacy(key: str):
     return await _call(_service().legacy, key)
 
 
+@router.post('/strategy-conditions')
+async def strategy_conditions(request: Request):
+    """把策略類別 check() 裡的條件 (c1、c2…) 轉成條件算式；source 為編輯器目前的類別程式 (含未存檔修改)"""
+    body = await body_of(request)
+
+    def convert():
+        from ..workbench import service  # noqa: F401  載入回測平台的模組路徑
+        from strategy_conditions import strategy_conditions as convert_source
+        return convert_source(str(body.get('source') or ''), [str(c) for c in body.get('columns') or []])
+    return await _call(convert)
+
+
 @router.post('/check')
 async def check(request: Request):
     return await _call(_service().check, await body_of(request))

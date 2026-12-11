@@ -1,6 +1,10 @@
 /* ② 策略編輯 & 測試的補充功能 (modules/workspace.js) */
-.wsx-more summary.icon-btn{display:inline-grid;place-items:center;list-style:none}
-.wsx-more[open] summary.icon-btn{border-color:var(--accent)}
+/* 回測紀錄列表掛在績效列下方，由「回測總損益」開關 */
+.wsx-more{position:absolute;left:14px;top:100%;height:0}
+.wsx-more>summary{display:none}
+.wsx-more .wsx-pop{top:6px}
+/* 策略編輯視窗內已有自己的長短線開關 */
+.ws-editor.wsx-expanded #wsMode{display:none}
 .wsx-pop{width:min(460px,90vw);max-height:min(70vh,640px);display:flex!important;flex-direction:column;gap:8px;white-space:normal}
 .wsx-pop-head{font-size:13px}
 .wsx-list{overflow:auto;display:grid;gap:6px;min-height:0;padding-right:2px}
@@ -26,6 +30,11 @@
 .wsx-tools .icon-btn[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .wsx-foot{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .wsx-foot .note{color:var(--muted)}
+.wsx-foot{align-items:center}
+.wsx-foot .ws-run{margin-left:auto;font-size:14px}
+.wsx-foot .ws-run .note{color:var(--warn);font-size:12px}
+.wsx-foot .ws-run #wsDirty.saved{color:var(--muted)}
+.wsx-foot .ws-run .menu-pop .pop{top:auto;bottom:calc(100% + 6px);left:auto;right:0;width:max-content}
 
 /* 策略編輯視窗 (Ctrl+E)：可拖曳標題列、拖曳邊緣縮放、最大化；位置與大小會記住 */
 .ws-editor.wsx-expanded{position:fixed;z-index:900;left:6vw;top:5vh;width:88vw;height:88vh;box-shadow:0 10px 40px #0007;overflow:hidden}

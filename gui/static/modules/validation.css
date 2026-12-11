@@ -57,8 +57,7 @@
 .vd-chart .vd-cell{cursor:crosshair}
 .vd-chart .vd-cell:hover{stroke:var(--ink);stroke-width:1.5}
 .vd-chart .vd-gap{stroke:var(--line);stroke-dasharray:2 2}
-.vd-table{max-height:300px;border:1px solid var(--line);border-radius:8px}
-.vd-table.tall{max-height:420px}
+.vd-table{border:1px solid var(--line);border-radius:8px}
 .vd-table table{font-size:12.5px}
 .vd-table th{position:sticky;top:0;background:var(--surface);z-index:1}
 .vd-table td{padding:4px 6px}

@@ -6,7 +6,7 @@
 <meta name="gui-token" content="__GUI_TOKEN__">
 <title>AutoTradingPlatform</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12h4l2-6 4 12 2-6h6' fill='none' stroke='%234c9aff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/app.css?v=6">
+<link rel="stylesheet" href="/static/app.css?v=16">
 __GUI_MODULE_STYLES__
 <script>
 // 先套用上次的外觀，避免載入時閃一下另一種顏色
@@ -169,17 +169,12 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 </section>
 
 <section id="ws" class="page ws" hidden aria-label="策略編輯 &amp; 測試">
-  <section class="ws-head card" aria-label="回測紀錄與績效">
-    <div class="ws-hist">
-      <label class="switch mode-switch" id="wsMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label>
-      <label class="acct"><span>回測紀錄</span><select id="wsHistory" aria-label="回測紀錄"></select></label>
-      <div class="ws-acts">
-        <button type="button" class="icon-btn" id="wsBench" title="設為 Benchmark（績效比較基準）" aria-label="設為 Benchmark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/></svg></button>
-        <button type="button" class="icon-btn" id="wsMark" title="標記此回測（僅標色）" aria-label="標記回測紀錄" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4Z"/></svg></button>
-        <button type="button" class="icon-btn danger" id="wsDelete" title="刪除此回測紀錄 (按兩次)" aria-label="刪除回測紀錄"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg></button>
-      </div>
+  <section class="ws-perf card" aria-label="回測績效與回測紀錄"><div class="metrics" id="wsMetrics"></div>
+    <div class="progress" id="wsProgress" hidden>
+      <div class="bar-track"><i id="wsBar"></i></div>
+      <div class="progress-row"><span id="wsLabel" role="status"></span><button class="btn danger" id="wsStop" type="button" title="停止目前回測並取消待執行的回測。">停止</button></div>
     </div>
-    <div class="metrics" id="wsMetrics"></div>
+    <select id="wsHistory" aria-label="回測紀錄" hidden></select>
     <p class="ws-warn" id="wsWarn" role="status" hidden></p>
   </section>
   <div class="ws-main">
@@ -192,22 +187,21 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
             <button type="button" class="btn" id="wsReload" title="重新讀取目前腳本，捨棄尚未儲存的編輯；不執行回測或初始化。">重新載入策略腳本（捨棄未儲存編輯）</button>
             <p class="note ws-pop-note">資料集或特徵設定更新後，才需要重新初始化。此操作沒有快捷鍵。</p>
             <button type="button" class="btn" id="wsFresh">重新初始化並回測</button>
+            <p class="note ws-pop-note">把 data/train 的 1T、5T、15T 回測資料補到今天（run.py -TASK update_dataset）。完成後按上方「重新初始化並回測」才會用到新資料。</p>
+            <button type="button" class="btn" id="wsDataset">更新回測資料集</button>
           </div>
         </details>
         <span class="note" id="wsDirty" role="status"></span>
-        <span class="ws-help push" tabindex="0" role="note" aria-label="策略編輯器說明" title="回測由 backtester 統一執行；資料、帳號與期間使用設定中的「回測初始化設定」。所選腳本只載入策略與相關 helper。&#10;&#10;五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。&#10;&#10;Ctrl+Enter 執行回測，Ctrl+S 儲存，Ctrl+E 開啟／關閉策略編輯視窗。Ctrl+K 後按 1～4（或 Ctrl+1～4）折疊、Ctrl+K J 全部展開；Esc 關閉視窗。">?</span>
-      </div>
-      <div class="progress" id="wsProgress" hidden>
-        <div class="bar-track"><i id="wsBar"></i></div>
-        <div class="progress-row"><span id="wsLabel" role="status"></span><button class="btn danger" id="wsStop" type="button" title="停止目前回測並取消待執行的回測。">停止</button></div>
+        <span class="ws-help push" tabindex="0" role="note" aria-label="策略編輯器說明" title="回測由 backtester 統一執行；資料、帳號與期間使用設定中的「回測初始化設定」。所選腳本只載入策略與相關 helper。&#10;&#10;五個策略區塊的修改沿用資料／特徵快取；修改 add_features、Features、週期或資料設定後，需手動「重新初始化並回測」。&#10;&#10;Ctrl+Enter 執行回測，Ctrl+S 儲存，Ctrl+E 開啟／關閉策略編輯視窗，Ctrl+F 搜尋，Ctrl+H 取代。Ctrl+K 後按 1～4（或 Ctrl+1～4）折疊、Ctrl+K J 全部展開；Esc 關閉視窗。">?</span>
       </div>
       <div class="head">
         <div class="tabs" id="wsClasses" role="tablist" aria-label="策略類別"></div>
-        <span class="note push" id="wsFile"></span>
+        <label class="switch mode-switch push" id="wsMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label><span class="note ws-range" id="wsRange"></span>
       </div>
       <div class="editor" id="wsEditor"></div>
       <div id="wsDiag"></div>
       <pre class="log" id="wsLog" hidden></pre>
+      <details class="dg ds-box" id="wsDsBox" hidden><summary>更新回測資料集 · <span id="wsDsState"></span></summary><pre class="log dg-log" id="wsDsLog"></pre></details>
     </section>
     <section class="card ws-analysis" aria-label="分析">
       <div class="head">
@@ -259,7 +253,7 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/vendor/ace/ace.js"></script>
 <script src="/vendor/ace/ext-searchbox.js"></script>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=22"></script>
 <!-- 功能模組 (網站啟動時列出 gui/static/modules/*.js) -->
 __GUI_MODULES__
 </body>

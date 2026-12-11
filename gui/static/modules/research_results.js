@@ -61,7 +61,7 @@ function table(t,opts={}){
   const id='rt'+Math.random().toString(36).slice(2);
   const cls=t.columns.map(c=>RS.moneyCls(c));
   const wrap=document.createElement('div');wrap.className='rs-table';wrap.id=id;
-  let page=0,size=G.ui('research.pageSize',25),sort=-1,asc=true;
+  let page=0,size=G.ui('research.pageSize',50),sort=-1,asc=true;
   const fmtCell=(v,i)=>v===null||v===undefined?'':typeof v==='number'?(t.numeric[i]?v.toLocaleString('en-US',{maximumFractionDigits:6}):String(v)):String(v);
   const draw=()=>{
     let rows=t.rows.slice();

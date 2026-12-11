@@ -31,8 +31,7 @@
 .rl-sw{display:inline-block;margin-right:6px;vertical-align:middle}
 .rl-sw.bar{width:10px;height:10px;border-radius:2px;background:linear-gradient(90deg,var(--a) 50%,var(--b) 50%)}
 .rl-sw.dia{width:8px;height:8px;background:var(--c);transform:rotate(45deg);margin:0 8px 0 2px}
-.rl-table{max-height:420px;border:1px solid var(--line);border-radius:8px}
-.rl-table.short{max-height:320px}
+.rl-table{border:1px solid var(--line);border-radius:8px}
 .rl-table table{font-size:13px}
 .rl-table thead th{position:sticky;top:0;z-index:1;background:var(--surface);padding:6px}
 .rl-table td{padding:5px 6px}
