@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from data import clear_history_except_best
 
+LOG_LIMIT = 20_000_000  # 執行紀錄 (print 與錯誤訊息) 最多保留的字數
+
 
 class BacktestQueue:
     def __init__(self, writes):
@@ -168,7 +170,11 @@ class BacktestQueue:
             except Exception as error:
                 outcome['error'] = str(error)
             try:
-                outcome['log'] = log.read_text(encoding='utf-8', errors='replace')[-20000:]
+                # 策略腳本的 print 與錯誤訊息全部保留，網頁「執行紀錄」逐行顯示；只有極端大量 (超過 LOG_LIMIT 字) 才保留最後一段
+                text = log.read_text(encoding='utf-8', errors='replace')
+                if len(text) > LOG_LIMIT:
+                    text = f'…前面 {len(text)-LOG_LIMIT:,} 字已省略 (執行紀錄上限 {LOG_LIMIT:,} 字)\n' + text[-LOG_LIMIT:]
+                outcome['log'] = text
             except OSError:
                 outcome['log'] = ''
         return outcome

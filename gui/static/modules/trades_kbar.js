@@ -27,7 +27,9 @@ function render(host, ctx) {
   let panels = null;
   const state = { removed: false };
   const body = () => TR.body({ source: TR.get('source', null), kbar_models: TR.get('kbarFilter', {}), indicators: TR.get('indicators', []),
-    chart: chartSettings(), opened: TR.get('kbarOpen', ['price']) });
+    chart: chartSettings(),
+    // 價格圖與指標疊在同一張圖：圖展開時一併要所有指標的資料
+    opened: TR.get('kbarOpen', ['price']).includes('price') ? ['price', ...TR.get('indicators', []).map(f => 'field:' + f)] : [] });
   api('/api/trades/kbars', { method: 'POST', body: body() }).then(r => {
     if (!ctx.alive() || state.removed) return;
     TR.marketControls(r);
@@ -43,7 +45,7 @@ function render(host, ctx) {
     // 折線指標 (各自使用獨立縱軸)
     const chosen = TR.get('indicators', []);
     const options = [...new Set([...(r.numeric || []), ...chosen])];
-    host.append(TR.multi('折線指標（各自使用獨立縱軸）', options, chosen, v => { TR.set('indicators', v); TR.refreshView(); }, { clear: '清除全部選取', placeholder: '搜尋數值欄位' }));
+    host.append(TR.multi('折線指標（疊在價格圖上，各自使用獨立縱軸）', options, chosen, v => { TR.set('indicators', v); TR.refreshView(); }, { clear: '清除全部選取', placeholder: '搜尋數值欄位' }));
     if (r.unavailable?.length) host.append(TR.el(`<p class="tr-cap">目前資料沒有這些數值欄位，保留選取等待資料可用：${esc(r.unavailable.join(', '))}</p>`));
     host.append(settingsBlock(r));
     if (r.info) { host.append(TR.el(`<p class="tr-info">${esc(r.info)}</p>`)); blockFor(host, r); return; }
@@ -105,53 +107,41 @@ function settingsBlock(r) {
   return exp;
 }
 
-// 價格與指標面板：可展開／關閉、拖曳排序 (ChartDisclosure + chart_controls 的 reorder)
+// 價格與指標：比照即時監控的 K 線圖，K 棒、成交量、SMA 與所有折線指標疊在同一張圖 (指標各自使用獨立縱軸)；
+// 滑鼠移到圖上，浮動提示列出該根 K 棒的時間、OHLC、量、SMA 與各指標值。右上角箭頭展開／關閉
+const CHEVRON = up => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${up ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}"/></svg>`;
 function panelsBlock(host, r) {
-  const labels = { price: r.price_label, ...Object.fromEntries((r.indicators || []).map(f => ['field:' + f, f])) };
-  const keys = Object.keys(labels);
-  const saved = ((TR.get('kbarOrder', {}) || {})[r.context] || []).filter(k => typeof k === 'string');
-  const order = [...saved.filter(k => keys.includes(k)), ...keys.filter(k => !saved.includes(k))];
-  const opened = new Set(TR.get('kbarOpen', ['price']));
-  const all = keys.every(k => opened.has(k));
-  const bulk = TR.el(`<div class="tr-bulk"><button type="button" class="btn small">${all ? '關閉全部' : '展開全部'}</button></div>`);
-  bulk.querySelector('button').onclick = () => { const set = new Set(TR.get('kbarOpen', ['price'])); keys.forEach(k => all ? set.delete(k) : set.add(k)); TR.set('kbarOpen', [...set]); TR.refreshView(); };
-  host.append(bulk);
+  const indicators = r.indicators || [];
+  const title = indicators.length ? `${r.price_label} ＋ ${indicators.length} 個指標` : r.price_label;
+  const open = new Set(TR.get('kbarOpen', ['price'])).has('price');
+  const card = TR.el(`<section class="tr-panel" data-k="price">
+    <div class="tr-panel-head"><h3>${esc(title)}</h3>
+      <button type="button" class="icon-btn tr-mini tr-toggle" title="${open ? '關閉' : '展開'}圖表" aria-label="${open ? '關閉' : '展開'} ${esc(title)}" aria-expanded="${open}">${CHEVRON(open)}</button></div>
+    <div class="tr-panel-body"></div></section>`);
+  card.querySelector('.tr-toggle').onclick = () => {
+    const set = new Set(TR.get('kbarOpen', ['price'])); if (open) set.delete('price'); else set.add('price');
+    TR.set('kbarOpen', [...set]); TR.refreshView();
+  };
   const box = TR.el('<div class="tr-panels"></div>');
-  host.append(box);
-  const saveOrder = list => { TR.patch('kbarOrder', r.context, [...list, ...saved.filter(k => !list.includes(k))]); TR.refreshView(); };
-  const specPanels = [];
-  order.forEach((key, i) => {
-    const open = opened.has(key);
-    const card = TR.el(`<section class="tr-panel" data-k="${esc(key)}">
-      <div class="tr-panel-head"><span class="tr-grip" draggable="true" title="拖曳調整順序" aria-hidden="true">⋮⋮</span><h3>${esc(labels[key])}</h3>
-        <span class="tr-move"><button type="button" class="icon-btn tr-mini" data-m="-1" title="上移" aria-label="上移 ${esc(labels[key])}"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon-btn tr-mini" data-m="1" title="下移" aria-label="下移 ${esc(labels[key])}"${i === order.length - 1 ? ' disabled' : ''}>↓</button></span>
-        <button type="button" class="btn small tr-toggle">${open ? '⌃ 關閉' : '⌄ 展開'} ${esc(labels[key])}</button></div><div class="tr-panel-body"></div></section>`);
-    card.querySelector('.tr-toggle').onclick = () => { const set = new Set(TR.get('kbarOpen', ['price'])); if (open) set.delete(key); else set.add(key); TR.set('kbarOpen', [...set]); TR.refreshView(); };
-    card.querySelector('.tr-move').onclick = e => { const m = e.target.closest('[data-m]'); if (!m) return; const list = order.slice(); const j = i + +m.dataset.m; [list[i], list[j]] = [list[j], list[i]]; saveOrder(list); };
-    const grip = card.querySelector('.tr-grip');
-    grip.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', key); card.classList.add('dragging'); });
-    grip.addEventListener('dragend', () => card.classList.remove('dragging'));
-    card.addEventListener('dragover', e => { e.preventDefault(); card.classList.add('drop'); });
-    card.addEventListener('dragleave', () => card.classList.remove('drop'));
-    card.addEventListener('drop', e => {
-      e.preventDefault(); card.classList.remove('drop');
-      const from = e.dataTransfer.getData('text/plain'); if (!from || from === key) return;
-      const before = e.clientY < card.getBoundingClientRect().top + card.offsetHeight / 2;
-      const list = order.filter(k => k !== from); list.splice(list.indexOf(key) + (before ? 0 : 1), 0, from); saveOrder(list);
-    });
-    box.append(card);
-    if (!open) return;
-    const bodyEl = card.querySelector('.tr-panel-body');
-    if (!r.chart) { bodyEl.innerHTML = '<p class="tr-cap">選取範圍沒有可繪製的資料。</p>'; return; }
-    if (key !== 'price' && !(r.chart.fields || {})[key.slice(6)]) { bodyEl.innerHTML = '<p class="tr-cap">選取範圍沒有可繪製的資料。</p>'; return; }
-    const field = key.slice(6), color = TR.IND_COLORS[(r.indicators || []).indexOf(field) % TR.IND_COLORS.length];
-    specPanels.push({ key: key === 'price' ? 'price' : 'field', field, color, host: bodyEl });
-  });
-  if (!specPanels.length || !r.chart) return null;
-  const legend = (r.chart.sma || []).length ? `<div class="legend">${r.chart.sma.map(s => `<span><i class="sw" style="--c:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>` : '';
-  const kp = TR.kpanels(box, { chart: r.chart, panels: specPanels, trades: r.trades || [], padding: r.padding, compress: r.compress });
-  const priceCard = box.querySelector('[data-k="price"] .tr-panel-body');
-  if (legend && priceCard && priceCard.childElementCount) priceCard.insertAdjacentHTML('beforeend', legend);
+  box.append(card); host.append(box);
+  if (!open) return null;
+  const bodyEl = card.querySelector('.tr-panel-body');
+  if (!r.chart) { bodyEl.innerHTML = '<p class="tr-cap">選取範圍沒有可繪製的資料。</p>'; return null; }
+  // 指標顏色避開 SMA 已用的顏色，疊在同一張圖才分得出來
+  const used = new Set((r.chart.sma || []).map(x => String(x.color).toLowerCase()));
+  const palette = TR.IND_COLORS.filter(x => !used.has(x.toLowerCase()));
+  const colors = palette.length ? palette : TR.IND_COLORS;
+  const overlay = indicators.filter(f => (r.chart.fields || {})[f]).map(f => ({ field: f, color: colors[indicators.indexOf(f) % colors.length] }));
+  const kp = TR.kpanels(box, { chart: r.chart, panels: [{ key: 'price', host: bodyEl, overlay }], trades: r.trades || [], padding: r.padding, compress: r.compress, heights: { price: 520 } });
+  const items = [...(r.chart.sma || []).map(s => ({ name: s.label, color: s.color })), ...overlay.map(o => ({ name: o.field, color: o.color }))];
+  if (items.length) {
+    // 圖例點一下顯示／隱藏該線 (記住選擇)
+    const legendEl = TR.el(`<div class="legend">${G.legendButtons(items)}</div>`);
+    G.legendBind(legendEl, 'trades.kbarLegend', (name, visible) => kp?.lines?.get(name)?.applyOptions({ visible }));
+    bodyEl.append(legendEl);
+  }
+  const missing = indicators.filter(f => !(r.chart.fields || {})[f]);
+  if (missing.length) bodyEl.insertAdjacentHTML('beforeend', `<p class="tr-cap">選取範圍沒有這些指標的資料：${esc(missing.join(', '))}</p>`);
   return kp;
 }
 

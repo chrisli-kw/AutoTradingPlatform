@@ -3,7 +3,7 @@
 與 test2.py 的 runUpdateDataset(scales=['1T', '5T', '15T']) 相同 (trader/scripts/TaskList.py)：
 把 data/train/{train,valid}_data_{1T,5T,15T}.pkl 補到今天。執行紀錄即時收集給網頁顯示，
 同時照常寫入 logs/update_dataset.log。同一時間只允許一個更新。
-run.py 結束時一律 os._exit(0)，失敗與否改看紀錄中的例外訊息。
+run.py 任務失敗時以非 0 結束碼結束；另外也檢查紀錄中的例外訊息。
 '''
 import os
 import subprocess

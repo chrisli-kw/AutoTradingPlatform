@@ -144,6 +144,10 @@ def safe_logout(api=None) -> bool:
         raise
 
 
+# 這次執行中失敗 (拋出例外) 的任務名稱：run.py 依此決定結束碼，讓工作排程器的「上次執行結果」看得出失敗
+FAILED_TASKS = []
+
+
 def tasker(func):
     def wrapper(**kwargs):
         name = func.__name__
@@ -151,8 +155,10 @@ def tasker(func):
         try:
             func(**kwargs)
         except KeyboardInterrupt:
+            FAILED_TASKS.append(name)
             notifier.send.post(f"\n【Interrupt】【{name}】已手動關閉")
         except:
+            FAILED_TASKS.append(name)
             logging.exception('Catch an exception:')
             notifier.send.post(f"\n【Error】【{name}】發生異常")
         finally:

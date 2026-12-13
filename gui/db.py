@@ -117,13 +117,15 @@ def list_max_qty(account: str) -> list[dict]:
     with db.engine.connect() as conn:
         rows = conn.execute(select(table).where(table.c.account == account)).mappings().all()
     return [{
+        'id': r.get('pk_id'),
         'strategy': r.get('strategy'), 'market': r.get('market'), 'target': r.get('target'),
         'max_quantity': r.get('max_quantity'),
         'updated_at': str(r.get('create_time') or '')[:19],
     } for r in rows]
 
 
-def save_max_qty(account: str, strategy: str, market: str, target: str, max_qty: int) -> bool:
+def save_max_qty(account: str, strategy: str, market: str, target: str, max_qty: int, row_id=None) -> bool:
+    '''row_id：編輯既有的一列 (可改市場、標的、max_qty)；沒有 row_id 時依 (帳號, 策略, 標的) 新增或更新'''
     table = _max_qty_table()
     if table is None:
         return False
@@ -131,6 +133,18 @@ def save_max_qty(account: str, strategy: str, market: str, target: str, max_qty:
     from sqlalchemy import select, insert, update, and_
     condition = and_(table.c.account == account, table.c.strategy == strategy, table.c.target == target)
     with db.engine.begin() as conn:
+        if row_id is not None:
+            mine = and_(table.c.pk_id == row_id, table.c.account == account)
+            row = conn.execute(select(table.c.strategy).where(mine)).first()
+            if row is None:
+                raise ValueError('這一列已不存在，請重新整理')
+            clash = conn.execute(select(table.c.pk_id).where(and_(
+                table.c.account == account, table.c.strategy == row[0], table.c.target == target,
+                table.c.pk_id != row_id))).first()
+            if clash:
+                raise ValueError(f'{row[0]} 已有標的 {target}，請直接修改那一列')
+            conn.execute(update(table).where(mine).values(market=market, target=target, max_quantity=max_qty))
+            return True
         exists = conn.execute(select(table.c.pk_id).where(condition)).first()
         if exists:
             conn.execute(update(table).where(condition).values(market=market, max_quantity=max_qty))

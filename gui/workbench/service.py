@@ -436,16 +436,44 @@ class Workbench:
                 baseline = None
         return data, baseline
 
-    def summary(self, mode):
-        '''績效列：數值、變化方向與比較基準'''
+    def _period_item(self, item, period):
+        '''權益 MDD 與 MDD 事件改用所選週期 (日／週／月) 重算；逐筆或沒有權益曲線時原樣傳回'''
+        from .overview import period_metrics
+        equity = record_equity(item) if isinstance(item, dict) else None
+        curve = (equity or {}).get('curve')
+        if period == 'trade' or curve is None or len(curve) == 0:
+            return item
+        created = item.get('created_at')
+        build = lambda: period_metrics(item, period)  # noqa: E731
+        metrics = self._cached((str(created), 'period-mdd', period, len(curve)), build) if created else build()
+        if not metrics:
+            return item
+        summary, detail = metrics
+        out = {**item, 'Summary': {**(item.get('Summary') or {}), **summary},
+               'metadata': {**item['metadata'], 'equity': {**equity, **detail}}}
+        if isinstance(item.get('previous_record'), dict):
+            out['previous_record'] = self._period_item(item['previous_record'], period)
+        return out
+
+    def summary(self, mode, period='trade'):
+        '''績效列：數值、變化方向與比較基準 (權益 MDD／MDD 事件依 period：trade 逐筆、D 日、W 週、M 月)'''
+        from .overview import PERIOD_NAMES
+        period = period if period in PERIOD_NAMES else 'trade'
         header = self.header()
         data, _ = self.selected_result(mode)
         if data is None:
-            return {'items': [], 'mode': mode}
-        history = bt_data.history_for_mode(header, mode)
-        items = self.summary_items(data['Summary'], data.get('Records'), bt_data.previous_latest_result(header, data),
+            return {'items': [], 'mode': mode, 'period': period}
+        history = [self._period_item(item, period) for item in bt_data.history_for_mode(header, mode)]
+        data = self._period_item(data, period)
+        previous = self._period_item(bt_data.previous_latest_result(header, data), period)
+        items = self.summary_items(data['Summary'], data.get('Records'), previous,
                                    history, data['created_at'], equity=record_equity(data))
-        return {'items': items, 'mode': mode, 'created_at': data['created_at']}
+        if period != 'trade':
+            for item in items:
+                if item['key'] in ('EquityMDD', 'DrawdownEpisodes'):
+                    item['label'] = item['label'].replace('MDD', f'MDD（{PERIOD_NAMES[period]}）', 1)
+                    item['help'] += f'\n目前以「{PERIOD_NAMES[period]}」為週期：只看每期期末權益，回撤＝期末權益 − 先前期末高點。'
+        return {'items': items, 'mode': mode, 'created_at': data['created_at'], 'period': period}
 
     def summary_items(self, summary, records, previous, history, created_at, *, preview=False, equity=None):
         '''績效列項目 (preview：回測剛完成、尚未整理紀錄時的預覽)'''
@@ -661,7 +689,26 @@ class Workbench:
                               for col in ('balance', 'drawdown', 'return_pct')}
         return out
 
-    def performance(self, mode, statistic='中位數', add=False, loss=False, product=None):
+    def _curve_series(self, item, period):
+        '''累積損益／最大回撤：依週期 (逐筆／日／週／月) 計算'''
+        from .overview import period_curves
+        curves = period_curves(item, period)
+        if curves is None:
+            return None
+        pairs = lambda t, v: [[int(a), round(float(b), 4)] for a, b in zip(self._seconds(t), v) if pd.notna(b)]  # noqa: E731
+        out = {'unit': curves['unit'], 'sides': {}, 'equity': None}
+        for side, data in curves['sides'].items():
+            out['sides'][side] = {'balance': pairs(data['time'], data['balance']),
+                                  'drawdown': pairs(data['time'], data['drawdown'])}
+        frame = curves['equity']
+        if frame is not None and not frame.empty:
+            if len(frame) > 6000:  # 逐筆權益：保留每段的最低點，避免抽樣漏掉 MDD
+                chunk = math.ceil(len(frame) / 6000)
+                frame = frame.loc[frame.drawdown.groupby(frame.index // chunk).idxmin()]
+            out['equity'] = {'net': pairs(frame.time, frame.net), 'drawdown': pairs(frame.time, frame.pct)}
+        return out
+
+    def performance(self, mode, statistic='中位數', add=False, loss=False, product=None, period='trade'):
         from result_statistics import prepare_records, daily_performance, holding_minutes
         from .overview import histogram, duration_histograms, duration_by_reason
         data, baseline = self.selected_result(mode)
@@ -694,10 +741,16 @@ class Workbench:
         result = {k: v for k, v in base.items() if not k.startswith('_')}
         result['duration_reason'] = self._cached((created, 'duration-reason', statistic, add, loss),
                                                  lambda: duration_by_reason(records, base['_minutes'], statistic, add, loss))
-        result['benchmark'] = None
+        from .overview import PERIOD_NAMES
+        period = period if period in PERIOD_NAMES else 'trade'
+        result['period'] = period
+        result['curves'] = self._cached((created, 'curves', period), lambda: self._curve_series(data, period))
+        result['benchmark'] = result['benchmark_curves'] = None
         if baseline is not None and required.issubset(baseline.get('Records', pd.DataFrame())):
             result['benchmark'] = self._cached((baseline['created_at'], 'benchmark-daily'),
                                                lambda: self._daily_series(daily_performance(baseline['Records'])))
+            result['benchmark_curves'] = self._cached((baseline['created_at'], 'benchmark-curves', period),
+                                                      lambda: self._curve_series(baseline, period))
         result['price'] = self._price(data, product)
         result['empty'] = False
         return result

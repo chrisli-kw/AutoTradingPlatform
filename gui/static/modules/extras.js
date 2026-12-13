@@ -1,6 +1,6 @@
 // ② 策略編輯 & 測試的其餘功能 (與舊版回測平台相同)：
 //   績效圖表的「日夜盤統計與成本情境」「每日持倉量」「全期間持倉口數分布」「成本情境與逐日權益」(exposure_ui.py)、
-//   績效圖表上方的「本次策略版本與 Benchmark 差異」、編輯器下方的執行紀錄與分段耗時
+//   編輯器下方的「本次策略版本與 Benchmark 差異」、執行紀錄與分段耗時
 (() => {
 'use strict';
 const G=window.GUI;
@@ -274,11 +274,13 @@ function exDistribution(p,d){
   const charts=[{title:'各口數分布',cumulative:false,series:build(false)},{title:'累積分布',cumulative:true,series:build(true)}];
   const box=p.$('.ex-extra');
   box.innerHTML='<div class="pf-pair ex-dist"><div></div><div></div></div><div class="legend"></div>';
-  box.querySelector('.legend').innerHTML=charts[0].series.map(s=>`<span><i class="sw" style="--c:${s.color}"></i>${esc(s.name)}</span>`).join('');
+  // 圖例點一下顯示／隱藏該組 (兩張圖一起；記住選擇)
+  const legEl=box.querySelector('.legend');legEl.innerHTML=G.legendButtons(charts[0].series.map(s=>({name:s.name,color:s.color})));
+  const legSync=G.legendBind(legEl,'exposure_dist_legend',(n,v)=>{for(const x of box.querySelectorAll('svg [data-s]'))if(x.dataset.s===n)x.style.display=v?'':'none';}).sync;
   const holders=[...box.querySelector('.ex-dist').children];
   const tip=i=>`${levels[i]} 口`+charts.map(ch=>`<br><b>${ch.title}</b>`+ch.series.map(s=>`<br><i class="ex-dot" style="background:${s.color}"></i>${esc(s.name)} ${fmt(s.values[i])} 天（${pctText(s.shares[i])}）`).join('')).join('');
   const highlight=i=>holders.forEach(h=>h.querySelectorAll('.ex-band').forEach(b=>b.classList.toggle('on',+b.dataset.i===i)));
-  const draw=()=>charts.forEach((ch,k)=>exSvg(holders[k],levels,ch,{percent,tip,highlight,unit:percent?'占總交易日數（%）':'交易日數'}));
+  const draw=()=>{charts.forEach((ch,k)=>exSvg(holders[k],levels,ch,{percent,tip,highlight,unit:percent?'占總交易日數（%）':'交易日數'}));legSync();};
   draw();
   const observer=new ResizeObserver(()=>{if(!holders[0].isConnected){observer.disconnect();return;}if(Math.abs((holders[0]._w||0)-holders[0].clientWidth)>4){holders[0]._w=holders[0].clientWidth;draw();}});
   holders[0]._w=holders[0].clientWidth;observer.observe(holders[0]);p.cleanup.push(()=>observer.disconnect());
@@ -304,11 +306,11 @@ function exSvg(el,levels,ch,{percent,tip,highlight,unit}){
     for(const s of ch.series){
       // 階梯線 (shape hv)
       let path='';levels.forEach((_,i)=>{const px=x(i),py=y(value(s,i));path+=i?`H${px}V${py}`:`M${px},${py}`;});
-      svg+=`<path d="${path}" fill="none" stroke="${s.color}" stroke-width="2"/>`+levels.map((_,i)=>`<circle cx="${x(i)}" cy="${y(value(s,i))}" r="3" fill="${s.color}" pointer-events="none"/>`).join('');
+      svg+=`<g data-s="${esc(s.name)}"><path d="${path}" fill="none" stroke="${s.color}" stroke-width="2"/>`+levels.map((_,i)=>`<circle cx="${x(i)}" cy="${y(value(s,i))}" r="3" fill="${s.color}" pointer-events="none"/>`).join('')+'</g>';
     }
   }else{
     const bw=Math.max(1,(step-4)/ch.series.length);
-    ch.series.forEach((s,k)=>levels.forEach((_,i)=>{const v=value(s,i);if(!v)return;const top=y(v);svg+=`<rect x="${pad.l+i*step+2+k*bw}" y="${top}" width="${Math.max(1,bw-1)}" height="${Math.max(1,y(0)-top)}" rx="2" fill="${s.color}" pointer-events="none"/>`;}));
+    ch.series.forEach((s,k)=>levels.forEach((_,i)=>{const v=value(s,i);if(!v)return;const top=y(v);svg+=`<rect data-s="${esc(s.name)}" x="${pad.l+i*step+2+k*bw}" y="${top}" width="${Math.max(1,bw-1)}" height="${Math.max(1,y(0)-top)}" rx="2" fill="${s.color}" pointer-events="none"/>`;}));
   }
   el.innerHTML=svg+'</svg>';
   el.querySelectorAll('.ex-band').forEach(b=>{
@@ -324,12 +326,12 @@ for(const key of ORDER)G.registerPerfChart(key,LABELS[key],HELP[key],exRender(ke
 // ------------------------------------------------------------------ 本次策略版本與 Benchmark 差異
 const sv={el:null,data:null,key:'',fetch:0,undo:null};
 function svEnsure(){
-  const host=$('wsPerf');if(!host)return null;
+  const host=$('wsPerf'),below=$('wsDiag');if(!host||!below)return null;
   if(sv.el&&sv.el.isConnected)return sv.el;
   const el=document.createElement('details');el.className='sv';el.open=!!G.ui('strategy_version_open',false);
   el.innerHTML='<summary>本次策略版本與 Benchmark 差異</summary><div class="sv-body"><p class="phase">讀取中…</p></div>';
   el.addEventListener('toggle',()=>{G.setUi('strategy_version_open',el.open);if(el.open)svLoad();});
-  host.prepend(el);sv.el=el;
+  below.before(el);sv.el=el;  // 編輯區下方：與策略版本有關，不屬於右側的回測結果分析
   // 這幾張圖已在網站上：移除「仍在舊版介面」的說明
   for(const note of host.querySelectorAll(':scope > p.phase'))if(note.textContent.includes('仍在舊版介面'))note.hidden=true;
   return el;
@@ -369,6 +371,44 @@ function svRender(){
 }
 
 // ------------------------------------------------------------------ 執行紀錄與本次分段耗時
+// 執行紀錄可能有數萬行 print：只畫捲動範圍內看得到的行 (虛擬捲動)，整份紀錄仍可完整捲動、搜尋與下載
+function logView(text,error){
+  const lines=text.replace(/\n$/,'').split('\n');
+  const box=document.createElement('div');box.className='dg-logview';
+  box.innerHTML=`<div class="dg-logbar"><input type="search" placeholder="搜尋執行紀錄（Enter 下一筆，Shift+Enter 上一筆）" aria-label="搜尋執行紀錄" autocomplete="off">
+    <span class="note dg-hits"></span><button type="button" class="btn small" data-a="top">最前</button><button type="button" class="btn small" data-a="end">最後</button><button type="button" class="btn small" data-a="save">下載完整紀錄</button></div>
+    <div class="log dg-log dg-vlog" tabindex="0"><div class="dg-vsizer"><div class="dg-vrows"></div></div></div>`;
+  const view=box.querySelector('.dg-vlog'),sizer=view.firstElementChild,rows=sizer.firstElementChild,find=box.querySelector('input'),hits=box.querySelector('.dg-hits');
+  let lh=0,hit=-1,matches=[],query='';
+  const draw=()=>{
+    if(!view.clientHeight)return;
+    if(!lh){rows.innerHTML='<div>0</div>';lh=rows.firstChild.getBoundingClientRect().height/(view.getBoundingClientRect().height/view.offsetHeight||1)||19;}
+    sizer.style.height=lines.length*lh+'px';
+    const first=Math.max(0,Math.floor(view.scrollTop/lh)-30),last=Math.min(lines.length,first+Math.ceil(view.clientHeight/lh)+60);
+    rows.style.transform=`translateY(${first*lh}px)`;
+    const frag=document.createDocumentFragment();
+    for(let i=first;i<last;i++){const d=document.createElement('div');d.textContent=lines[i]||' ';if(i===hit)d.className='hit';else if(query&&lines[i].toLowerCase().includes(query))d.className='match';frag.append(d);}
+    rows.replaceChildren(frag);
+  };
+  const go=i=>{if(!lh)draw();view.scrollTop=Math.max(0,i*lh-view.clientHeight/2);draw();};
+  view.addEventListener('scroll',()=>requestAnimationFrame(draw),{passive:true});
+  new ResizeObserver(draw).observe(view);
+  find.addEventListener('input',()=>{query=find.value.trim().toLowerCase();matches=[];hit=-1;
+    if(query)lines.forEach((l,i)=>{if(l.toLowerCase().includes(query))matches.push(i);});
+    hits.textContent=query?`${fmt(matches.length)} 筆`:'';draw();});
+  find.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||!matches.length)return;e.preventDefault();
+    const k=matches.indexOf(hit),n=k<0?(e.shiftKey?matches.length-1:0):(k+(e.shiftKey?-1:1)+matches.length)%matches.length;
+    hit=matches[n];hits.textContent=`${fmt(n+1)} / ${fmt(matches.length)} 筆`;go(hit);});
+  box.querySelector('.dg-logbar').addEventListener('click',e=>{
+    const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
+    if(a==='top')go(0);else if(a==='end')go(lines.length);
+    else{const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='backtest-log.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  });
+  // 回測失敗時錯誤訊息在最後：打開就捲到最後
+  if(error)requestAnimationFrame(()=>go(lines.length));
+  return box;
+}
 const dg={key:null,fetch:0};
 async function dgLoad(force){
   const el=$('wsDiag');if(!el)return;
@@ -380,7 +420,7 @@ async function dgLoad(force){
   const open=G.ui('diagnostics_open',{})||{};
   let html='';
   // 回測失敗：執行紀錄以紅色標示，預設收合，點箭頭再展開
-  if(data.log!==null&&data.log!==undefined)html+=`<details class="dg${data.error?' dg-error':''}" data-k="log"${open.log?' open':''}><summary>執行紀錄${data.error?` · <span class="dg-error-text">回測失敗：${esc(data.error)}</span>`:''}</summary><pre class="log dg-log">${esc(data.log)}</pre></details>`;
+  if(data.log!==null&&data.log!==undefined)html+=`<details class="dg${data.error?' dg-error':''}" data-k="log"${open.log?' open':''}><summary>執行紀錄${data.log?` · ${fmt(data.log.replace(/\n$/,'').split('\n').length)} 行`:''}${data.error?` · <span class="dg-error-text">回測失敗：${esc(data.error)}</span>`:''}</summary><div class="dg-logbox"></div></details>`;
   const p=data.profile;
   if(p){
     html+=`<p class="phase">本次重用資料與特徵：${p.reused_features?'是':'否（首次載入／手動初始化）'}</p>
@@ -389,6 +429,7 @@ async function dgLoad(force){
       ${p.progress?`<p class="phase">進度傳送：${fmt(p.progress.events)} 次，工作程序耗時 ${p.progress.report_seconds.toFixed(4)} 秒（已包含在模擬時間內）。</p>`:''}</details>`;
   }
   el.innerHTML=html;
+  const logBox=el.querySelector('.dg-logbox');if(logBox)logBox.replaceWith(logView(data.log||'',!!data.error));
   const live=$('wsLog'),run=G.progress||{};
   if(live&&!run.running&&!run.queued)live.hidden=!run.log||data.log!==null&&data.log!==undefined;
   el.querySelectorAll('details.dg').forEach(box=>box.ontoggle=()=>G.setUi('diagnostics_open',{...(G.ui('diagnostics_open',{})||{}),[box.dataset.k]:box.open}));

@@ -275,17 +275,17 @@ function paint(){
   chart.profit.forEach((v,i)=>{
     if(v===null||v===undefined||!v)return;
     const top=Math.min(y(0),y(v)),h=Math.max(1,Math.abs(y(v)-y(0)));
-    svg+=`<rect x="${cx(i)-bw/2}" y="${top}" width="${bw}" height="${h}" rx="${Math.min(2,bw/3)}" fill="${v>0?c.up:c.down}" opacity=".85"/>`;
+    svg+=`<rect data-s="bar" x="${cx(i)-bw/2}" y="${top}" width="${bw}" height="${h}" rx="${Math.min(2,bw/3)}" fill="${v>0?c.up:c.down}" opacity=".85"/>`;
   });
   if(chart.mdd.length){
     let d='',pen=false;
     chart.mdd.forEach((v,i)=>{if(v===null||v===undefined){pen=false;return;}d+=`${pen?'L':'M'}${cx(i).toFixed(1)},${y(v).toFixed(1)}`;pen=true;});
-    svg+=`<path d="${d}" fill="none" stroke="${c.muted}" stroke-width="1.4" stroke-linejoin="round"/>`;
+    svg+=`<path data-s="mdd" d="${d}" fill="none" stroke="${c.muted}" stroke-width="1.4" stroke-linejoin="round"/>`;
   }
   labels.forEach((label,i)=>{
     const v=restarts.get(label);if(v===null||v===undefined)return;
     const x=cx(i),yy=y(v),r=4;
-    svg+=`<path d="M${x},${yy-r}L${x+r},${yy}L${x},${yy+r}L${x-r},${yy}Z" fill="${c.accent}" stroke="${c.surface}" stroke-width="1"/>`;
+    svg+=`<path data-s="dia" d="M${x},${yy-r}L${x+r},${yy}L${x},${yy+r}L${x-r},${yy}Z" fill="${c.accent}" stroke="${c.surface}" stroke-width="1"/>`;
   });
   const every=Math.max(1,Math.ceil(n/Math.max(1,Math.min(12,Math.floor(plotW/84)))));
   labels.forEach((label,i)=>{if(i%every===0)svg+=`<text x="${cx(i)}" y="${height-10}" text-anchor="middle" class="tick">${esc(label)}</text>`;});
@@ -293,10 +293,12 @@ function paint(){
   svg+=`<rect class="rl-hit" x="${pad.l}" y="${pad.t}" width="${plotW}" height="${plotH}" fill="transparent"/></svg>`;
   box.innerHTML=svg;
   const slices=S.view.stats?.some(g=>g.title==='連續切片');
-  const legend=[[`<i class="rl-sw bar" style="--a:${c.up};--b:${c.down}"></i>`,slices?'連續回測切片 · 淨損益':'每窗重新開始 · 淨損益']];
-  if(chart.mdd.length)legend.push([`<i class="sw" style="--c:${c.muted}"></i>`,slices?'切片 · 權益 MDD':'每窗重新開始 · 權益 MDD']);
-  if(restarts.size&&slices)legend.push([`<i class="rl-sw dia" style="--c:${c.accent}"></i>`,'每窗重新開始 · 淨損益']);
-  $('rlLegend').innerHTML=legend.map(([sw,label])=>`<span>${sw}${esc(label)}</span>`).join('');
+  const legend=[{name:'bar',sw:`<i class="rl-sw bar" style="--a:${c.up};--b:${c.down}"></i>`,label:slices?'連續回測切片 · 淨損益':'每窗重新開始 · 淨損益'}];
+  if(chart.mdd.length)legend.push({name:'mdd',sw:`<i class="sw" style="--c:${c.muted}"></i>`,label:slices?'切片 · 權益 MDD':'每窗重新開始 · 權益 MDD'});
+  if(restarts.size&&slices)legend.push({name:'dia',sw:`<i class="rl-sw dia" style="--c:${c.accent}"></i>`,label:'每窗重新開始 · 淨損益'});
+  // 圖例點一下顯示／隱藏該組 (記住選擇)
+  $('rlLegend').innerHTML=G.legendButtons(legend);
+  G.legendBind($('rlLegend'),'rolling_legend',(n,v)=>{for(const x of box.querySelectorAll('svg [data-s]'))if(x.dataset.s===n)x.style.display=v?'':'none';});
   const svgEl=box.querySelector('svg'),hit=box.querySelector('.rl-hit'),cursor=box.querySelector('.rl-cursor');
   const index=e=>{const r=svgEl.getBoundingClientRect(),x=(e.clientX-r.left)*width/r.width;return Math.min(n-1,Math.max(0,Math.floor((x-pad.l)/step)));};
   hit.addEventListener('mousemove',e=>{

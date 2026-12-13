@@ -70,6 +70,15 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
 #wsDiag{display:grid;gap:6px}
 .dg summary{cursor:pointer;font-size:13px;font-weight:600}
 .dg-log{height:auto;max-height:260px;margin-top:6px}
+.dg-logbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.dg-logbar input{flex:1 1 220px;min-width:0;padding:4px 10px;min-height:30px;font-size:12px}
+.dg-logbar .note{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.dg-vlog{height:260px;max-height:none;white-space:pre;overflow:auto;position:relative}
+.dg-vsizer{position:relative;min-width:100%}
+.dg-vrows{position:absolute;left:0;top:0;min-width:100%;width:max-content}
+.dg-vrows>div{min-height:1.6em}
+.dg-vrows>.match{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.dg-vrows>.hit{background:color-mix(in srgb,var(--accent) 30%,transparent)}
 .dg-table{margin-top:6px;max-width:460px}
 .dg-table td{padding:4px 6px}
 /* 回測失敗：執行紀錄以紅色標示 */

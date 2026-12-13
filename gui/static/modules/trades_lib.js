@@ -309,6 +309,8 @@ TR.kpanels = (host, spec) => {
   const grid = timeline(t, spec.compress !== false);
   const index = new Map(t.map((v, i) => [v, i]));
   const charts = [], overlays = [];
+  const lines = new Map();  // 圖例名稱 → 疊圖的線 (圖例點擊顯示／隱藏)
+  const shown = name => lines.get(name)?.options().visible !== false;
   const single = (spec.trades || []).length === 1;
   const snap = s => { if (s === null || s === undefined || !t.length) return null; let lo = 0, hi = t.length - 1; if (s < t[0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= s) lo = m; else hi = m - 1; } return t[lo]; };
   const markCol = (trade, kind) => single ? (kind === 'open' ? '#06b6d4' : '#f59e0b') : trade.color;
@@ -330,7 +332,8 @@ TR.kpanels = (host, spec) => {
       if (chart.o) html += `<br>開 ${G.fmt(chart.o[i], 0)}　高 ${G.fmt(chart.h[i], 0)}<br>低 ${G.fmt(chart.l[i], 0)}　收 ${G.fmt(chart.c[i], 0)}`;
       else if (chart.c) html += `<br>收 ${G.fmt(chart.c[i], 0)}`;
       if (chart.v) html += `<br>量 ${G.fmt(chart.v[i], 0)}`;
-      for (const s of chart.sma || []) if (s.values[i] !== null) html += `<br><span style="color:${s.color}">${esc(s.label)}</span> ${G.fmt(s.values[i], 1)}`;
+      for (const s of chart.sma || []) if (s.values[i] !== null && shown(s.label)) html += `<br><span style="color:${s.color}">${esc(s.label)}</span> ${G.fmt(s.values[i], 1)}`;
+      for (const o of panel.overlay || []) { if (!shown(o.field)) continue; const v = (chart.fields || {})[o.field]?.[i]; html += `<br><span style="color:${o.color}">${esc(o.field)}</span> ${v === null || v === undefined ? '—' : TR.num6(v)}`; }
       for (const e of events.get(time) || []) html += `<br><span style="color:${markCol(e.trade, e.kind)}">${esc(e.label)}</span> · ${esc(e.trade.name || '')} ${esc(e.when || '')} · 價格 ${G.fmt(e.price, 0)}`;
     } else {
       const v = (chart.fields || {})[panel.field]?.[i];
@@ -367,6 +370,19 @@ TR.kpanels = (host, spec) => {
       for (const s of chart.sma || []) {
         const line = lw.addLineSeries({ color: s.color, lineWidth: 1.6, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
         line.setData(grid.map(x => { const i = index.get(x); return i === undefined || s.values[i] === null ? { time: x } : { time: x, value: s.values[i] }; }));
+        lines.set(s.label, line);
+      }
+      // 疊圖指標 (比照即時監控的特徵)：數值和價格同一量級的放在價格軸，其他各自使用獨立 (隱藏) 縱軸
+      const closes = (chart.c || []).filter(v => v !== null).sort((a, b) => a - b), mid = closes[closes.length >> 1] || 0;
+      for (const o of panel.overlay || []) {
+        const values = (chart.fields || {})[o.field] || [];
+        const vals = values.filter(v => v !== null && v !== undefined).sort((a, b) => a - b), fmid = vals[vals.length >> 1];
+        const priceLike = mid && fmid && fmid / mid > .7 && fmid / mid < 1.4;
+        const line = lw.addLineSeries({ color: o.color, lineWidth: 1.6, priceScaleId: priceLike ? 'right' : 'f_' + o.field, priceLineVisible: false, lastValueVisible: false,
+          crosshairMarkerVisible: false, priceFormat: { type: 'custom', formatter: v => TR.short(v), minMove: 1e-6 } });
+        if (!priceLike) line.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .22 } });
+        line.setData(grid.map(x => { const i = index.get(x); return i === undefined || values[i] === null || values[i] === undefined ? { time: x } : { time: x, value: values[i] }; }));
+        lines.set(o.field, line);
       }
       // 進出場：K 棒上下的箭頭 + 成交價的點
       const markers = [], points = [];
@@ -419,7 +435,7 @@ TR.kpanels = (host, spec) => {
     new ResizeObserver(drawLines).observe(el);
   }
   if (charts.length) { charts[0].lw.timeScale().fitContent(); charts.forEach(ch => setTimeout(ch.drawLines, 50)); }
-  return { charts, remove() { for (const ch of charts) try { ch.lw.remove(); } catch (_) {} } };
+  return { charts, lines, remove() { for (const ch of charts) try { ch.lw.remove(); } catch (_) {} } };
 };
 
 // ------------------------------------------------------------ SVG 圖 (線、色帶、點；左右兩個縱軸；滑鼠移上顯示數值)
@@ -454,8 +470,10 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
     svg += `<line x1="${pad.l}" x2="${pad.l}" y1="${pad.t}" y2="${pad.t + H}" class="axis"/>`;
     for (const h of hlines) if (isFinite(h.y)) svg += `<line x1="${pad.l}" x2="${width - pad.r}" y1="${Y(h.y)}" y2="${Y(h.y)}" stroke="${h.color || c.muted}" stroke-width="1"${h.dash ? ' stroke-dasharray="4 3"' : ''}/>${h.label ? `<text x="${pad.l + 4}" y="${Y(h.y) + (h.below ? 14 : -4)}" class="tick" fill="${h.color}">${esc(h.label)}</text>` : ''}`;
     for (const v of vlines) if (v >= xmin && v <= xmax) svg += `<line x1="${X(v)}" x2="${X(v)}" y1="${pad.t}" y2="${pad.t + H}" stroke="${c.muted}" stroke-dasharray="2 3"/>`;
+    const store = 'trades.legend.' + (title || yLabel || 'xy'), hiddenName = n => G.legendHidden(store, n);
     for (const s of series) {
       const Yf = s.axis === 'y2' ? Y2 : Y;
+      svg += `<g${s.name ? ` data-s="${esc(s.name)}"` : ''}>`;
       if (s.type === 'band') {
         let d = '', back = [];
         const segs = [];
@@ -474,10 +492,14 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
               : s.shape === 'down' ? `<path d="M${X(x)},${Yf(y) + 7}L${X(x) + 6},${Yf(y) - 5}L${X(x) - 6},${Yf(y) - 5}Z" fill="${s.color}"/>`
                 : `<circle cx="${X(x)}" cy="${Yf(y)}" r="4" fill="${s.color}"/>`; });
       }
+      svg += '</g>';
     }
     svg += `<line class="tr-guide" x1="0" x2="0" y1="${pad.t}" y2="${pad.t + H}" stroke="${c.muted}" visibility="hidden"/><rect class="hit" x="${pad.l}" y="${pad.t}" width="${W}" height="${H}" fill="transparent"/></svg>`;
     const legend = series.filter(s => s.name && !s.hideLegend);
-    el.innerHTML = svg + (legend.length > 1 ? `<div class="legend">${legend.map(s => `<span><i class="sw${s.dash ? ' dash' : ''}" style="--c:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '');
+    el.innerHTML = svg;
+    // 圖例點一下顯示／隱藏該線 (同名的線、色帶、點一起切換；記住選擇)
+    const names = [...new Map(legend.map(s => [s.name, s])).values()];
+    if (names.length > 1) el.append(G.legendSvg(el, names.map(s => ({ name: s.name, color: s.color, dash: s.dash })), store));
     const hit = el.querySelector('.hit'), guide = el.querySelector('.tr-guide');
     const all = [...new Set(xs)].sort((a, b) => a - b);
     hit.addEventListener('mousemove', e => {
@@ -486,7 +508,7 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
       guide.setAttribute('x1', X(best)); guide.setAttribute('x2', X(best)); guide.setAttribute('visibility', 'visible');
       let html = tipTitle(best);
       for (const s of series) {
-        if (!s.name || s.type === 'band' && !s.tip) continue;
+        if (!s.name || s.type === 'band' && !s.tip || hiddenName(s.name)) continue;
         const i = s.x.indexOf(best); if (i < 0) continue;
         html += s.tip ? s.tip(i) : (s.y[i] === null || s.y[i] === undefined ? '' : `<br><span style="color:${s.color}">${esc(s.name)}</span> ${esc(yFormat(s.y[i]))}`);
       }

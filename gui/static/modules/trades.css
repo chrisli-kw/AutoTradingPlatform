@@ -131,6 +131,8 @@
 .tr-grip{cursor:grab;color:var(--muted);letter-spacing:-3px;font-size:13px;user-select:none;padding:0 4px}
 .tr-move{display:inline-flex;gap:4px}
 .icon-btn.tr-mini{width:28px;height:28px;font-size:14px}
+.tr-toggle{display:inline-grid;place-items:center;padding:0;margin-left:auto}
+.tr-toggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;display:block}
 .tr-kchart{position:relative}
 .tr-kchart>div:first-child{width:100%}
 .tr-vlines{position:absolute;inset:0 60px 28px 0;pointer-events:none;overflow:hidden;z-index:2}

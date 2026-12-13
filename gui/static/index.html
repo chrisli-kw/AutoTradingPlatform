@@ -6,7 +6,7 @@
 <meta name="gui-token" content="__GUI_TOKEN__">
 <title>AutoTradingPlatform</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12h4l2-6 4 12 2-6h6' fill='none' stroke='%234c9aff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/app.css?v=16">
+<link rel="stylesheet" href="/static/app.css?v=28">
 __GUI_MODULE_STYLES__
 <script>
 // 先套用上次的外觀，避免載入時閃一下另一種顏色
@@ -125,14 +125,17 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 </main>
 
 <section id="users" class="page" hidden aria-label="使用者專區">
+  <div class="tabs users-tabs" id="usersTabs" role="tablist" aria-label="使用者專區分頁"><button type="button" role="tab" class="tab" data-t="account">帳號設定</button><button type="button" role="tab" class="tab" data-t="schedule">排程</button></div>
+  <div class="users-pane" id="usersAccount">
   <section class="card users-pick"><div class="head"><h2>帳號</h2><label class="acct"><span>選擇帳號</span><select id="userPick" aria-label="選擇帳號 (編輯帳號與策略 max_qty 共用)"></select></label>
     <span class="note">下方的「編輯帳號」與「策略 max_qty」都套用這個帳號</span></div></section>
   <section class="card">
-    <div class="head"><h2>UserSettings</h2><span class="note">金鑰欄位只顯示是否已設定；內容每次從 DB 讀取，不送到瀏覽器、不寫入偏好設定</span></div>
-    <div class="scroll"><table><thead><tr><th>帳戶代號</th><th>帳戶 ID</th><th>交易模式</th><th>交易時段</th><th class="n">起始資金</th><th class="n">保證金額度</th><th>API 金鑰</th><th>API 密鑰</th><th>憑證密碼</th></tr></thead><tbody id="userRows"></tbody></table></div>
+    <div class="head"><h2>UserSettings</h2><span class="note">點一列帶出下方的「編輯使用者設定」。金鑰欄位只顯示是否已設定；內容每次從 DB 讀取，不送到瀏覽器、不寫入偏好設定</span>
+      <button type="button" class="btn small push" id="userNew">新增帳號</button></div>
+    <div class="scroll"><table class="user-table"><thead><tr><th>帳戶代號</th><th>API 金鑰</th><th>API 密鑰</th><th>憑證密碼</th></tr></thead><tbody id="userRows"></tbody></table></div>
   </section>
-  <section class="card">
-    <div class="head"><h2 id="userFormTitle">編輯帳號</h2></div>
+  <section class="card" id="userFormCard" hidden>
+    <div class="head"><h2 id="userFormTitle">編輯使用者設定</h2><button type="button" class="icon-btn push" id="userFormClose" title="收合編輯使用者設定" aria-label="收合編輯使用者設定">×</button></div>
     <form id="userForm" autocomplete="off">
       <div class="form2">
         <label>帳戶代號<input id="uAccount" autocomplete="off"></label>
@@ -153,19 +156,20 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
     </form>
   </section>
   <section class="card">
-    <div class="head" id="maxqtyCard"><h2>策略 max_qty</h2><span class="note" id="mqNote"></span></div>
-    <div class="scroll"><table><thead><tr><th>策略</th><th>市場</th><th>標的</th><th class="n">max_qty</th><th class="n">目前持倉</th><th>建立時間</th></tr></thead><tbody id="mqRows"></tbody></table></div>
+    <div class="head" id="maxqtyCard"><h2>策略 max_qty</h2><span class="note" id="mqNote"></span>
+      <button type="button" class="btn small push" id="mqAdd">新增</button></div>
+    <p class="phase">市場、標的、max_qty 可直接修改，改完按該列「儲存」或 Enter；儲存會寫入 DB，並送出指令讓執行中的交易程式在下一輪同步。</p>
+    <div class="scroll"><table class="mq-table"><thead><tr><th>策略</th><th>市場</th><th>標的</th><th class="n">max_qty</th><th class="n">目前持倉</th><th>建立時間</th><th></th></tr></thead><tbody id="mqRows"></tbody></table></div>
+    <datalist id="mqTargets"></datalist>
   </section>
+  </div>
+  <div class="users-pane" id="usersSchedule" hidden>
   <section class="card">
-    <div class="head"><h2>更新 max_qty</h2><span class="note">寫入 DB，並送出指令讓執行中的交易程式在下一輪同步</span></div>
-    <form class="form4" id="mqForm">
-      <label>策略<select id="mqStrategy"></select></label>
-      <label>市場<select id="mqMarket"><option>Futures</option><option>Stocks</option><option>Options</option></select></label>
-      <label>標的<input id="mqTarget" list="mqTargets" autocomplete="off"><datalist id="mqTargets"></datalist></label>
-      <label>max_qty<input id="mqQty" type="number" min="0" step="1" value="0"></label>
-      <button class="btn primary" type="submit">更新 max_qty</button>
-    </form>
+    <div class="head"><h2>排程（試用）</h2><span class="note" id="schNote"></span><button type="button" class="btn small push" id="schReload">重新整理</button></div>
+    <p class="phase">設定存在 <code>lib/tasker_config.json</code>（不進 git）。按「儲存」會寫入設定，並套用到 Windows 工作排程器的同名工作（觸發時間、重複方式、啟用／停用）；實際執行仍由工作排程器負責，錯過補跑等其他設定維持原樣。時間用 HH:MM，多個時間以逗號分隔。</p>
+    <div class="scroll"><table class="sch-table" data-nopage><thead><tr><th>啟用</th><th>排程名稱</th><th>排程代號</th><th>排程時間</th><th>重複</th><th>工作排程器</th><th>上次執行</th><th>下次執行</th><th></th></tr></thead><tbody id="schRows"><tr><td colspan="9" class="empty">讀取中…</td></tr></tbody></table></div>
   </section>
+  </div>
 </section>
 
 <section id="ws" class="page ws" hidden aria-label="策略編輯 &amp; 測試">
@@ -231,9 +235,9 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
       </div>
       <div id="wsPerf" class="ws-pane" hidden>
         <div class="head pf-head">
-          <div class="chips" id="pfPick" role="group" aria-label="顯示圖表"></div>
+          <details class="menu-pop" id="pfPickMenu"><summary class="chip" title="選擇要顯示的圖表（可複選，選擇會記住）。↓ 展開，↑↓ 移動，Enter 勾選／取消，Esc 關閉">圖表顯示<span class="note" id="pfPickCount"></span></summary>
+            <div class="pop pf-pop"><button type="button" class="btn small" id="pfBulk">展開全部</button><div class="feat-list" id="pfPick" role="group" aria-label="顯示圖表"></div></div></details>
           <label class="switch push" title="累積損益與回撤疊上 Benchmark"><input type="checkbox" id="pfCompare" role="switch"><span aria-hidden="true"></span>與 Benchmark 疊圖</label>
-          <button type="button" class="btn small" id="pfBulk">展開全部</button>
         </div>
         <div class="pf-charts" id="pfCharts"></div>
       </div>
@@ -253,7 +257,7 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/vendor/ace/ace.js"></script>
 <script src="/vendor/ace/ext-searchbox.js"></script>
-<script src="/static/app.js?v=22"></script>
+<script src="/static/app.js?v=43"></script>
 <!-- 功能模組 (網站啟動時列出 gui/static/modules/*.js) -->
 __GUI_MODULES__
 </body>

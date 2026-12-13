@@ -398,13 +398,26 @@ PROFILE_NAMES = {'workspace_setup': '工作區初始化', 'data_and_features': '
                  'worker_total': '回測程序合計', 'request_total': '回測請求合計（含程序啟動）'}
 
 
+def _last_run_path(snapshot):
+    '''上次回測的執行紀錄與分段耗時存在快照旁邊 (例如 latest_last_run.json)，網站重開後仍可顯示'''
+    snapshot = Path(snapshot)
+    return snapshot.with_name(snapshot.stem + '_last_run.json')
+
+
+_saved_runs = {}   # 快照 → 已寫入檔案的回測 id
+
+
 def diagnostics(bench):
     _, snapshot = bench.paths()
     _, _, outcome = bench.queue.view(snapshot)
     key = str(snapshot)
     out = {'log': None, 'profile': None}
     if not outcome:
-        return out
+        try:
+            saved = json.loads(_last_run_path(snapshot).read_text(encoding='utf-8'))
+            return {**out, **{k: saved.get(k) for k in ('log', 'error', 'profile')}}
+        except (OSError, ValueError):
+            return out
     out['log'] = outcome.get('log') or ''
     out['error'] = outcome.get('error') or None  # 回測失敗：網頁把執行紀錄標成紅色並展開
     if outcome.get('profile'):
@@ -420,6 +433,15 @@ def diagnostics(bench):
                           'timings': [[PROFILE_NAMES.get(k, k), round(float(v), 3)] for k, v in timings.items()],
                           'progress': ({'events': int(metrics['events']), 'report_seconds': float(metrics['report_seconds'])}
                                        if metrics else None)}
+    if _saved_runs.get(key) != outcome.get('id'):
+        try:
+            path = _last_run_path(snapshot)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_text(json.dumps({'id': outcome.get('id'), **out}, ensure_ascii=False), encoding='utf-8')
+            temporary.replace(path)
+            _saved_runs[key] = outcome.get('id')
+        except OSError:
+            pass
     return out
 
 

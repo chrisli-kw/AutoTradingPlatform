@@ -140,6 +140,8 @@ tr.excluded td{color:var(--muted)}
 /* ①③ 只在金額欄加 n (損益、價格、成本、MFE…)，所以這兩頁的 td.n 靠右；標題一律置中 */
 :where(#pg-research,#pg-trades) td.n{text-align:right;font-variant-numeric:tabular-nums}
 .scroll{overflow:auto}
+/* 圖表框選放大的選取帶 (app.js lwBoxZoom) */
+.lw-zoomband{position:absolute;z-index:3;pointer-events:none;background:color-mix(in srgb,var(--accent) 16%,transparent);border-left:1px solid var(--accent);border-right:1px solid var(--accent)}
 /* 表格分頁 (app.js tpg*)：超過 25 列才出現，每頁 25／50／100 筆 */
 tr.tpg-off{display:none!important}
 .tpg{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding-top:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -254,7 +256,7 @@ tr.pick.on td{background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .pf-card.dragging{opacity:.5}
 .pf-card.drop{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .pf-ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-select.mini{padding:4px 8px;font-size:13px;min-height:30px}
+select.mini,input.mini{padding:4px 8px;font-size:13px;min-height:30px}
 .pf-body{position:relative;min-height:60px}
 .pf-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .pf-body svg{display:block;overflow:visible}
@@ -292,9 +294,11 @@ select.mini{padding:4px 8px;font-size:13px;min-height:30px}
 .feat-list{max-height:300px;overflow:auto;display:grid;gap:2px}
 .feat-list label{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--ink)}
 .feat-list label:hover{background:var(--soft)}
+.pop label:has(>input:focus-visible){background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.feat-list label.kb{background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
 .feat-list i{width:10px;height:10px;border-radius:3px;flex:none}
 #featCount:not(:empty){margin-left:6px;color:var(--accent)}
-.feat-legend span{font-variant-numeric:tabular-nums}
+.feat-legend span,.feat-legend .leg{font-variant-numeric:tabular-nums}
 .ind-pop{width:min(380px,86vw);right:0;left:auto}
 #indPick .pop{top:calc(100% + 6px);bottom:auto;white-space:normal}
 .ind-pop .phase{white-space:normal;margin:0;font-size:12px;line-height:1.5}
@@ -353,3 +357,37 @@ select.mini{padding:4px 8px;font-size:13px;min-height:30px}
 /* 阻擋訊息跳到的欄位 (GUI.focusField) */
 .field-flash{outline:2px solid var(--warn)!important;outline-offset:3px;border-radius:8px;animation:fieldFlash 2.2s ease-out}
 @keyframes fieldFlash{0%,60%{outline-color:var(--warn)}100%{outline-color:transparent}}
+
+.pf-period{display:inline-flex;align-items:center;gap:6px}.pf-period>small{color:var(--muted);white-space:nowrap}
+.pf-subhead{display:flex;align-items:baseline;gap:8px;margin:2px 0 4px}.pf-subhead h4{margin:0;font-size:12px;font-weight:600;color:var(--muted)}
+.pf-subhead .legend{margin:0 0 0 auto}
+.pf-sub+.pf-subhead{margin-top:6px}
+.pf-pop{min-width:220px}.pf-pop .feat-list{max-height:min(60vh,480px)}#pfPickMenu summary .note{margin-left:4px}
+/* 可點選的圖例：點一下顯示／隱藏該線 */
+.legend .leg{display:inline-flex;align-items:center;gap:0;border:0;background:none;padding:2px 4px;margin:-2px -4px;cursor:pointer;color:inherit;font:inherit;border-radius:6px}
+.legend .leg:hover{background:var(--soft)}
+.legend .leg[aria-pressed=false]{opacity:.45;text-decoration:line-through}
+.legend .leg:focus-visible{outline:2px solid var(--accent)}
+/* 使用者專區：點一列帶出編輯使用者設定 */
+.user-table tbody tr[data-account]{cursor:pointer}
+.user-table tbody tr[data-account]:hover td{background:var(--soft)}
+.user-table tbody tr.sel td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.user-table tbody tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.user-table tbody tr[data-account]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* 策略 max_qty：表格內直接編輯 */
+.mq-table input.mini,.mq-table select.mini{width:100%;min-width:90px}
+.mq-table input.mini.n{min-width:70px;max-width:110px;text-align:right}
+.mq-table td.mq-act{white-space:nowrap;text-align:right}
+.mq-table td.mq-act .btn+.btn{margin-left:6px}
+.mq-table tr.mq-dirty td,.mq-table tr.mq-new td{background:color-mix(in srgb,var(--warn) 9%,transparent)}
+/* 使用者專區：分頁與排程 */
+.users-pane{display:grid;gap:14px;align-content:start}
+.sch-table td{vertical-align:top}
+.sch-table .note{font-size:12px}
+.sch-table .sch-times{min-width:120px;width:100%}
+.sch-days{display:flex;flex-wrap:wrap;max-width:190px;gap:2px 6px;margin-top:6px;font-size:12px}
+.sch-days label{display:inline-flex;align-items:center;gap:3px;cursor:pointer}
+.sch-table td.sch-act{white-space:nowrap;text-align:right}
+.sch-table td.sch-act .btn+.btn{margin-left:6px}
+.sch-table tr.sch-dirty td{background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.warn-text{color:var(--warn)}

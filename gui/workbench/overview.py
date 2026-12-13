@@ -1,4 +1,5 @@
 '''總覽的資料整理 (不載入 Streamlit)'''
+import numpy as np
 import pandas as pd
 
 from result_statistics import equity_comparable, record_equity
@@ -30,6 +31,92 @@ def equity_frame(item):
     peak = frame.high.cummax().clip(lower=capital)
     frame['drawdown'] = frame.low - peak
     return frame, equity
+
+
+PERIODS = ('trade', 'D', 'W', 'M')
+PERIOD_NAMES = {'trade': '逐筆', 'D': '日', 'W': '週', 'M': '月'}
+
+
+def _period_last(series, period):
+    """Last value of each calendar period, stamped at the period's last timestamp."""
+    series = series.dropna()
+    series = series[~series.index.duplicated(keep='last')]
+    if period == 'trade' or series.empty:
+        return series
+    groups = series.index.to_period(period)
+    stamps = pd.Series(series.index, index=series.index).groupby(groups).last()
+    return pd.Series(series.groupby(groups).last().to_numpy(), index=pd.DatetimeIndex(stamps.to_numpy()))
+
+
+def period_equity(item, period):
+    """Equity drawdown at the chosen period.
+
+    trade：逐根（每小時）權益，高點到 K 棒低點；日／週／月：只看每期收盤權益，回撤＝期末權益 − 先前期末高點。
+    """
+    frame, equity = equity_frame(item)
+    if frame is None or frame.empty:
+        return None, equity
+    capital = float(equity['costs']['capital'])
+    frame = frame.dropna(subset=['time']).sort_values('time', kind='stable')
+    if period != 'trade':
+        close = _period_last(frame.set_index('time').net + capital, period)
+        peak = np.maximum(close.cummax(), capital)
+        frame = pd.DataFrame({'time': close.index, 'net': close.to_numpy() - capital,
+                              'drawdown': (close - peak).to_numpy()})
+    else:
+        frame = frame.drop_duplicates('time', keep='last')
+    frame = frame.reset_index(drop=True)
+    frame['pct'] = 100*frame.drawdown/capital if capital > 0 else np.nan
+    return frame, equity
+
+
+def period_metrics(item, period):
+    """權益 MDD／MDD 事件改用所選週期計算；逐筆維持回測時逐根 K 棒的結果 (None)。"""
+    if period == 'trade':
+        return None
+    frame, equity = period_equity(item, period)
+    if frame is None or frame.empty:
+        return None
+    low = int(frame.drawdown.to_numpy().argmin())
+    drawdown, pct = float(frame.drawdown.iloc[low]), float(frame.pct.iloc[low])
+    below = np.nan_to_num(frame.pct.to_numpy()) < 0
+    groups = np.cumsum(~below)
+    lows = (pd.Series(frame.pct.to_numpy()[below]).groupby(groups[below]).min() if below.any() else pd.Series(dtype=float))
+    net = (item.get('Summary') or {}).get('NetProfit')
+    try:
+        net = float(net)
+    except (TypeError, ValueError):
+        net = None
+    summary = {'EquityMDD': round(drawdown), 'EquityMDDPct': round(pct, 2) if np.isfinite(pct) else None}
+    if net is not None:
+        summary['NetToMDD'] = round(net/abs(drawdown), 2) if drawdown < 0 else None
+    return summary, {'episode_lows': [round(float(v), 4) for v in lows],
+                     'mdd_trough': pd.Timestamp(frame.time.iloc[low]).isoformat()}
+
+
+def period_curves(item, period):
+    """累積損益（已平倉點數）與回撤：依平倉時間，逐筆或每期期末；回撤以資金 % 表示 (沒有資金資料時為點數)。"""
+    records = item.get('Records')
+    if not isinstance(records, pd.DataFrame) or records.empty or 'profit' not in records:
+        return None
+    equity = record_equity(item)
+    costs = (equity or {}).get('costs') or {}
+    capital, point = float(costs.get('capital') or 0), float(costs.get('point_value') or 0)
+    scale = 100*point/capital if capital > 0 and point > 0 else None
+    times = closed_times(records)
+    if times.isna().all() and 'open_Time' in records:
+        times = pd.to_datetime(records['open_Time'], errors='coerce')
+    frame = pd.DataFrame({'time': times, 'profit': pd.to_numeric(records['profit'], errors='coerce'),
+                          'side': records['trade_type'].astype(str) if 'trade_type' in records else 'All'})
+    frame = frame.dropna().sort_values('time', kind='stable')
+    sides = {}
+    for side, group in frame.groupby('side', sort=True):
+        balance = _period_last(pd.Series(group.profit.cumsum().to_numpy(), index=pd.DatetimeIndex(group.time)), period)
+        drawdown = balance - balance.cummax().clip(lower=0)
+        sides[side] = {'time': balance.index, 'balance': balance.to_numpy(),
+                       'drawdown': (drawdown*scale if scale else drawdown).to_numpy()}
+    curve, _ = period_equity(item, period)
+    return {'unit': 'pct' if scale else 'points', 'sides': sides, 'equity': curve}
 
 
 def equity_caption(data):

@@ -47,7 +47,7 @@ PREF_DEFAULTS = {
     'indicators': {},  # 即時 K 線圖的技術指標 {名稱: {'on': bool, 'p': '參數'}}
     'wsClass': 'ExamineOpen', 'wsTab': 'overview', 'features': [],
     'statYear': 0, 'statMonth': 0, 'statExit': False, 'statSubset': '',
-    'perfCharts': ['price', 'balance', 'drawdown', 'monthly', 'yearly'], 'perfCompare': True, 'perfProduct': '',
+    'perfCharts': ['price', 'balance', 'drawdown', 'monthly', 'yearly'], 'perfCompare': True, 'perfProduct': '', 'perfPeriod': 'trade',
     'durStat': '中位數', 'durAdd': False, 'durLoss': False,
     'ui': {},  # 功能模組各自的畫面選擇 (gui/static/modules)，以 key 合併更新
 }

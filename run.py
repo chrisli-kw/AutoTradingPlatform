@@ -54,7 +54,13 @@ logging.basicConfig(
 logging.info('—'*100)
 logging.info(f'Current trader version is {ver}')
 
+# 結束碼 (工作排程器的「上次執行結果」)：0 成功或休市略過、1 任務失敗、2 沒有這個任務；
+# auto_trader 要求自動重啟時另以 RESTART_EXIT_CODE (75) 結束
+EXIT_OK, EXIT_FAILED, EXIT_UNKNOWN_TASK = 0, 1, 2
+
 if __name__ == "__main__":
+    from trader.utils import FAILED_TASKS
+    exit_code = EXIT_OK
     Tasks = get_tasks()
     date = pd.to_datetime(TODAY_STR)
     if task in [
@@ -69,11 +75,19 @@ if __name__ == "__main__":
     elif task in Tasks:
         functions = Tasks[task]
         for func in functions:
-            if func.__name__ in ['runAutoTrader', 'runCrawlStockData']:
-                func(account=account)
-            else:
-                func()
+            try:
+                if func.__name__ in ['runAutoTrader', 'runCrawlStockData']:
+                    func(account=account)
+                else:
+                    func()
+            except Exception:
+                FAILED_TASKS.append(func.__name__)
+                logging.exception(f'【{task}】{func.__name__} 執行失敗：')
+        if FAILED_TASKS:
+            exit_code = EXIT_FAILED
+            logging.error(f'【{task}】失敗的任務：{", ".join(FAILED_TASKS)}')
     else:
+        exit_code = EXIT_UNKNOWN_TASK
         logging.warning(f"The input task 【{task}】 does not exist.")
 
     logging.debug('End of tasker')
@@ -85,4 +99,4 @@ if __name__ == "__main__":
     except Exception:
         logging.exception('Telegram flush failed:')
     logging.shutdown()
-    os._exit(0)
+    os._exit(exit_code)

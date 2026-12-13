@@ -31,7 +31,9 @@ function plot(el,opts,body,hover){
     if(opts.yTitle)svg+=`<text transform="translate(13 ${pad.t+ph/2}) rotate(-90)" text-anchor="middle" class="tick">${esc(opts.yTitle)}</text>`;
     if(opts.xTitle)svg+=`<text x="${pad.l+pw/2}" y="${H-6}" text-anchor="middle" class="tick">${esc(opts.xTitle)}</text>`;
     svg+=body(ctx)+`<rect class="hover-zone" x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="transparent"/><g class="guide"></g></svg>`;
-    el.innerHTML=svg+(opts.legend?legend(opts.legend):'');
+    el.innerHTML=svg;
+    // 圖例點一下顯示／隱藏該組資料 (圖中標 data-s 的元素；記住選擇)
+    if(opts.legend)el.append(G.legendSvg(el,opts.legend.map(([color,label,dash])=>({name:label,color,dash})),legendStore(opts.label)));
     if(hover)hover(ctx,el.querySelector('svg'));
   };
   draw();RS.observe(el,draw);
@@ -41,7 +43,8 @@ RS.observe=(el,draw)=>{
   const ob=new ResizeObserver(()=>{if(!el.isConnected){ob.disconnect();return;}if(Math.abs((el._w||0)-el.clientWidth)>4){el._w=el.clientWidth;draw();}});
   ob.observe(el);
 };
-function legend(items){return `<div class="legend">${items.map(([color,label,dash])=>`<span><i class="sw${dash?' dash':''}" style="--c:${color}"></i>${esc(label)}</span>`).join('')}</div>`;}
+const legendStore=label=>'research.legend.'+(label||'');
+const hid=(label,name)=>G.legendHidden(legendStore(label),name);
 function svgPoint(svg,e){const r=svg.getBoundingClientRect(),vb=svg.viewBox.baseVal;return {x:(e.clientX-r.left)*vb.width/r.width,y:(e.clientY-r.top)*vb.height/r.height};}
 function guide(svg,ctx,px){const g=svg.querySelector('g.guide');g.innerHTML=px===null?'':`<line x1="${px}" x2="${px}" y1="${ctx.pad.t}" y2="${ctx.pad.t+ctx.ph}" stroke="${ctx.c.muted}" stroke-dasharray="3 3"/>`;}
 function nearest(xs,v){let lo=0,hi=xs.length-1;if(hi<0)return -1;while(hi-lo>1){const m=(lo+hi)>>1;if(xs[m]<v)lo=m;else hi=m;}return Math.abs(xs[lo]-v)<=Math.abs(xs[hi]-v)?lo:hi;}
@@ -58,14 +61,14 @@ RS.lines=(el,fig,{height=300}={})=>{
   const xs=extent(series.flatMap(s=>s.x),.02),ys=extent([0,...series.flatMap(s=>s.y)],.05);
   const c0=G.colors();
   plot(el,{height,x:xs,y:ys,xTitle:fig.x_title,yTitle:fig.y_title,label:fig.title,legend:series.length>1?series.map((s,i)=>[seriesColor(i,c0),s.name]):null},ctx=>{
-    let out='';series.forEach((s,i)=>{const col=seriesColor(i,ctx.c);
+    let out='';series.forEach((s,i)=>{const col=seriesColor(i,ctx.c);out+=`<g data-s="${esc(s.name)}">`;
       if(s.only_markers)out+=s.x.map((a,j)=>`<circle cx="${ctx.x(a)}" cy="${ctx.y(s.y[j])}" r="5" fill="${col}"/>`).join('');
-      else out+=`<path d="${path(s.x,s.y,ctx.x,ctx.y,s.step)}" fill="none" stroke="${col}" stroke-width="1.8"/>`;});
+      else out+=`<path d="${path(s.x,s.y,ctx.x,ctx.y,s.step)}" fill="none" stroke="${col}" stroke-width="1.8"/>`;out+='</g>';});
     return out;
   },(ctx,svg)=>{
     svg.addEventListener('mousemove',e=>{const p=svgPoint(svg,e);if(p.x<ctx.pad.l||p.x>ctx.W-ctx.pad.r){guide(svg,ctx,null);G.hideTip();return;}
       const v=ctx.x.inv(p.x);let html=`${esc(fig.x_title||'X')} ${f6(v)}`;
-      series.forEach((s,i)=>{const j=nearest(s.x,v);if(j<0)return;
+      series.forEach((s,i)=>{if(series.length>1&&hid(fig.title,s.name))return;const j=nearest(s.x,v);if(j<0)return;
         let yv=s.y[j];if(s.step){let k=0;while(k<s.x.length&&s.x[k]<=v)k++;yv=k?s.y[k-1]:0;}
         html+=`<br><i class="sw" style="--c:${seriesColor(i,ctx.c)}"></i>${esc(s.name)}：${f6(yv)}${s.step?'%':''}`;});
       guide(svg,ctx,p.x);G.showTip(html,e);});
@@ -80,12 +83,12 @@ RS.catLines=(el,fig,{height=320}={})=>{
     const step=ctx.pw/Math.max(1,cats.length),cx=i=>ctx.pad.l+step*(i+.5);ctx.cx=cx;ctx.step=step;
     let out='';const every=Math.max(1,Math.ceil(cats.length/Math.max(1,Math.floor(ctx.pw/(cats.length>8?18:70)))));
     cats.forEach((lab,i)=>{if(i%every)return;out+=cats.length>8?`<text transform="translate(${cx(i)} ${ctx.pad.t+ctx.ph+12}) rotate(-45)" text-anchor="end" class="tick">${esc(lab)}</text>`:`<text x="${cx(i)}" y="${ctx.pad.t+ctx.ph+15}" text-anchor="middle" class="tick">${esc(lab)}</text>`;});
-    series.forEach((s,k)=>{const col=seriesColor(k,ctx.c);out+=`<path d="${path(cats.map((_,i)=>cx(i)),s.y,v=>v,ctx.y)}" fill="none" stroke="${col}" stroke-width="1.6"/>`;
-      out+=s.y.map((v,i)=>v===null?'':`<circle cx="${cx(i)}" cy="${ctx.y(v)}" r="3" fill="${col}"/>`).join('');});
+    series.forEach((s,k)=>{const col=seriesColor(k,ctx.c);out+=`<g data-s="${esc(s.name)}"><path d="${path(cats.map((_,i)=>cx(i)),s.y,v=>v,ctx.y)}" fill="none" stroke="${col}" stroke-width="1.6"/>`;
+      out+=s.y.map((v,i)=>v===null?'':`<circle cx="${cx(i)}" cy="${ctx.y(v)}" r="3" fill="${col}"/>`).join('')+'</g>';});
     return out;
   },(ctx,svg)=>{
     svg.addEventListener('mousemove',e=>{const p=svgPoint(svg,e);const i=Math.floor((p.x-ctx.pad.l)/ctx.step);if(i<0||i>=cats.length){guide(svg,ctx,null);G.hideTip();return;}
-      guide(svg,ctx,ctx.cx(i));G.showTip(`<b>${esc(cats[i])}</b>`+series.map((s,k)=>`<br><i class="sw" style="--c:${seriesColor(k,ctx.c)}"></i>${esc(s.name)}：${f6(s.y[i])}`).join(''),e);});
+      guide(svg,ctx,ctx.cx(i));G.showTip(`<b>${esc(cats[i])}</b>`+series.map((s,k)=>hid(fig.title,s.name)?'':`<br><i class="sw" style="--c:${seriesColor(k,ctx.c)}"></i>${esc(s.name)}：${f6(s.y[i])}`).join(''),e);});
     svg.addEventListener('mouseleave',()=>{guide(svg,ctx,null);G.hideTip();});
   });
 };
@@ -96,14 +99,14 @@ RS.histKde=(el,fig,{height=330}={})=>{
   const c0=G.colors();
   plot(el,{height,x:xs,y:[0,ys[1]],xTitle:fig.x_title,yTitle:fig.y_title,label:'直方圖＋KDE',legend:[[G.alpha(c0.accent,.45),'直方圖密度'],...(line?[[c0.accent,'KDE']]:[])]},ctx=>{
     let out='';bars.forEach(([a,b,h],i)=>{const w=Math.max(1,(ctx.x(b)-ctx.x(a))*.94),x0=ctx.x(a)+(ctx.x(b)-ctx.x(a))*.03;
-      out+=`<rect class="hb" data-i="${i}" x="${x0}" y="${ctx.y(h)}" width="${w}" height="${Math.max(0,ctx.y(0)-ctx.y(h))}" fill="${G.alpha(ctx.c.accent,.35)}"/>`;});
-    if(line)out+=`<path d="${path(line.x,line.y,ctx.x,ctx.y)}" fill="none" stroke="${ctx.c.accent}" stroke-width="2"/>`;
+      out+=`<rect class="hb" data-s="直方圖密度" data-i="${i}" x="${x0}" y="${ctx.y(h)}" width="${w}" height="${Math.max(0,ctx.y(0)-ctx.y(h))}" fill="${G.alpha(ctx.c.accent,.35)}"/>`;});
+    if(line)out+=`<path data-s="KDE" d="${path(line.x,line.y,ctx.x,ctx.y)}" fill="none" stroke="${ctx.c.accent}" stroke-width="2"/>`;
     return out;
   },(ctx,svg)=>{
     svg.addEventListener('mousemove',e=>{const p=svgPoint(svg,e),v=ctx.x.inv(p.x);
       const bin=bars.find(b=>v>=b[0]&&v<=b[1]);let html=`${esc(fig.x_title)} ${f6(v)}`;
-      if(bin)html+=`<br>直方圖 ${f6(bin[0])} ～ ${f6(bin[1])}：密度 ${f6(bin[2])}`;
-      if(line){const j=nearest(line.x,v);if(j>=0)html+=`<br>KDE：${f6(line.y[j])}`;}
+      if(bin&&!hid('直方圖＋KDE','直方圖密度'))html+=`<br>直方圖 ${f6(bin[0])} ～ ${f6(bin[1])}：密度 ${f6(bin[2])}`;
+      if(line&&!hid('直方圖＋KDE','KDE')){const j=nearest(line.x,v);if(j>=0)html+=`<br>KDE：${f6(line.y[j])}`;}
       guide(svg,ctx,p.x);G.showTip(html,e);});
     svg.addEventListener('mouseleave',()=>{guide(svg,ctx,null);G.hideTip();});
   });
@@ -136,14 +139,14 @@ RS.grouped=(el,fig,{height=360,suffix=''}={})=>{
     cats.forEach((lab,i)=>{const gx=ctx.pad.l+i*step+(step-gw)/2;
       out+=`<g class="bar" data-i="${i}"><rect x="${ctx.pad.l+i*step}" y="${ctx.pad.t}" width="${step}" height="${ctx.ph}" class="hit"/>`;
       series.forEach((s,k)=>{const v=s.values[i];if(v===null||v===undefined)return;const y0=ctx.y(0),y1=ctx.y(v);
-        out+=`<rect x="${gx+k*bw+1}" y="${Math.min(y0,y1)}" width="${Math.max(1,bw-2)}" height="${Math.max(1,Math.abs(y1-y0))}" rx="2" fill="${seriesColor(k,ctx.c)}"/>`;});
+        out+=`<rect data-s="${esc(s.name)}" x="${gx+k*bw+1}" y="${Math.min(y0,y1)}" width="${Math.max(1,bw-2)}" height="${Math.max(1,Math.abs(y1-y0))}" rx="2" fill="${seriesColor(k,ctx.c)}"/>`;});
       out+='</g>';
       const lx=ctx.pad.l+i*step+step/2;
       out+=rotate?`<text transform="translate(${lx} ${ctx.pad.t+ctx.ph+12}) rotate(-35)" text-anchor="end" class="tick">${esc(lab)}</text>`:`<text x="${lx}" y="${ctx.pad.t+ctx.ph+15}" text-anchor="middle" class="tick">${esc(lab)}</text>`;});
     return out;
   },(ctx,svg)=>{
     svg.querySelectorAll('g.bar').forEach(g=>{const i=+g.dataset.i;
-      g.addEventListener('mousemove',e=>G.showTip(`<b>${esc(fig.x_title?fig.x_title+'：':'')}${esc(cats[i])}</b>`+series.map((s,k)=>`<br><i class="sw" style="--c:${seriesColor(k,ctx.c)}"></i>${esc(s.name)}：${f6(s.values[i])}${suffix}`).join(''),e));
+      g.addEventListener('mousemove',e=>G.showTip(`<b>${esc(fig.x_title?fig.x_title+'：':'')}${esc(cats[i])}</b>`+series.map((s,k)=>series.length>1&&hid(fig.title,s.name)?'':`<br><i class="sw" style="--c:${seriesColor(k,ctx.c)}"></i>${esc(s.name)}：${f6(s.values[i])}${suffix}`).join(''),e));
       g.addEventListener('mouseleave',G.hideTip);});
   });
 };

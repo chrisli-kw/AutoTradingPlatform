@@ -159,10 +159,19 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
             raise HTTPException(400, 'max_qty 需為整數')
         if not strategy or not target or market not in ('Futures', 'Stocks', 'Options') or quantity < 0:
             raise HTTPException(400, '請輸入策略、市場、標的與不小於 0 的 max_qty')
-        if not await asyncio.to_thread(db.save_max_qty, account, strategy, market, target, quantity):
+        row_id = body.get('id')
+        try:
+            row_id = None if row_id in (None, '') else int(row_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, 'id 格式錯誤')
+        try:
+            saved = await asyncio.to_thread(db.save_max_qty, account, strategy, market, target, quantity, row_id)
+        except ValueError as error:
+            raise HTTPException(409, str(error))
+        if not saved:
             raise HTTPException(409, 'max_quantity_list 資料表尚未建立')
         core.send_command(account, 'update_max_qty', {'strategy': strategy, 'target': target, 'max_qty': quantity})
-        return {'ok': True, 'message': f'已更新 {target} max_qty = {quantity}，並送出同步指令'}
+        return {'ok': True, 'message': f'已{"更新" if row_id is not None else "儲存"} {strategy} · {target} max_qty = {quantity}，並送出同步指令'}
 
     # ------------------------------------------------------------ 使用者專區
     @app.get('/api/users')
@@ -190,6 +199,36 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
         await asyncio.to_thread(db.delete_user, account)
         threading.Thread(target=load_db_accounts, daemon=True).start()
         return {'ok': True, 'message': f'{account} 已刪除'}
+
+    # ------------------------------------------------------------ 使用者專區 → 排程 (爬蟲類 tasker，試用)
+    @app.get('/api/schedule')
+    async def get_schedule(status: int = 1):
+        from . import schedule
+        return await asyncio.to_thread(schedule.overview, bool(status))
+
+    @app.put('/api/schedule/{key}')
+    async def put_schedule(key: str, request: Request):
+        from . import schedule
+        body = await request.json()
+        try:
+            result = await asyncio.to_thread(schedule.update, key, body)
+        except KeyError:
+            raise HTTPException(404, '沒有這個排程')
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+        return {'ok': not result['error'], 'config': result['config'],
+                'message': result['error'] or '已儲存並套用到工作排程器'}
+
+    @app.post('/api/schedule/{key}/run')
+    async def run_schedule(key: str):
+        from . import schedule
+        try:
+            await asyncio.to_thread(schedule.run_now, key)
+        except KeyError:
+            raise HTTPException(404, '沒有這個排程')
+        except Exception as error:
+            raise HTTPException(409, f'無法啟動：{error}')
+        return {'ok': True, 'message': '已請工作排程器立即執行'}
 
     # ------------------------------------------------------------ K 棒特徵 (疊圖)
     feature_cache = {}
@@ -324,11 +363,15 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
                 'holdout': w.holdout_boundaries()}
 
     @app.get('/api/bt/results')
-    def bt_results(mode: str):
+    def bt_results(mode: str, period: str = 'trade'):
         w = bench()
         check_mode(mode)
         return {'mode': mode, 'snapshot': w.snapshot_version(), 'history': w.history(mode),
-                'summary': w.summary(mode), 'overview': w.overview(mode)}
+                'summary': w.summary(mode, period), 'overview': w.overview(mode)}
+
+    @app.get('/api/bt/summary')
+    def bt_summary(mode: str, period: str = 'trade'):
+        return bench().summary(check_mode(mode), period)
 
     @app.get('/api/bt/statistics')
     def bt_statistics(mode: str, year: int = 0, month: int = 0, exit: bool = False, subset: str = ''):
@@ -342,8 +385,9 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
         return result
 
     @app.get('/api/bt/performance')
-    def bt_performance(mode: str, stat: str = '中位數', add: bool = False, loss: bool = False, product: str = ''):
-        return bench().performance(check_mode(mode), stat, add, loss, product or None) or {'empty': True, 'none': True}
+    def bt_performance(mode: str, stat: str = '中位數', add: bool = False, loss: bool = False, product: str = '',
+                       period: str = 'trade'):
+        return bench().performance(check_mode(mode), stat, add, loss, product or None, period) or {'empty': True, 'none': True}
 
     @app.put('/api/bt/mode')
     async def bt_mode(request: Request):
