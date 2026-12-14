@@ -123,5 +123,6 @@ def equity_at_marks(marks, records, *, point_value, fee, tax_rate, slippage, cap
                                       point_value*(timeline.mark*timeline.signed_qty-timeline.signed_basis))
     timeline['equity'] = capital + timeline.net_realized + timeline.unrealized
     timeline['drawdown'] = timeline.equity - timeline.equity.cummax().clip(lower=capital)
-    timeline['drawdown_pct'] = 100 * timeline.drawdown / timeline.equity.cummax().clip(lower=capital)
+    # 與權益 MDD 相同以資金為分母 (固定口數不複利)，不再以權益高點為分母
+    timeline['drawdown_pct'] = 100 * timeline.drawdown / capital if capital > 0 else np.nan
     return timeline

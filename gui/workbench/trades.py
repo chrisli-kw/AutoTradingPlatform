@@ -1,4 +1,4 @@
-'''③ 回測結果分析：交易明細、走勢與進出場、特徵關聯、持倉拆解
+'''③ 回測結果分析：交易明細、走勢與進出場、特徵關聯、持倉拆解、出場分析
 
 交易明細、欄位篩選、K 棒走勢、特徵關聯與持倉拆解的計算，不載入 Streamlit。
 K 棒檔 (約 1.3GB) 依檔案識別只讀一次並留在這個模組；換檔時先放掉舊的再讀新的，記憶體裡只有一份。
@@ -22,7 +22,7 @@ from data import normalize_bars, trade_window, indicator_snapshot  # noqa: E402
 from filters import apply_filters, field_kind, operators, NULL_OPS  # noqa: E402
 
 NULLISH = (*NULL_OPS, '為空字串', '非空字串')
-VIEWS = ('走勢與進出場', '特徵關聯', '持倉拆解')
+VIEWS = ('走勢與進出場', '特徵關聯', '持倉拆解', '出場分析', '加碼分析')
 SMA_DEFAULTS = (120, 360, 7200)
 SMA_COLORS = ('#d49338', '#4a91df', '#ad70dc')
 SMA_FIELDS = tuple(f'__studio_price_sma_{slot}' for slot in range(1, 4))
@@ -990,26 +990,39 @@ def positions(body):
     if bars is None:
         return {'info': '這筆紀錄沒有可用的 KBar，無法計算持倉期間的 MFE／MAE。'}
     costs, stored = _costs(data)
-    cost_key = tuple(sorted((name, value) for name, value in costs.items() if isinstance(value, (int, float))))
+    points = body.get('unit') == '點數'
+    # 點數：直接用成交價與 K 棒 OHLC 的價差 × 口數計算 (每點價值 1、不扣手續費與交易稅這類金額成本，滑價本身是點數照扣)
+    basis = dict(costs, point_value=1., fee=0., tax_pct=0.) if points else costs
+
+    def key_of(values):
+        return tuple(sorted((name, value) for name, value in values.items() if isinstance(value, (int, float))))
+    cost_key, unit_key = key_of(costs), key_of(basis)
     episodes, ids = _cache.get(ctx.key + ('episodes', identity, cost_key),
                                lambda: (build_episodes(records, bars, costs)[0], assign_episodes(records)[0]))
+    unit_episodes = episodes if not points else _cache.get(ctx.key + ('episodes', identity, unit_key),
+                                                           lambda: build_episodes(records, bars, basis)[0])
     out = {'caption': '以「空手 → 建倉 → 加碼 → 分批出場 → 空手」為一筆持倉。損益含成本（'
-           + (f"每點 {costs['point_value']:,.0f}，手續費 {costs.get('fee', 0):,.0f}/口，滑價 {costs.get('slippage', 0):,.1f} 點"
-              if stored else '此紀錄未保存成本設定，沿用目前設定') + '）。MFE 用 K 棒高點，'
+           + (f"每點 {costs['point_value']:,.0f}，手續費 {costs.get('fee', 0):,.0f}/口，滑價 {costs.get('slippage', 0):,.1f} 點，交易稅 {costs.get('tax_pct', 0):g}%"
+              if stored else '此紀錄未保存成本設定，沿用目前設定') + '）'
+           + ('；目前以點數顯示：由成交價與 K 棒 OHLC 的價差 × 口數直接計算，不受每點價值影響，只扣滑價（點），'
+              '手續費與交易稅是金額成本不計入' if points else '；目前以金額顯示')
+           + '。MFE 用 K 棒高點，'
            '「可達 MFE」用收盤價計價：策略只在每根 K 棒開盤決策，拿不到盤中最高點。'}
     filtered = filtered_trades(ctx, body.get('profit'), body.get('model'))['frame']
     visible = set((ids.loc[filtered.index.intersection(ids.index)]+1).tolist())
     shown = episodes.loc[episodes['持倉'].isin(visible)] if not episodes.empty else episodes
-    out['conditions'] = table(condition_summary(shown))
+    unit_shown = unit_episodes.loc[shown.index] if not shown.empty else shown
+    out['unit'] = '點數' if points else '金額'
+    out['conditions'] = table(condition_summary(unit_shown))
     out['count'] = len(shown)
-    out['list'] = table(shown.drop(columns=['name']).sort_values('開始', ascending=False)) if not shown.empty else table(pd.DataFrame())
+    out['list'] = table(unit_shown.drop(columns=['name']).sort_values('開始', ascending=False)) if not shown.empty else table(pd.DataFrame())
     if shown.empty:
         return out
-    ordered = shown.sort_values('開始', ascending=False)
-    choices = [{'value': int(row['持倉']),
-                'label': f"#{int(row['持倉'])} · {pd.Timestamp(row['開始']):%Y-%m-%d %H:%M} · {row['進場條件']} · {row['淨損益']:,.0f}"}
-               for _, row in ordered.iterrows()]
-    numbers = [c['value'] for c in choices]
+    out['scatter'] = {'id': [int(v) for v in unit_shown['持倉']], 'cond': [str(v) for v in unit_shown['進場條件']],
+                      'mae': values(unit_shown['MAE'], 2), 'mfe': values(unit_shown['可達MFE'], 2),
+                      'net': values(unit_shown['淨損益'], 2), 'giveback': values(unit_shown['回吐'], 2),
+                      'to_mfe': values(unit_shown['到MFE分鐘'], 1), 'held': values(unit_shown['持倉分鐘'], 1)}
+    numbers = [int(v) for v in shown.sort_values('開始', ascending=False)['持倉']]
     requested = body.get('position')
     selected = selected_trades(ctx, body, filtered)
     if selected is not None:
@@ -1017,22 +1030,26 @@ def positions(body):
         if len(linked):
             requested = int(linked.iloc[0])+1
     number_ = requested if requested in numbers else numbers[0]
-    out.update(choices=choices, position=number_)
-    episode = shown.loc[shown['持倉'] == number_].iloc[0]
+    out['position'] = number_
+    original = shown.loc[shown['持倉'] == number_].iloc[0]
+    episode = unit_shown.loc[original.name]
+
+    def amount(value):
+        return f'{value:,.0f}'
     rows = records.loc[ids == number_-1]
 
     def efficiency(name):
         return '—' if pd.isna(episode[name]) else f'{episode[name]:.2f}'
     out['metrics'] = [
-        ('淨損益', f"{episode['淨損益']:,.0f}", '扣成本後的實現損益。', episode['淨損益']),
-        ('可達 MFE', f"{episode['可達MFE']:,.0f}", '持倉期間以收盤價計價的最大帳面獲利（含已實現部分）。', None),
-        ('MAE', f"{episode['MAE']:,.0f}", '持倉期間以 K 棒低點（空單為高點）計價的最大帳面虧損。', None),
-        ('回吐', f"{episode['回吐']:,.0f}", '可達 MFE 減淨損益：曾經有、最後沒拿到的獲利。', None),
+        ('淨損益', amount(episode['淨損益']), '價差 × 口數，只扣滑價（點），不含手續費與交易稅。' if points else '扣成本後的實現損益。', episode['淨損益']),
+        ('可達 MFE', amount(episode['可達MFE']), '持倉期間以收盤價計價的最大帳面獲利（含已實現部分）。', None),
+        ('MAE', amount(episode['MAE']), '持倉期間以 K 棒低點（空單為高點）計價的最大帳面虧損。', None),
+        ('回吐', amount(episode['回吐']), '可達 MFE 減淨損益：曾經有、最後沒拿到的獲利。', None),
         ('進場效率', efficiency('進場效率'), '(期間高點−首筆進場價)/(高−低)。1 代表買在持倉期間的最低點。', None),
         ('出場效率', efficiency('出場效率'), '(平均出場價−低點)/(高−低)。1 代表賣在持倉期間的最高點。', None)]
     out['metrics'] = [{'label': a, 'value': b, 'help': c, 'sign': cell(d)} for a, b, c, d in out['metrics']]
-    path = _cache.get(ctx.key + ('episode-path', identity, cost_key, number_),
-                      lambda: build_episodes(rows, bars, costs, paths=True)[1].get(1, pd.DataFrame()))
+    path = _cache.get(ctx.key + ('episode-path', identity, unit_key, number_),
+                      lambda: build_episodes(rows, bars, basis, paths=True)[1].get(1, pd.DataFrame()))
     if not path.empty:
         marks = []
         series = path.set_index('time').close
@@ -1042,13 +1059,13 @@ def positions(body):
             marks.append({'label': label, 't': seconds(times), 'y': values(found, 2),
                           'text': [cell(t) for t in times]})
         out['path'] = {'t': seconds(path.time), 'close': values(path.close, 2), 'best': values(path.best, 2),
-                       'worst': values(path.worst, 2), 'marks': marks,
+                       'worst': values(path.worst, 2), 'marks': marks, 'unit': out['unit'],
                        'mfe': cell(episode['可達MFE']), 'mae': cell(episode['MAE'])}
     out['waterfall'] = [{'label': '基礎倉', 'value': cell(episode['基礎倉損益'])}, {'label': '加碼', 'value': cell(episode['加碼損益'])},
                         {'label': '成本', 'value': cell(-episode['成本'])}]
     out['detail_caption'] = (f"加碼 {episode['加碼次數']} 次 · 最大 {episode['最大口數']:,.0f} 口 · 到 MFE {episode['到MFE分鐘']:,.0f} 分鐘 · "
                              f"到 MAE {episode['到MAE分鐘']:,.0f} 分鐘 · 持倉 {episode['持倉分鐘']:,.0f} 分鐘 · 出場：{episode['出場條件']}")
-    out['peers'] = peers(ctx, identity, cost_key, episodes, episode, bars)
+    out['peers'] = peers(ctx, identity, cost_key, episodes, original, bars)
     return out
 
 
@@ -1069,6 +1086,341 @@ def peers(ctx, identity, cost_key, episodes, episode, bars):
     result = peer_differences(current, frame.reset_index(drop=True), group['淨損益'].reset_index(drop=True), fields)
     if result.empty:
         out['info'] = '同條件的獲利或虧損組各少於 5 筆，或沒有可比較的特徵。'
+        return out
+    out['table'] = table(result)
+    return out
+
+
+# ------------------------------------------------------------------ 出場分析
+EXIT_HORIZONS = (5, 20, 60)
+
+
+def _number(value, default, low, high):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return default
+    return min(high, max(low, value)) if np.isfinite(value) else default
+
+
+class _ExitBase:
+    """出場分析三個請求共用：紀錄、K 棒、成本、單位、出場明細 (含出場時機)"""
+
+    def __init__(self, body, legs=True):
+        from episodes import assign_episodes, classify_exits, exit_legs
+        self.error = None
+        self.ctx = ctx = context(body)
+        if ctx is None:
+            self.error = {'info': empty_message(body)}
+            return
+        self.data, self.records = ctx.data, ctx.raw
+        if self.records is None or self.records.empty:
+            self.error = {'caption_only': '這筆紀錄沒有交易。'}
+            return
+        try:
+            bars_all, self.identity = market(ctx)
+        except FileNotFoundError:
+            self.error = {'info': '交易明細已更新，這批原始 KBar 正在準備供查閱。'}
+            return
+        frames = bars_all.get('KBars_'+ctx.mode) or {}
+        scale = ((self.data.get('metadata') or {}).get('positions') or {}).get('primary_scale')
+        self.scale = scale if scale in frames else next(iter(frames), None)
+        self.bars = frames.get(self.scale)
+        if self.bars is None:
+            self.error = {'info': '這筆紀錄沒有可用的 KBar，無法計算出場前後的走勢。'}
+            return
+        self.costs, self.stored = _costs(self.data)
+        self.points = body.get('unit') == '點數'
+        self.basis = dict(self.costs, point_value=1., fee=0., tax_pct=0.) if self.points else self.costs
+        self.unit_key = tuple(sorted((k, v) for k, v in self.basis.items() if isinstance(v, (int, float))))
+        self.horizon = int(body.get('horizon')) if body.get('horizon') in EXIT_HORIZONS else 20
+        self.early = _number(body.get('early'), .2, 0., 10.)
+        self.late = _number(body.get('late'), 50., 1., 100.)
+        records, bars = self.records, self.bars
+        self.ids = _cache.get(ctx.key + ('episode-ids', self.identity), lambda: assign_episodes(records)[0])
+        self.filtered = filtered_trades(ctx, body.get('profit'), body.get('model'))['frame']
+        if not legs:
+            return
+        basis, ids, horizon = self.basis, self.ids, self.horizon
+        found = _cache.get(ctx.key + ('exit-legs', self.identity, self.unit_key, horizon),
+                           lambda: exit_legs(records, bars, basis, ids, horizon))
+        if found.empty:
+            self.error = {'caption_only': '這筆紀錄沒有可分析的出場。'}
+            return
+        found = found.assign(出場時機=classify_exits(found, float(basis.get('point_value') or 1.), self.early, self.late))
+        found.insert(0, '出場編號', np.arange(1, len(found)+1))
+        allowed = set(self.filtered.index)
+        self.legs = found
+        self.kinds = [str(v) for v in dict.fromkeys(found['出場類型']) if str(v)]
+        self.kinds.sort(key=lambda v: (v not in ('停利', '停損'), v))
+        self.kind = body.get('kind') if body.get('kind') in self.kinds else '全部'
+        shown = found.loc[found['_rows'].map(lambda rows: any(row in allowed for row in rows))]
+        self.shown = shown if self.kind == '全部' else shown.loc[shown['出場類型'] == self.kind]
+
+
+def exits(body):
+    from episodes import _bars, exit_summary
+    base = _ExitBase(body)
+    if base.error:
+        return base.error
+    ctx, records, bars, costs, stored, points = base.ctx, base.records, base.bars, base.costs, base.stored, base.points
+    horizon, early, late, scale = base.horizon, base.early, base.late, base.scale
+    point = float(costs.get('point_value') or 1.)
+    out = {'unit': '點數' if points else '金額', 'horizon': horizon, 'horizons': list(EXIT_HORIZONS), 'early': early, 'late': late,
+           'scale': scale, 'kinds': ['全部', *base.kinds], 'kind': base.kind,
+           'caption': '以「出場」為單位：同一筆持倉、同一時間、同一出場條件的平倉合成一筆出場（分批出場會分成多筆）。'
+           + f'出場前用 K 棒收盤價找可達高點，出場後觀察接下來 {horizon} 根 {scale} K 棒的收盤價。'
+           + ('點數由成交價與 K 棒價差 × 口數直接計算，出場損益只扣滑價。' if points else
+              f"金額 = 點數 × 每點 {point:,.0f}；出場損益另扣這批平倉的手續費、交易稅與滑價"
+              + ('' if stored else '（此紀錄未保存成本設定，沿用目前設定）') + '。')}
+    filtered, shown = base.filtered, base.shown
+    out['count'] = len(shown)
+    public_columns = [c for c in shown.columns if not str(c).startswith('_')]
+    out['conditions'] = table(exit_summary(shown))
+    out['list'] = table(shown[public_columns].sort_values('出場時間', ascending=False))
+    if shown.empty:
+        return out
+    numbers = shown['出場編號'].tolist()
+    requested = body.get('exit')
+    selected = selected_trades(ctx, body, filtered)
+    if selected is not None:
+        first = set(selected.index[:1])
+        hit = shown.loc[shown['_rows'].map(lambda rows: bool(first & set(rows)))]
+        if len(hit):
+            requested = int(hit['出場編號'].iloc[0])
+    number_ = requested if requested in numbers else int(shown.sort_values('出場時間').iloc[-1]['出場編號'])
+    leg = shown.loc[shown['出場編號'] == number_].iloc[0]
+    out['exit'] = number_
+    unit = lambda v: '—' if v is None or pd.isna(v) else f'{v:,.0f}'  # noqa: E731
+    per = unit
+    out['metrics'] = [{'label': a, 'value': b, 'help': c, 'sign': cell(d)} for a, b, c, d in [
+        ('出場時機', leg['出場時機'], '依右上門檻判定，規則見「出場列表」標題旁的「?」。', None),
+        ('出場損益', unit(leg['出場損益']), '這批平倉的損益（金額模式已扣成本）。', leg['出場損益']),
+        ('回吐/口', per(leg['回吐/口']), '出場前可達高點（收盤）到出場價的差距，每口。', None),
+        ('回吐比例', '—' if pd.isna(leg['回吐比例%']) else f"{leg['回吐比例%']:.1f}%", '回吐 ÷ 進場後可達獲利。出場前從未獲利則不計。', None),
+        ('出場後順向/口', per(leg['出場後順向/口']), f'出場後 {horizon} 根 K 棒內，收盤價往原方向最多再走多少（每口）。大代表出太早。', None),
+        ('出場後逆向/口', per(leg['出場後逆向/口']), f'出場後 {horizon} 根 K 棒內，收盤價往反方向最多走多少（每口）。大代表出對了。', None)]]
+    series = _bars(bars, leg['_name'] if 'name' in records else None)
+    times = series.time.to_numpy()
+    start = max(0, times.searchsorted(pd.Timestamp(leg['_opened']).to_datetime64())-5)
+    stop = times.searchsorted(pd.Timestamp(leg['出場時間']).to_datetime64())
+    window = series.iloc[start:min(len(series), stop+horizon)]
+    rows = records.loc[leg['_rows']]
+    entry_times = pd.to_datetime(rows.open_Time).drop_duplicates()
+    out['path'] = {
+        't': seconds(window.time), 'close': values(window.close, 2), 'high': values(window.high, 2), 'low': values(window.low, 2),
+        'exit_t': seconds(pd.Series([leg['出場時間']]))[0], 'exit_price': cell(leg['出場均價']),
+        'entry_price': cell(leg['進場均價']), 'peak': cell(leg['出場前最佳價']),
+        'entries': {'t': seconds(entry_times), 'y': values(pd.to_numeric(rows.drop_duplicates('open_Time').entry_price, errors='coerce'), 2)},
+        'side': int(leg['_side'])}
+    out['detail_caption'] = (f"出場 #{number_} · 持倉 #{leg['持倉']} · {leg['出場條件']} · {leg['口數']:,.0f} 口 · "
+                             f"進場均價 {leg['進場均價']:,.2f} → 出場均價 {leg['出場均價']:,.2f} · 出場前最佳價 {leg['出場前最佳價']:,.2f}")
+    return out
+
+
+EXIT_TARGETS = ('太晚', '太早', '吐回後續行')
+
+
+def exit_rules(body):
+    """④ 替代出場規則模擬：用每筆持倉的逐棒路徑重算，比較實際出場"""
+    from episodes import build_episodes
+    import exit_rules as rules
+    base = _ExitBase(body, legs=False)
+    if base.error:
+        return base.error
+    ctx, records, bars = base.ctx, base.records, base.bars
+    points_basis = dict(base.costs, point_value=1., fee=0., tax_pct=0.)
+    points_key = tuple(sorted((k, v) for k, v in points_basis.items() if isinstance(v, (int, float))))
+    built_points = _cache.get(ctx.key + ('episode-paths', base.identity, points_key),
+                              lambda: build_episodes(records, bars, points_basis, paths=True))
+    built_unit = built_points if base.points else _cache.get(
+        ctx.key + ('episode-paths', base.identity, base.unit_key), lambda: build_episodes(records, bars, base.basis, paths=True))
+    episodes = built_unit[0]
+    if episodes.empty:
+        return {'caption_only': '這筆紀錄沒有可模擬的持倉。'}
+    visible = set((base.ids.loc[base.filtered.index.intersection(base.ids.index)]+1).tolist())
+    shown = episodes.loc[episodes['持倉'].isin(visible)]
+    no_adds = bool(body.get('noAdds'))
+    if no_adds:
+        shown = shown.loc[shown['加碼次數'] == 0]
+    signature = hashlib.md5(json.dumps(sorted(int(v) for v in shown['持倉'])).encode()).hexdigest()
+
+    def run():
+        prepared = rules.prepare(built_points[1], built_unit[1], shown, base.basis)
+        grid = rules.grids(prepared)
+        return prepared and rules.actual_summary(prepared), rules.simulate(prepared, grid), grid
+    actual, result, grid = _cache.get(ctx.key + ('exit-rules', base.identity, base.unit_key, signature), run)
+    if not actual:
+        return {'caption_only': '篩選範圍內沒有可模擬的持倉。'}
+    unit = '點' if base.points else '元'
+    out = {'noAdds': no_adds, 'unit': '點數' if base.points else '金額', 'actual': actual, 'rules': list(rules.RULES),
+           'labels': rules.PARAM_LABEL,
+           'caption': f"對篩選範圍內 {actual['筆數']:,} 筆持倉，逐一套用替代出場規則重算淨損益（{unit}），與實際出場比較。"
+           '規則一律在 K 棒收盤判斷、以該收盤價近似下一根開盤成交（策略只在開盤決策，不假設盤中先碰停利或停損）；'
+           '門檻為每口點數（帳面點數 ÷ 到當下為止的最大口數）；沒觸發的持倉維持實際結果；提早出場後的加碼不會發生，也不會新增加碼。'
+           + ('金額模式另扣提早平倉的手續費、交易稅與滑價。' if not base.points else '點數模式只扣滑價。')
+           + f"參數取自篩選範圍內每口 MFE／MAE／持倉 K 棒數的 10%～98% 分位數。前 {actual['樣本內筆數']:,} 筆（70%）為樣本內、"
+           + (f"{actual['樣本外起點']} 起為樣本外" if actual['樣本外起點'] else '沒有樣本外') + '：只看樣本內挑出的最佳參數在樣本外是否仍改善。'}
+    out['table'] = table(result)
+    out['series'] = {rule: {'x': [float(v) for v in grid.get(rule, [])],
+                            **{name: values(result.loc[result['規則'] == rule, column], 0) for name, column in
+                               (('all', '差異（全期）'), ('ins', '差異（樣本內）'), ('oos', '差異（樣本外）'))}}
+                     for rule in rules.RULES}
+    best = result.loc[result['樣本內最佳']] if not result.empty else result
+    out['best'] = [{'rule': row['規則'], 'param': float(row['參數']), 'ins': int(row['差異（樣本內）']), 'oos': int(row['差異（樣本外）']),
+                    'all': int(row['差異（全期）'])} for _, row in best.iterrows()]
+    return out
+
+
+def exit_features(body):
+    """⑤ 出場當下特徵：某類出場時機 vs 適時出場，出場決策那根 K 棒的特徵差異"""
+    from episodes import entry_snapshot, feature_fields, group_differences
+    from trade_features import declared_features
+    base = _ExitBase(body)
+    if base.error:
+        return base.error
+    ctx, legs, shown = base.ctx, base.legs, base.shown
+    target = body.get('target') if body.get('target') in EXIT_TARGETS else '太晚'
+    condition = body.get('condition')
+    names = legs['_name'].tolist() if 'name' in base.records else None
+    snapshots = _cache.get(ctx.key + ('exit-snapshots', base.identity, base.unit_key, base.horizon),
+                           lambda: entry_snapshot(base.bars, legs['出場時間'], names))
+    scope = shown if not condition else shown.loc[shown['出場條件'] == condition]
+    counts = scope['出場時機'].value_counts()
+    out = {'target': target, 'targets': list(EXIT_TARGETS), 'condition': condition or None,
+           'counts': {name: int(counts.get(name, 0)) for name in ('適時', *EXIT_TARGETS)},
+           'title': f"出場當下特徵：{target} vs 適時 · {('出場條件 ' + condition) if condition else ('全部' + (base.kind if base.kind != '全部' else '') + '出場條件')}"}
+    source = ((base.data.get('metadata') or {}).get('strategy_version') or {}).get('source')
+    fields = feature_fields(base.bars, declared_features(source))
+    if len(snapshots) != len(legs):
+        out['info'] = '無法對齊出場當下的 K 棒特徵。'
+        return out
+    result = group_differences(snapshots.loc[scope.index], scope['出場時機'], target, '適時', fields)
+    if result.empty:
+        out['info'] = f'「{target}」或「適時」的出場少於 5 筆，或沒有可比較的數值特徵。'
+        return out
+    out['table'] = table(result)
+    return out
+
+
+# ------------------------------------------------------------------ 加碼分析
+ADD_GROUPS = ('加碼條件', '第幾次加碼')
+
+
+class _AddBase(_ExitBase):
+    """加碼分析共用：沿用出場分析的紀錄、K 棒、成本與單位，明細改成一筆加碼一列"""
+
+    def __init__(self, body):
+        from episodes import add_legs
+        super().__init__(body, legs=False)
+        if self.error:
+            return
+        records, bars, basis, ids = self.records, self.bars, self.basis, self.ids
+        found = _cache.get(self.ctx.key + ('add-legs', self.identity, self.unit_key),
+                           lambda: add_legs(records, bars, basis, ids))
+        if found.empty:
+            self.error = {'caption_only': '這筆紀錄沒有加碼（開倉原因沒有「加碼 - 」開頭的紀錄）。'}
+            return
+        found = found.assign(結果=np.where(found['加碼損益'] > 0, '獲利加碼', '虧損加碼'))
+        found.insert(0, '加碼編號', np.arange(1, len(found)+1))
+        allowed = set(self.filtered.index)
+        self.legs = found
+        self.shown = found.loc[found['_rows'].map(lambda rows: any(row in allowed for row in rows))]
+        self.group = body.get('group') if body.get('group') in ADD_GROUPS else ADD_GROUPS[0]
+        condition = body.get('condition')
+        values_ = set(self.shown[self.group].astype(str))
+        self.condition = str(condition) if condition is not None and str(condition) in values_ else None
+        self.scope = (self.shown if self.condition is None
+                      else self.shown.loc[self.shown[self.group].astype(str) == self.condition])
+
+
+def adds(body):
+    from episodes import _bars, add_summary
+    base = _AddBase(body)
+    if base.error:
+        return base.error
+    ctx, records, bars, points, scale = base.ctx, base.records, base.bars, base.points, base.scale
+    point = float(base.costs.get('point_value') or 1.)
+    shown, scope = base.shown, base.scope
+    out = {'unit': '點數' if points else '金額', 'group': base.group, 'groups': list(ADD_GROUPS), 'condition': base.condition,
+           'count': len(scope), 'total': len(shown),
+           'caption': '以「加碼」為單位：同一筆持倉、同一時間、同一加碼條件開的口數合成一筆加碼，追蹤這些口數從加碼到各自出場。'
+           + f'加碼後 MAE 用 {scale} K 棒低點（空單為高點），可達 MFE 用收盤價。'
+           + ('點數由成交價與 K 棒價差 × 口數直接計算，只扣滑價。' if points else
+              f"金額 = 點數 × 每點 {point:,.0f}；加碼損益扣這些口數的進出場手續費、交易稅與滑價"
+              + ('' if base.stored else '（此紀錄未保存成本設定，沿用目前設定）') + '。')}
+    summary = add_summary(shown, base.group)
+    if base.group == '第幾次加碼' and not summary.empty:
+        summary['第幾次加碼'] = summary['第幾次加碼'].map(lambda n: f'第 {n} 次')
+    out['conditions'] = table(summary)
+    public_columns = [c for c in shown.columns if not str(c).startswith('_')]
+    out['list'] = table(scope[public_columns].sort_values('加碼時間', ascending=False))
+    if scope.empty:
+        return out
+    numbers = scope['加碼編號'].tolist()
+    requested = body.get('add')
+    selected = selected_trades(ctx, body, base.filtered)
+    if selected is not None:
+        first = set(selected.index[:1])
+        hit = scope.loc[scope['_rows'].map(lambda rows: bool(first & set(rows)))]
+        if len(hit):
+            requested = int(hit['加碼編號'].iloc[0])
+    number_ = requested if requested in numbers else int(scope.sort_values('加碼時間').iloc[-1]['加碼編號'])
+    leg = scope.loc[scope['加碼編號'] == number_].iloc[0]
+    out['add'] = number_
+    unit = lambda v: '—' if v is None or pd.isna(v) else f'{v:,.0f}'  # noqa: E731
+    out['metrics'] = [{'label': a, 'value': b, 'help': c, 'sign': cell(d)} for a, b, c, d in [
+        ('加碼損益', unit(leg['加碼損益']), '這次加碼的口數從加碼到出場的損益（金額模式已扣成本）。', leg['加碼損益']),
+        ('加碼前浮盈/口', unit(leg['加碼前浮盈/口']), '加碼價相對加碼前持倉均價的距離，每口。正 = 在獲利中加碼。', leg['加碼前浮盈/口']),
+        ('加碼後 MAE/口', unit(leg['加碼後MAE/口']), '加碼到這些口數出場前，K 棒低點（空單為高點）相對加碼價最多虧多少，每口。', None),
+        ('加碼後可達 MFE/口', unit(leg['加碼後可達MFE/口']), '同期間以收盤價計，相對加碼價最多賺多少，每口。', None),
+        ('拿掉後持倉淨損益', unit(leg['拿掉後持倉淨損益']), '整筆持倉淨損益減去這次加碼的損益（假設其他口數的進出場不變）。', leg['拿掉後持倉淨損益']),
+        ('對持倉的影響', leg['對持倉的影響'], '由盈轉虧：沒有這次加碼原本會賺、加了之後整筆虧。由虧轉盈則相反。', None)]]
+    series = _bars(bars, leg['_name'] if 'name' in records else None)
+    times = series.time.to_numpy()
+    start = max(0, times.searchsorted(pd.Timestamp(leg['_opened']).to_datetime64())-5)
+    stop = times.searchsorted(pd.Timestamp(leg['_close']).to_datetime64())
+    window = series.iloc[start:min(len(series), stop+5)]
+    rows = records.loc[base.ids == leg['持倉']-1]
+    mine = records.loc[leg['_rows']]
+    others = rows.drop(index=leg['_rows'], errors='ignore')
+    entries = others.drop_duplicates('open_Time')
+    exits_ = mine.drop_duplicates('close_Time')
+    out['path'] = {
+        't': seconds(window.time), 'close': values(window.close, 2), 'high': values(window.high, 2), 'low': values(window.low, 2),
+        'add_t': seconds(pd.Series([leg['加碼時間']]))[0], 'add_price': cell(leg['加碼價']), 'average': cell(leg['加碼前均價']),
+        'entries': {'t': seconds(pd.to_datetime(entries.open_Time)), 'y': values(pd.to_numeric(entries.entry_price, errors='coerce'), 2)},
+        'exits': {'t': seconds(pd.to_datetime(exits_.close_Time)), 'y': values(pd.to_numeric(exits_.exit_price, errors='coerce'), 2)},
+        'side': int(leg['_side'])}
+    out['detail_caption'] = (f"加碼 #{number_} · 持倉 #{leg['持倉']} 的第 {leg['第幾次加碼']} 次加碼 · {leg['加碼條件']} · {leg['口數']:,.0f} 口 @ "
+                             f"{leg['加碼價']:,.2f} · 加碼前 {leg['加碼前口數']:,.0f} 口 · 出場：{leg['出場條件']} · "
+                             f"持到出場 {leg['持到出場分鐘']:,.0f} 分鐘")
+    return out
+
+
+def add_features(body):
+    """加碼當下特徵：虧損加碼 vs 獲利加碼，加碼決策那根 K 棒的特徵差異"""
+    from episodes import entry_snapshot, feature_fields, group_differences
+    from trade_features import declared_features
+    base = _AddBase(body)
+    if base.error:
+        return base.error
+    ctx, legs, scope = base.ctx, base.legs, base.scope
+    names = legs['_name'].tolist() if 'name' in base.records else None
+    snapshots = _cache.get(ctx.key + ('add-snapshots', base.identity, base.unit_key),
+                           lambda: entry_snapshot(base.bars, legs['加碼時間'], names))
+    counts = scope['結果'].value_counts()
+    scope_text = f"{base.group} {base.condition}" if base.condition else '全部加碼'
+    out = {'counts': {name: int(counts.get(name, 0)) for name in ('獲利加碼', '虧損加碼')},
+           'title': f'加碼當下特徵：虧損加碼 vs 獲利加碼 · {scope_text}'}
+    source = ((base.data.get('metadata') or {}).get('strategy_version') or {}).get('source')
+    fields = feature_fields(base.bars, declared_features(source))
+    if len(snapshots) != len(legs):
+        out['info'] = '無法對齊加碼當下的 K 棒特徵。'
+        return out
+    result = group_differences(snapshots.loc[scope.index], scope['結果'], '虧損加碼', '獲利加碼', fields)
+    if result.empty:
+        out['info'] = '「虧損加碼」或「獲利加碼」少於 5 筆，或沒有可比較的數值特徵。'
         return out
     out['table'] = table(result)
     return out

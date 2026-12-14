@@ -194,7 +194,7 @@ class BacktestPerformance:
             else:
                 std = 0
 
-            mdd_data = getMDD(df)
+            mdd_data = getMDD(df, init_position)
             if mdd_data:
                 mdd = f"{AccountingNumber(mdd_data['TotalLoss'])}({100*round(mdd_data['MDD'], 6)}%)"
                 mddTimes = f"{mdd_data['Start']} ~ {mdd_data['End']}，共{mdd_data['Days']}天"

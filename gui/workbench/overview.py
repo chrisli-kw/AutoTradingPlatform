@@ -21,6 +21,11 @@ def cumulative(records):
 
 
 def equity_frame(item):
+    """每小時權益與回撤。
+
+    回撤一律用全站統一的權益 MDD 定義 (equity.drawdown_profile)：逐根 K 棒，高點取先前收盤權益最高值 (不低於資金)，
+    低點取當根最不利價格的權益。新紀錄存有每小時最深回撤 (精確)；舊紀錄只有小時高低點，以同小時高點近似 (attrs['exact']=False)。
+    """
     equity = record_equity(item)
     curve = equity.get('curve') if equity else None
     if curve is None or len(curve) == 0:
@@ -28,60 +33,79 @@ def equity_frame(item):
     capital = float(equity['costs']['capital'])
     frame = pd.DataFrame({'time': pd.to_datetime(curve.time), 'net': curve.close.astype(float) - capital,
                           'high': curve.high.astype(float), 'low': curve.low.astype(float)})
-    peak = frame.high.cummax().clip(lower=capital)
-    frame['drawdown'] = frame.low - peak
+    exact = 'drawdown' in curve
+    if exact:
+        frame['drawdown'] = curve['drawdown'].astype(float).to_numpy()
+    else:
+        frame['drawdown'] = frame.low - frame.high.cummax().clip(lower=capital)
+    frame.attrs['exact'] = exact
     return frame, equity
 
 
-PERIODS = ('trade', 'D', 'W', 'M')
-PERIOD_NAMES = {'trade': '逐筆', 'D': '日', 'W': '週', 'M': '月'}
+PERIODS = ('trade', 'H', 'D', 'W', 'M')
+PERIOD_NAMES = {'trade': '逐筆', 'H': '時', 'D': '日', 'W': '週', 'M': '月'}
+FREQUENCIES = {'H': 'h', 'D': 'D', 'W': 'W', 'M': 'M'}
 
 
-def _period_last(series, period):
-    """Last value of each calendar period, stamped at the period's last timestamp."""
-    series = series.dropna()
-    series = series[~series.index.duplicated(keep='last')]
-    if period == 'trade' or series.empty:
-        return series
-    groups = series.index.to_period(period)
-    stamps = pd.Series(series.index, index=series.index).groupby(groups).last()
-    return pd.Series(series.groupby(groups).last().to_numpy(), index=pd.DatetimeIndex(stamps.to_numpy()))
+def _by_period(frame, period, how):
+    """Aggregate a time-indexed frame per calendar period, stamped at each period's last timestamp."""
+    frame = frame[~frame.index.duplicated(keep='last')]
+    if period == 'trade' or frame.empty:
+        return frame
+    groups = frame.index.to_period(FREQUENCIES[period])
+    stamps = pd.Series(frame.index, index=frame.index).groupby(groups).last()
+    out = frame.groupby(groups).agg(how)
+    out.index = pd.DatetimeIndex(stamps.to_numpy())
+    return out
+
+
+def _period_bars(close, worst, floor, period):
+    """把每小時權益合併成週期 K 棒後套用權益 MDD 規則：高點取之前各期收盤權益的最高值 (不低於 floor)，低點取當期最不利的權益。
+
+    只用「之前各期」的收盤當高點：同一期內高低點的先後無法得知，不把當期之後才出現的高點算進來。
+    回傳 (期末值, 回撤, 高點)，皆以各期最後時間標記。
+    """
+    frame = _by_period(pd.DataFrame({'close': close, 'worst': worst}), period, {'close': 'last', 'worst': 'min'})
+    peak = np.maximum(frame.close.cummax().shift(1).fillna(floor).to_numpy(), floor)
+    drawdown = np.minimum(frame.worst.to_numpy() - peak, 0.)
+    return frame.close, pd.Series(drawdown, index=frame.index), pd.Series(peak, index=frame.index)
 
 
 def period_equity(item, period):
-    """Equity drawdown at the chosen period.
+    """權益與回撤曲線 (全站統一的權益 MDD 規則)。
 
-    trade：逐根（每小時）權益，高點到 K 棒低點；日／週／月：只看每期收盤權益，回撤＝期末權益 − 先前期末高點。
+    逐筆：逐根 K 棒的官方值 (每小時取最深一點；舊紀錄為小時近似)，最低點即回測時的權益 MDD。
+    時／日／週／月：把 K 棒合併成該週期的權益 K 棒再套用同一規則，週期越長、期間內的高點不計，回撤通常越淺。
     """
     frame, equity = equity_frame(item)
     if frame is None or frame.empty:
         return None, equity
     capital = float(equity['costs']['capital'])
-    frame = frame.dropna(subset=['time']).sort_values('time', kind='stable')
-    if period != 'trade':
-        close = _period_last(frame.set_index('time').net + capital, period)
-        peak = np.maximum(close.cummax(), capital)
-        frame = pd.DataFrame({'time': close.index, 'net': close.to_numpy() - capital,
-                              'drawdown': (close - peak).to_numpy()})
+    exact = frame.attrs.get('exact', False)
+    frame = frame.dropna(subset=['time']).sort_values('time', kind='stable').drop_duplicates('time', keep='last')
+    frame = frame.set_index('time')
+    if period == 'trade':
+        out = pd.DataFrame({'net': frame.net, 'drawdown': frame.drawdown, 'peak': np.nan})
     else:
-        frame = frame.drop_duplicates('time', keep='last')
-    frame = frame.reset_index(drop=True)
-    frame['pct'] = 100*frame.drawdown/capital if capital > 0 else np.nan
-    return frame, equity
+        close, drawdown, peak = _period_bars(frame.net + capital, frame.low, capital, period)
+        out = pd.DataFrame({'net': close - capital, 'drawdown': drawdown, 'peak': peak})
+        exact = True  # 週期 K 棒只需要每小時的收盤與最低權益，舊紀錄也是精確值
+    out = out.rename_axis('time').reset_index()
+    out['pct'] = 100*out.drawdown/capital if capital > 0 else np.nan
+    out.attrs['exact'] = exact
+    return out, equity
 
 
 def period_metrics(item, period):
-    """權益 MDD／MDD 事件改用所選週期計算；逐筆維持回測時逐根 K 棒的結果 (None)。"""
+    """績效列的權益 MDD／MDD 事件改用所選週期的權益 K 棒計算；逐筆用回測時逐根 K 棒的官方值 (None)。"""
     if period == 'trade':
         return None
     frame, equity = period_equity(item, period)
     if frame is None or frame.empty:
         return None
+    from equity import episode_lows
     low = int(frame.drawdown.to_numpy().argmin())
     drawdown, pct = float(frame.drawdown.iloc[low]), float(frame.pct.iloc[low])
-    below = np.nan_to_num(frame.pct.to_numpy()) < 0
-    groups = np.cumsum(~below)
-    lows = (pd.Series(frame.pct.to_numpy()[below]).groupby(groups[below]).min() if below.any() else pd.Series(dtype=float))
     net = (item.get('Summary') or {}).get('NetProfit')
     try:
         net = float(net)
@@ -90,33 +114,53 @@ def period_metrics(item, period):
     summary = {'EquityMDD': round(drawdown), 'EquityMDDPct': round(pct, 2) if np.isfinite(pct) else None}
     if net is not None:
         summary['NetToMDD'] = round(net/abs(drawdown), 2) if drawdown < 0 else None
-    return summary, {'episode_lows': [round(float(v), 4) for v in lows],
+    return summary, {'episode_lows': episode_lows(frame.pct.to_numpy(), frame.peak.to_numpy()),
                      'mdd_trough': pd.Timestamp(frame.time.iloc[low]).isoformat()}
 
 
+def _realized(records, costs):
+    """已實現損益 (扣成本，金額)：進場時扣進場成本、出場時加損益並扣出場成本，與權益曲線的 realized 相同。"""
+    from equity import _ledger
+    ledger = _ledger(records, costs, 1)
+    return pd.Series((ledger.gross - ledger.cost).to_numpy(float), index=pd.DatetimeIndex(ledger.index))
+
+
 def period_curves(item, period):
-    """累積損益（已平倉點數）與回撤：依平倉時間，逐筆或每期期末；回撤以資金 % 表示 (沒有資金資料時為點數)。"""
+    """累積損益與回撤 (各方向)：權益 (含未實現) 與已實現兩種版本，回撤都用權益 MDD 的算法 (高點不低於 0、% 以資金為分母)。
+
+    沒有權益資料的舊紀錄：已實現改用平倉點數 (未扣成本)，回撤以點數表示。
+    """
     records = item.get('Records')
     if not isinstance(records, pd.DataFrame) or records.empty or 'profit' not in records:
         return None
     equity = record_equity(item)
     costs = (equity or {}).get('costs') or {}
     capital, point = float(costs.get('capital') or 0), float(costs.get('point_value') or 0)
-    scale = 100*point/capital if capital > 0 and point > 0 else None
-    times = closed_times(records)
-    if times.isna().all() and 'open_Time' in records:
-        times = pd.to_datetime(records['open_Time'], errors='coerce')
-    frame = pd.DataFrame({'time': times, 'profit': pd.to_numeric(records['profit'], errors='coerce'),
-                          'side': records['trade_type'].astype(str) if 'trade_type' in records else 'All'})
-    frame = frame.dropna().sort_values('time', kind='stable')
+    net_costs = equity is not None and point > 0 and {'qty', 'entry_price', 'exit_price', 'open_Time', 'close_Time'}.issubset(records)
+    sides_of = records['trade_type'].astype(str) if 'trade_type' in records else pd.Series('All', index=records.index)
     sides = {}
-    for side, group in frame.groupby('side', sort=True):
-        balance = _period_last(pd.Series(group.profit.cumsum().to_numpy(), index=pd.DatetimeIndex(group.time)), period)
-        drawdown = balance - balance.cummax().clip(lower=0)
-        sides[side] = {'time': balance.index, 'balance': balance.to_numpy(),
-                       'drawdown': (drawdown*scale if scale else drawdown).to_numpy()}
+    for side in sorted(sides_of.unique()):
+        group = records.loc[sides_of == side]
+        if net_costs:
+            balance = _realized(group, costs)
+        else:
+            times = closed_times(group)
+            if times.isna().all() and 'open_Time' in group:
+                times = pd.to_datetime(group['open_Time'], errors='coerce')
+            frame = pd.DataFrame({'time': times, 'profit': pd.to_numeric(group['profit'], errors='coerce')})
+            frame = frame.dropna().sort_values('time', kind='stable')
+            balance = pd.Series(frame.profit.cumsum().to_numpy(), index=pd.DatetimeIndex(frame.time))
+        balance = balance[~balance.index.duplicated(keep='last')]
+        if period == 'trade':  # 逐筆：每次進出場事件一點
+            drawdown = balance - balance.cummax().clip(lower=0)
+        else:  # 週期：與權益相同的規則，高點取之前各期期末的最高值 (不低於 0)，低點取當期最低
+            balance, drawdown, _ = _period_bars(balance, balance, 0., period)
+        if net_costs and capital > 0:
+            drawdown = 100*drawdown/capital
+        sides[side] = {'time': balance.index, 'balance': balance.to_numpy(), 'drawdown': drawdown.to_numpy()}
     curve, _ = period_equity(item, period)
-    return {'unit': 'pct' if scale else 'points', 'sides': sides, 'equity': curve}
+    return {'unit': 'pct' if net_costs and capital > 0 else 'points', 'balance_unit': 'money' if net_costs else 'points',
+            'sides': sides, 'equity': curve, 'exact': bool(curve is not None and curve.attrs.get('exact'))}
 
 
 def equity_caption(data):

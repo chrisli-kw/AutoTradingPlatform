@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 
 import preferences
-from episodes import assign_episodes, build_episodes, condition_summary, peer_differences
+from episodes import assign_episodes, build_episodes, classify_exits, condition_summary, exit_legs, exit_summary, peer_differences, add_legs, add_summary
+import exit_rules
 from equity import evaluate, resolve_costs, window_metrics, peak_quantity
 from result_statistics import risk_counts
 from rolling import rolling_windows, slice_continuous, window_statistics
@@ -157,6 +158,60 @@ class EpisodeTests(unittest.TestCase):
         table = peer_differences(pd.Series({'x': 30}), peers, outcome, ['x'])
         self.assertTrue(table.iloc[0]['偏離獲利組'])
         self.assertTrue(peer_differences(pd.Series({'x': 1}), peers.head(6), outcome.head(6), ['x']).empty)
+
+
+class ExitTests(unittest.TestCase):
+    def test_exit_legs_measure_before_and_after(self):
+        t = pd.date_range('2026-01-05 09:00', periods=12, freq='min')
+        close = [100, 102, 106, 110, 104, 103, 105, 112, 115, 113, 111, 109]
+        bars = pd.DataFrame({'time': t, 'high': np.array(close)+1, 'low': np.array(close)-1, 'close': close})
+        records = pd.DataFrame({'open_Time': [t[0], t[0]], 'close_Time': [t[5], t[9]], 'qty': [1, 1], 'entry_price': [100, 100],
+                                'exit_price': [103, 113], 'profit': [3, 13], 'close_reason': ['停損 - c8', '停利 - c8'],
+                                'trade_type': ['long', 'long']})
+        ids, _ = assign_episodes(records)
+        legs = exit_legs(records, bars, {'point_value': 10, 'fee': 0, 'tax_pct': 0, 'slippage': 0}, ids, horizon=3)
+        first, second = legs.iloc[0], legs.iloc[1]
+        self.assertEqual((first['出場前最佳價'], first['回吐/口'], first['回吐比例%']), (110, 70, 70))
+        self.assertEqual((first['出場後順向/口'], first['出場後逆向/口']), (90, 0))
+        self.assertEqual((second['出場後順向/口'], second['出場後逆向/口'], second['出場損益']), (0, 40, 130))
+        labels = classify_exits(legs, 10, .5, 50)
+        self.assertEqual(labels.tolist(), ['吐回後續行', '適時'])
+        self.assertEqual(exit_summary(legs.assign(出場時機=labels))['出場次數'].tolist(), [1, 1])
+        # 停利與停損各自編號：同編號不可合併
+        summary = exit_summary(legs.assign(出場時機=labels))
+        self.assertEqual(sorted(zip(summary['出場類型'], summary['出場條件'])), [('停利', '停利 c8'), ('停損', '停損 c8')])
+
+    def test_add_legs_follow_added_lots(self):
+        t = pd.date_range('2026-01-05 09:00', periods=8, freq='min')
+        close = [100, 102, 98, 105, 110, 108, 112, 106]
+        bars = pd.DataFrame({'time': t, 'high': np.array(close)+1, 'low': np.array(close)-1, 'close': close})
+        records = pd.DataFrame({'open_Time': [t[0], t[4]], 'close_Time': [t[5], t[7]], 'qty': [1, 1], 'entry_price': [100, 110],
+                                'exit_price': [102, 106], 'profit': [2, -4], 'open_reason': ['建倉 - c1', '加碼 - c3'],
+                                'close_reason': ['停利 - c2', '停損 - c8'], 'trade_type': ['long', 'long']})
+        ids, _ = assign_episodes(records)
+        legs = add_legs(records, bars, {'point_value': 10, 'fee': 0, 'tax_pct': 0, 'slippage': 0}, ids)
+        self.assertEqual(len(legs), 1)
+        leg = legs.iloc[0]
+        self.assertEqual((leg['加碼條件'], leg['加碼前口數'], leg['加碼前均價'], leg['加碼前浮盈/口']), ('c3', 1, 100, 100))
+        self.assertEqual((leg['加碼損益'], leg['加碼後MAE/口'], leg['加碼後可達MFE/口'], leg['回吐/口']), (-40, -30, 20, 60))
+        self.assertEqual((leg['持倉淨損益'], leg['拿掉後持倉淨損益'], leg['對持倉的影響']), (-20, 20, '由盈轉虧'))
+        self.assertEqual(leg['出場條件'], '停損 c8')
+        summary = add_summary(legs)
+        self.assertEqual((summary['加碼次數'].iloc[0], summary['由盈轉虧%'].iloc[0]), (1, 100.))
+
+    def test_rules_replay_book_path(self):
+        t = pd.date_range('2026-01-05 09:00', periods=6, freq='min')
+        path = pd.DataFrame({'time': t, 'qty': [1, 1, 1, 1, 1, 0], 'price': [100, 110, 120, 105, 104, 104], 'close': [0, 10, 20, 5, 4, 4.]})
+        episode = pd.DataFrame([{'持倉': 1, '開始': t[0], '結束': t[5], '淨損益': 4., '可達MFE': 20.}])
+        prepared = exit_rules.prepare({1: path}, {1: path}, episode, {'point_value': 1, 'fee': 0, 'tax_pct': 0, 'slippage': 0})
+        grid = {'固定停利': [15, 50], '固定停損': [3], '移動停利': [8], '保本': [15], '時間停損': [2]}
+        result = exit_rules.simulate(prepared, grid, split=1.)
+        delta = dict(zip(zip(result['規則'], result['參數']), result['差異（全期）']))
+        self.assertEqual(delta[('固定停利', 15)], 16)
+        self.assertEqual(delta[('固定停利', 50)], 0)
+        self.assertEqual(delta[('移動停利', 8)], 1)
+        self.assertEqual(delta[('保本', 15)], 0)
+        self.assertEqual(delta[('時間停損', 2)], 0)
 
 
 class ScoreTests(unittest.TestCase):

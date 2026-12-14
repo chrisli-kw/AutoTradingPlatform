@@ -468,7 +468,8 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
     if (yLabel) svg += `<text transform="translate(12 ${pad.t + H / 2}) rotate(-90)" text-anchor="middle" class="tick">${esc(yLabel)}</text>`;
     if (y2Label) svg += `<text transform="translate(${width - 8} ${pad.t + H / 2}) rotate(90)" text-anchor="middle" class="tick">${esc(y2Label)}</text>`;
     svg += `<line x1="${pad.l}" x2="${pad.l}" y1="${pad.t}" y2="${pad.t + H}" class="axis"/>`;
-    for (const h of hlines) if (isFinite(h.y)) svg += `<line x1="${pad.l}" x2="${width - pad.r}" y1="${Y(h.y)}" y2="${Y(h.y)}" stroke="${h.color || c.muted}" stroke-width="1"${h.dash ? ' stroke-dasharray="4 3"' : ''}/>${h.label ? `<text x="${pad.l + 4}" y="${Y(h.y) + (h.below ? 14 : -4)}" class="tick" fill="${h.color}">${esc(h.label)}</text>` : ''}`;
+    // 參考線的文字不畫在圖上 (會被折線擋住)：滑鼠移到線附近才加粗並在提示中顯示
+    hlines.forEach((h, k) => { if (isFinite(h.y)) svg += `<line data-h="${k}" x1="${pad.l}" x2="${width - pad.r}" y1="${Y(h.y)}" y2="${Y(h.y)}" stroke="${h.color || c.muted}" stroke-width="1"${h.dash ? ' stroke-dasharray="4 3"' : ''}/>`; });
     for (const v of vlines) if (v >= xmin && v <= xmax) svg += `<line x1="${X(v)}" x2="${X(v)}" y1="${pad.t}" y2="${pad.t + H}" stroke="${c.muted}" stroke-dasharray="2 3"/>`;
     const store = 'trades.legend.' + (title || yLabel || 'xy'), hiddenName = n => G.legendHidden(store, n);
     for (const s of series) {
@@ -502,11 +503,14 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
     if (names.length > 1) el.append(G.legendSvg(el, names.map(s => ({ name: s.name, color: s.color, dash: s.dash })), store));
     const hit = el.querySelector('.hit'), guide = el.querySelector('.tr-guide');
     const all = [...new Set(xs)].sort((a, b) => a - b);
+    const labeled = hlines.map((h, k) => [h, k]).filter(([h]) => h.label && isFinite(h.y));
     hit.addEventListener('mousemove', e => {
       const box = hit.getBoundingClientRect(), x = xmin + (e.clientX - box.left) / box.width * (xmax - xmin);
+      const my = pad.t + (e.clientY - box.top) / box.height * H, near = labeled.filter(([h]) => Math.abs(Y(h.y) - my) <= 6);
+      for (const [h, k] of labeled) el.querySelector(`line[data-h="${k}"]`)?.setAttribute('stroke-width', near.some(n => n[1] === k) ? 2.5 : 1);
       let best = all[0]; for (const v of all) if (Math.abs(v - x) < Math.abs(best - x)) best = v;
       guide.setAttribute('x1', X(best)); guide.setAttribute('x2', X(best)); guide.setAttribute('visibility', 'visible');
-      let html = tipTitle(best);
+      let html = near.map(([h]) => `<b style="color:${h.color || c.muted}">${esc(h.label)}</b><br>`).join('') + tipTitle(best);
       for (const s of series) {
         if (!s.name || s.type === 'band' && !s.tip || hiddenName(s.name)) continue;
         const i = s.x.indexOf(best); if (i < 0) continue;
@@ -514,7 +518,8 @@ TR.xy = (el, { height = 280, title = '', xLabel = '', yLabel = '', y2Label = '',
       }
       G.showTip(html, e);
     });
-    hit.addEventListener('mouseleave', () => { guide.setAttribute('visibility', 'hidden'); G.hideTip(); });
+    hit.addEventListener('mouseleave', () => { guide.setAttribute('visibility', 'hidden'); G.hideTip();
+      for (const [, k] of labeled) el.querySelector(`line[data-h="${k}"]`)?.setAttribute('stroke-width', 1); });
   };
   draw();
   const observer = new ResizeObserver(() => { if (!el.isConnected) { observer.disconnect(); return; } if (Math.abs((el._w || 0) - el.clientWidth) > 4) { el._w = el.clientWidth; draw(); } });

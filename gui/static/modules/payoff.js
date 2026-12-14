@@ -520,20 +520,23 @@ function drawChart() {
   for (const v of ticks(ymin, ymax, 6)) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.line}"/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" fill="${C.muted}" font-size="11.5">${fmt(v)}</text>`;
   for (const v of ticks(xs[0], xs.at(-1), 8)) g += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.line}" opacity=".6"/><text x="${X(v)}" y="${H - 12}" text-anchor="middle" fill="${C.muted}" font-size="11.5">${fmt(v)}</text>`;
   if (ymin < 0 && ymax > 0) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="${C.muted}" stroke-width="1.2"/>`;
-  g += `<line x1="${X(P.S)}" x2="${X(P.S)}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.accent}" stroke-dasharray="3 4"/><text x="${X(P.S) + 5}" y="${m.t + 12}" fill="${C.accent}" font-size="11.5">S ${fmt(P.S)}</text>`;
+  // 標的價 S 與損益兩平點的文字不畫在圖上 (會被曲線擋住)：滑鼠移到線或點上時才顯示在提示中
+  const nearS = hover !== null && hover < xs.length && Math.abs(X(xs[hover]) - X(P.S)) <= 6;
+  g += `<line x1="${X(P.S)}" x2="${X(P.S)}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.accent}" stroke-width="${nearS ? 2.5 : 1}" stroke-dasharray="3 4"/>`;
   const path = ys => 'M' + ys.map((y, i) => `${X(xs[i]).toFixed(1)},${Y(y).toFixed(1)}`).join('L');
   const style = { daily: c => `stroke="${C.accent}" stroke-width="1" opacity="${(.12 + .25 * (1 - c.t)).toFixed(2)}"`, expiry: () => `stroke="${C.muted}" stroke-width="1.6" stroke-dasharray="6 4"`, final: () => `stroke="${C.ink}" stroke-width="2.4"`, t0: () => `stroke="${C.accent}" stroke-width="2.2"`, sel: () => `stroke="${C.warn}" stroke-width="2.4"` };
   for (const c of out) g += `<path d="${path(c.ys)}" fill="none" ${style[c.kind](c)}/>`;
   const sel = out.find(c => c.kind === 'sel');
-  for (let i = 1; i < xs.length; i++) { const a = sel.ys[i - 1], b = sel.ys[i]; if (a * b < 0) { const x = xs[i - 1] + (xs[i] - xs[i - 1]) * (-a / (b - a)); g += `<circle cx="${X(x)}" cy="${Y(0)}" r="4.5" fill="${C.warn}" stroke="${C.surface}" stroke-width="2"/><text x="${X(x)}" y="${Y(0) + 18}" text-anchor="middle" fill="${C.warn}" font-size="11.5">${fmt(x)}</text>`; } }
+  const be = [];
+  for (let i = 1; i < xs.length; i++) { const a = sel.ys[i - 1], b = sel.ys[i]; if (a * b < 0) { const x = xs[i - 1] + (xs[i] - xs[i - 1]) * (-a / (b - a)); be.push(x); g += `<circle cx="${X(x)}" cy="${Y(0)}" r="4.5" fill="${C.warn}" stroke="${C.surface}" stroke-width="2"/>`; } }
   if (hover !== null && hover < xs.length) { const i = hover; g += `<line x1="${X(xs[i])}" x2="${X(xs[i])}" y1="${m.t}" y2="${m.t + ih}" stroke="${C.muted}"/>`; g += `<circle cx="${X(xs[i])}" cy="${Y(sel.ys[i])}" r="4" fill="${C.warn}" stroke="${C.surface}" stroke-width="2"/>`; }
   svg.innerHTML = g;
-  geo = { xs, out, m, iw, W };
+  geo = { xs, out, m, iw, W, X, be };
   $('poLegend').innerHTML = out.filter(c => c.kind !== 'daily').map(c => `<span><i class="${c.kind === 'expiry' ? 'dash' : ''}" style="border-color:${color(c)}"></i>${c.label}</span>`).join('') + ($('poDaily').checked ? `<span><i style="border-color:${C.accent};opacity:.35"></i>每日 (交易日)</span>` : '');
 }
 $('poChart').addEventListener('mousemove', e => {
   if (!geo) return;
-  const r = $('poChart').getBoundingClientRect(), x = e.clientX - r.left, { xs, out, m, iw, W } = geo;
+  const r = $('poChart').getBoundingClientRect(), x = e.clientX - r.left, { xs, out, m, iw, W, X, be } = geo;
   if (x < m.l || x > W - m.r) { hideTip(); return; }
   const i = Math.round((x - m.l) / iw * (xs.length - 1));
   if (i !== hover) { hover = i; drawChart(); }
@@ -541,7 +544,9 @@ $('poChart').addEventListener('mousemove', e => {
   // 模擬日當天：每個勾選、還沒到期的商品各自的預期損益 + 合計 (各到期日的曲線由每日曲線呈現，不另列)
   const d = selDate(), rows = active().filter(l => alive(l, d)).map(l => ({ l, v: legPnl(l, xs[i], d) }));
   const tot = rows.reduce((a, r) => a + r.v, 0);
-  t.innerHTML = `<strong>結算價 ${fmt(xs[i])} (${sgn((xs[i] / P.S - 1) * 100, 1)}%) · 模擬日 ${md(d)}</strong>`
+  const refs = (Math.abs(x - X(P.S)) <= 6 ? `<div style="color:${G.colors().accent}"><b>標的價 S ${fmt(P.S)}</b></div>` : '')
+    + be.filter(v => Math.abs(x - X(v)) <= 6).map(v => `<div style="color:${G.colors().warn}"><b>損益兩平點 ${fmt(v)}</b></div>`).join('');
+  t.innerHTML = refs + `<strong>結算價 ${fmt(xs[i])} (${sgn((xs[i] / P.S - 1) * 100, 1)}%) · 模擬日 ${md(d)}</strong>`
     + rows.map(({ l, v }) => `<div><span>${esc(tipName(l))} <small class="mut">${l.side === 'Buy' ? 'Buy' : 'Sell'} ${fmt(l.qty)}</small></span><b class="${cls(v)}">${sgn(v)}</b></div>`).join('')
     + `<div class="po-tip-tot"><span>合計</span><b class="${cls(tot)}">${sgn(tot)}</b></div>`;
   t.style.left = Math.min(x + 14, W - t.offsetWidth - 6) + 'px'; t.style.top = Math.max(6, e.clientY - r.top - t.offsetHeight - 10) + 'px';

@@ -206,11 +206,13 @@ def computeWinLoss(df: pd.DataFrame):
     return win_loss
 
 
-def getMDD(df: pd.DataFrame):
+def getMDD(df: pd.DataFrame, capital: float = None):
     '''
-    ## Calculate MDD
-    Reference:
-    https://github.com/pyinvest/quant_basic_toturial/blob/master/quant/16_Max_drawdown.ipynb
+    ## Calculate MDD (與回測平台相同的權益 MDD 規則)
+    權益＝資金＋累計已實現損益；高點取之前權益的最高值 (不低於資金)，回撤＝權益－高點，
+    比例以資金為分母 (固定口數不複利，不再用 pct_change 連乘)。
+    實單／舊版報表沒有 K 棒可計價持倉中的部位，所以只含已實現損益 (平倉時才反映)。
+    capital 未提供時由 balance 欄位反推 (balance＝資金＋累計損益)。
     '''
     default_result = {
         'MDD': 0,
@@ -220,8 +222,36 @@ def getMDD(df: pd.DataFrame):
         'TotalLoss': 0
     }
 
-    if not df.shape[0]:
+    if not df.shape[0] or 'profit' not in df or 'CloseTime' not in df:
         return default_result
+
+    tb = pd.DataFrame({'time': pd.to_datetime(df['CloseTime']), 'profit': pd.to_numeric(df['profit'], errors='coerce')})
+    tb = tb.dropna().sort_values('time', kind='stable').reset_index(drop=True)
+    if tb.empty:
+        return default_result
+    if capital is None:
+        balance = pd.to_numeric(df['balance'], errors='coerce') if 'balance' in df else None
+        first = df.index[0]
+        capital = float(balance.loc[first] - df['profit'].loc[first]) if balance is not None and pd.notna(balance.loc[first]) else 0.
+    capital = float(capital or 0.)
+
+    equity = capital + tb.profit.cumsum()
+    peak = equity.cummax().clip(lower=capital)
+    drawdown = equity - peak
+    if drawdown.min() >= 0:
+        return default_result
+    trough = int(drawdown.idxmin())
+    reached = np.flatnonzero(equity.to_numpy()[:trough+1] >= peak.iloc[trough])
+    start = tb.time.iloc[reached[-1]] if len(reached) else (
+        pd.to_datetime(df['OpenTime']).min() if 'OpenTime' in df else tb.time.iloc[0])
+    end = tb.time.iloc[trough]
+    return {
+        'MDD': float(drawdown.iloc[trough]/capital) if capital > 0 else 0,
+        'Start': start,
+        'End': end,
+        'Days': end - start,
+        'TotalLoss': float(drawdown.iloc[trough])
+    }
 
     tb = df[['CloseTime', 'balance']].copy()
     tb.set_index(pd.to_datetime(tb['CloseTime']), inplace=True)

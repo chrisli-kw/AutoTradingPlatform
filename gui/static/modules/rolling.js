@@ -9,7 +9,7 @@ const ROLLING_HELP='把回測期間切成重疊的窗，看策略在不同時段
   +'「連續回測切片」用目前紀錄的權益曲線切窗，部位跨窗延續，最接近實盤；'
   +'「每窗重新開始」讓每窗從空手開始、窗末強制平倉，用來看結果對起始時點的敏感度。\n\n'
   +'窗互相重疊時（例如 3 個月窗每月移動），相鄰窗共用三分之二的資料，不能當成獨立樣本；請看分布（中位數、P10、最差窗），不要看平均的顯著性。';
-const TABLE_NOTE='表格欄位：淨損益與權益MDD 為窗內扣成本金額，MDD% 以資金為分母；期初持倉口數 > 0 代表窗開始時已有部位（連續切片）；'
+const TABLE_NOTE='表格欄位：淨損益與權益MDD 為窗內扣成本金額，MDD% 以資金為分母（權益MDD 定義見「?」）；期初持倉口數 > 0 代表窗開始時已有部位（連續切片）；'
   +'資料涵蓋未勾選表示窗超出紀錄期間（前後容許 7 天）。若已執行每窗重新開始：起點差異 = 重新開始淨損益 − 連續切片淨損益，'
   +'差異大代表結果對起始時點敏感；窗分數只用年化淨利／MDD 與 MDD 兩項評分，跨窗比較用。';
 const ISOLATION_HELP='檢查整支策略的特徵有沒有用到「當下還拿不到」的資料。\n\n'
@@ -62,7 +62,7 @@ el.innerHTML=`
     <div id="rlResult">
       <div class="rl-chart" id="rlChart"></div>
       <div class="legend" id="rlLegend"></div>
-      <p class="phase">滑鼠停在上方統計標籤可看說明。${esc(TABLE_NOTE)}</p>
+      <p class="phase">滑鼠停在上方統計標籤可看說明。${esc(TABLE_NOTE)} ${G.ddHelp(G.DD_HELP.equity+'\n\n滾動評估的窗內權益 MDD：高點從窗起點的權益起算（連續切片含窗開始時已有的部位），以每小時權益計算；同一小時內先高後低無法判斷，可能比逐根 K 棒略淺。','窗內權益 MDD 定義')}</p>
       <div class="scroll rl-table"><table><thead id="rlHead"></thead><tbody id="rlRows"></tbody></table></div>
       <div><button type="button" class="btn small" id="rlCsv">下載滾動評估 CSV</button></div>
     </div>

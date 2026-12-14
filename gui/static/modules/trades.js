@@ -1,5 +1,5 @@
 // ③ 回測結果分析 (Streamlit 版「交易與 KBar 分析」)：左側交易明細與篩選，右側三種檢視
-//   走勢與進出場 (trades_kbar.js)、特徵關聯 (trades_feature.js)、持倉拆解 (trades_position.js)；共用元件在 trades_lib.js
+//   走勢與進出場 (trades_kbar.js)、特徵關聯 (trades_feature.js)、持倉拆解 (trades_position.js)、出場分析 (trades_exit.js)、加碼分析 (trades_add.js)；共用元件在 trades_lib.js
 const tradesBoot = () => {
 'use strict';
 const G = window.GUI;
@@ -7,7 +7,7 @@ if (!G) return;
 const TR = window.TR = window.TR || {};
 TR.views = TR.views || {};
 const { esc, api, toast } = G;
-const VIEWS = ['走勢與進出場', '特徵關聯', '持倉拆解'];
+const VIEWS = ['走勢與進出場', '特徵關聯', '持倉拆解', '出場分析', '加碼分析'];
 const MODE_LABEL = { short: '短線', long: '長線' };
 const $ = id => document.getElementById(id);
 const S = TR.state = { visible: false, mode: null, snapshot: null, rec: null, flt: null, trial: null, drill: null,
@@ -161,7 +161,7 @@ function renderResults() {
     const delta = item.key === 'TotalProfit' && item.record_high ? 'gold' : item.delta_change > 0 ? 'inc' : item.delta_change < 0 ? 'dec' : 'mut';
     // 回測總損益：點一下展開回測紀錄列表
     const open = item.key === 'TotalProfit' ? ` data-rec tabindex="0" role="button" aria-haspopup="dialog" aria-expanded="${!$('trRecPop').hidden}"` : '';
-    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open ? '\n點一下展開回測紀錄' : ''}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
+    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open ? '\n點一下展開回測紀錄' : ''}"><small><span class="lbl">${esc(item.label)}</span>${['EquityMDD', 'DrawdownEpisodes'].includes(item.key) ? '<i class="dd-q" aria-hidden="true">?</i>' : ''}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
   }).join('') : '';
   $('trMetrics').hidden = !items.length;
   if (!items.length) recPop(false);

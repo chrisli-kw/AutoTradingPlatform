@@ -95,7 +95,9 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(prepared, [window[1] for window in runs])
         self.assertEqual(len(result['validation']), 4)
         self.assertLess(runs[1][1], runs[3][0])
-        self.assertEqual(result['validation'][1]['最大回撤（百分點）'], -2)
+        # 回撤改用權益 MDD：沒有 K 棒的假引擎算不出權益，欄位為 None (不再使用逐筆報酬累加的 Records.drawdown)
+        self.assertIn('權益 MDD', result['validation'][1])
+        self.assertIsNone(result['validation'][1]['權益 MDD'])
 
 
 if __name__ == '__main__':

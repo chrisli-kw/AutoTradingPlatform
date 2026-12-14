@@ -3,7 +3,7 @@
 {
 const G=window.GUI;
 const esc=G.esc;
-const HELP='針對策略裡的特定條件參數做 walk-forward：在每段樣本內掃描參數、挑出最佳組合，再到樣本外檢驗，並比較成交成本情境；用來判斷調參是否只是貼合過去。整支策略的時段穩定度與是否偷看未來，請到「滾動評估」；最終檢驗用保留期回測。';
+const HELP='針對策略裡的特定條件參數做 walk-forward：在每段樣本內掃描參數、挑出最佳組合，再到樣本外檢驗，並比較成交成本情境；用來判斷調參是否只是貼合過去。整支策略的時段穩定度與是否偷看未來，請到「滾動評估」；最終檢驗用保留期回測。\n\n「最大回撤」為窗內的權益 MDD 金額（全站統一定義：含持倉中的浮動虧損、扣成本，逐根 K 棒計價）。';
 const WORKER_HELP='每個 worker 使用 1 個執行緒，最多 12 個。執行時會再依記憶體降低實際並行數，確保整台電腦的記憶體使用量不超過 70%；只載入目前 short／long 模式的資料。';
 const MONEY=new Set(['淨損益','淨損益差','合計損益差','最差窗損益差','相鄰配置最小損益差','最大回撤','一般淨損益','隔離淨損益']);
 const RESULT_TABS=[['scan','參數掃描'],['oos','樣本外驗證'],['stress','成交壓力與結果']];
@@ -405,7 +405,7 @@ function renderResults(){
     html+=d.outOfSample?table(d.outOfSample,'tall'):'<p class="vd-info">目前沒有已完成的樣本外視窗。</p>';
   }else{
     if(d.stress){
-      html+=`<p class="phase">各窗使用當期訓練資料選出的配置。表內回撤是已實現淨損益的回撤金額。</p>${table(d.stress)}${table(d.stability)}`;
+      html+=`<p class="phase">各窗使用當期訓練資料選出的配置。表內「最大回撤」為窗內的權益 MDD 金額 ${G.ddHelp(G.DD_HELP.equity+'\n\n策略驗證：每個窗從空手開始，以窗內 K 棒逐根計價（含持倉中的浮動虧損），高點不低於 0；單位為金額（不換算資金 %）。')}</p>${table(d.stress)}${table(d.stability)}`;
       if(d.neighbors)html+=`<p class="phase">相鄰配置以同一訓練窗為準，每次只將一個參數移到最近的已測數值。</p>${table(d.neighbors)}`;
     }
   }

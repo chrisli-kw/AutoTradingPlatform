@@ -96,7 +96,8 @@ def summary_deltas(summary, records=None, previous=None, loss_threshold_pct=1.5,
         baseline.update(risk_counts(previous['Records'], loss_threshold_pct, drawdown_threshold_pct, equity=record_equity(previous)))
     differences = dict.fromkeys(SUMMARY_KEYS)
     if equity is not None and not equity_comparable(equity, record_equity(previous)):
-        for key in ('NetProfit', 'EquityMDD'):
+        # 回撤事件也以權益 MDD 定義計算：比較基準沒有可比的權益曲線時不比較
+        for key in ('NetProfit', 'EquityMDD', 'DrawdownEpisodes'):
             baseline.pop(key, None)
     for key in SUMMARY_KEYS:
         precision = Decimal('.01') if key in ('WinRate', 'ProfitRatio') else Decimal('1')

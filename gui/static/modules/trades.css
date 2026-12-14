@@ -157,7 +157,10 @@
 @media(max-width:900px){.tr-pair{grid-template-columns:minmax(0,1fr)}}
 
 /* 持倉拆解 */
+.tr-exitctl{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 24px}
 .tr-box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .tr-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));row-gap:6px;overflow:hidden;margin-left:-12px}
+.tr-dist{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+@media(max-width:900px){.tr-dist{grid-template-columns:minmax(0,1fr)}}
 .tr-poscharts{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:10px}
 @media(max-width:900px){.tr-poscharts{grid-template-columns:minmax(0,1fr)}}

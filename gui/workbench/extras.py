@@ -280,7 +280,8 @@ def exposure(bench, mode, product='', scope='整日', costs=None, compare=False)
                            realized=_numbers(costs['capital'] + equity.net_realized, 2),
                            drawdown_pct=_numbers(equity.drawdown_pct, 4))
         out['csv_help'] = (f'逐日資料。所選時段最後一次估值的累計成本為 {equity.cost.iloc[-1]:,.2f}，'
-                           f'權益最大回撤為 {equity.drawdown_pct.min():,.2f}%。')
+                           f'依收盤估值的權益回撤最深為 {equity.drawdown_pct.min():,.2f}%（資金 %）。'
+                           '此欄以每日收盤價計價、使用此頁設定的成本與時段，供檢查持倉用；正式的權益 MDD 以績效列為準（逐根 K 棒、含盤中最差價）。')
     if compare and baseline is not None:
         try:
             out['benchmark'] = _benchmark(bench, baseline, name, scope, costs)

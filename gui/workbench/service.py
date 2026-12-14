@@ -41,10 +41,12 @@ SUMMARY_HELP = {
     'WinRate': '獲利筆數 ÷ 全部平倉筆數（每個 FIFO 出場批次算一筆）。勝率要和盈虧比一起看。',
     'ProfitRatio': '平均獲利 ÷ 平均虧損的絕對值。勝率 × 盈虧比 > 1 − 勝率 時期望值才為正。',
     'TotalTrade': '平倉成交明細筆數。筆數少時勝率與盈虧比的抽樣誤差大。',
-    'EquityMDD': '逐根 K 棒的權益（已實現 + 未實現，未實現虧損用 K 棒低點／空單用高點計價）從高點到低點的最大回落，'
-                 '已扣成本。百分比以「保證金 margin × 最大持倉口數」為資金分母；超過 -100% 代表實盤需要比此資金更多的錢才撐得住。',
+    'EquityMDD': '全站統一的回撤定義。逐根 K 棒的權益（已實現 + 未實現，未實現虧損用 K 棒低點／空單用高點計價）從高點到低點的最大回落，'
+                 '已扣成本；高點取之前各根收盤權益的最高值（不低於資金）。百分比以「保證金 margin × 最大持倉口數」為資金分母；'
+                 '超過 -100% 代表實盤需要比此資金更多的錢才撐得住。逐筆為逐根 1 分 K 的官方值；切換計算週期時改用該週期的權益 K 棒計算。',
     'LossBelowThreshold': '出場價 ÷ 進場價 低於 1 − 門檻% 的成交明細筆數（以價格比例計算，多單代表跌幅超過門檻出場），用來找出單筆大虧。門檻在「設定」調整。',
-    'DrawdownEpisodes': '權益從高點回落超過門檻（% 資金）的回撤事件次數；沒有權益資料時改用舊的逐筆報酬累加回撤。',
+    'DrawdownEpisodes': '權益 MDD 定義下，從高點回落超過門檻（% 資金）的回撤事件次數：回到前高才算結束一次，未回復的末段也計入。'
+                        '隨計算週期切換；沒有權益資料的舊紀錄顯示「—」，重新回測後才有。',
 }
 STAGES = {'setup': '初始化工作區', 'cache': '載入本機特徵快取', 'features': '載入資料／準備特徵',
           'simulation': '策略模擬', 'result_processing': '整理回測結果', 'saving': '儲存回測結果',
@@ -437,7 +439,7 @@ class Workbench:
         return data, baseline
 
     def _period_item(self, item, period):
-        '''權益 MDD 與 MDD 事件改用所選週期 (日／週／月) 重算；逐筆或沒有權益曲線時原樣傳回'''
+        '''權益 MDD 與 MDD 事件改用所選週期的權益 K 棒重算；逐筆或沒有權益曲線時原樣傳回'''
         from .overview import period_metrics
         equity = record_equity(item) if isinstance(item, dict) else None
         curve = (equity or {}).get('curve')
@@ -456,7 +458,7 @@ class Workbench:
         return out
 
     def summary(self, mode, period='trade'):
-        '''績效列：數值、變化方向與比較基準 (權益 MDD／MDD 事件依 period：trade 逐筆、D 日、W 週、M 月)'''
+        '''績效列：數值、變化方向與比較基準 (權益 MDD／MDD 事件依 period：trade 逐筆、H 時、D 日、W 週、M 月)'''
         from .overview import PERIOD_NAMES
         period = period if period in PERIOD_NAMES else 'trade'
         header = self.header()
@@ -472,7 +474,8 @@ class Workbench:
             for item in items:
                 if item['key'] in ('EquityMDD', 'DrawdownEpisodes'):
                     item['label'] = item['label'].replace('MDD', f'MDD（{PERIOD_NAMES[period]}）', 1)
-                    item['help'] += f'\n目前以「{PERIOD_NAMES[period]}」為週期：只看每期期末權益，回撤＝期末權益 − 先前期末高點。'
+                    item['help'] += (f'\n目前以「{PERIOD_NAMES[period]}」為週期：把 K 棒合併成每{PERIOD_NAMES[period]}的權益 K 棒後套用同一規則，'
+                                     '高點取之前各期收盤權益的最高值（不低於資金），低點取當期最不利的權益。')
         return {'items': items, 'mode': mode, 'created_at': data['created_at'], 'period': period}
 
     def summary_items(self, summary, records, previous, history, created_at, *, preview=False, equity=None):
@@ -480,6 +483,9 @@ class Workbench:
         loss, drawdown = self.thresholds()
         risk = ({key: summary.get(key) for key in ('LossBelowThreshold', 'DrawdownEpisodes')} if preview
                 else risk_counts(records, loss, drawdown, equity=equity))
+        if not preview and equity is None:
+            # 沒有權益曲線的舊紀錄：不再用逐筆報酬累加回撤代替 (定義不同)，重新回測後才有
+            risk = {**risk, 'DrawdownEpisodes': None}
         changes = summary_changes(summary, records, previous, loss, drawdown, current_risk=risk, equity=equity)
         baseline = comparison_baseline(history, created_at)
         designated = record_baseline(history)
@@ -503,7 +509,7 @@ class Workbench:
                 delta = f"({'+' if difference > 0 else ''}{difference:,.{precision}f}{'%' if key == 'WinRate' else ''})"
             label = label.format(loss=fmt_value(loss), drawdown=fmt_value(drawdown))
             if key == 'EquityMDD' and summary.get('EquityMDDPct') is not None:
-                label += f" · {float(summary['EquityMDDPct']):,.1f}% 資金"
+                label += f" · {float(summary['EquityMDDPct']):,.1f}%"
             record_high = key == 'TotalProfit' and (
                 designated.get('created_at') == created_at if designated and designated.get('new_record') is True
                 else is_highest_profit(summary, history))
@@ -574,12 +580,15 @@ class Workbench:
         frame, _ = equity_frame(item)
         if frame is None or frame.empty:
             return None
+        exact = bool(frame.attrs.get('exact'))
         frame = frame.dropna(subset=['time']).sort_values('time').drop_duplicates('time', keep='last')
-        if len(frame) > 4000:  # 圖上用不到更細的點，降低傳輸量
-            frame = frame.iloc[::math.ceil(len(frame) / 4000)]
+        if len(frame) > 4000:  # 圖上用不到更細的點，降低傳輸量；每段保留回撤最深的一點，避免漏掉 MDD
+            chunk = math.ceil(len(frame) / 4000)
+            frame = frame.reset_index(drop=True)
+            frame = frame.loc[frame.drawdown.groupby(frame.index // chunk).idxmin()]
         t = self._seconds(frame.time)
         return {'value': [[int(a), round(float(b), 2)] for a, b in zip(t, frame.net)],
-                'drawdown': [[int(a), round(float(b), 2)] for a, b in zip(t, frame.drawdown)]}
+                'drawdown': [[int(a), round(float(b), 2)] for a, b in zip(t, frame.drawdown)], 'exact': exact}
 
     def _cumulative(self, records):
         from .overview import cumulative
@@ -690,19 +699,20 @@ class Workbench:
         return out
 
     def _curve_series(self, item, period):
-        '''累積損益／最大回撤：依週期 (逐筆／日／週／月) 計算'''
+        '''累積損益／回撤 (權益與已實現兩種)：依週期 (逐筆／時／日／週／月) 取點；回撤一律用權益 MDD 定義'''
         from .overview import period_curves
         curves = period_curves(item, period)
         if curves is None:
             return None
         pairs = lambda t, v: [[int(a), round(float(b), 4)] for a, b in zip(self._seconds(t), v) if pd.notna(b)]  # noqa: E731
-        out = {'unit': curves['unit'], 'sides': {}, 'equity': None}
+        out = {'unit': curves['unit'], 'balance_unit': curves['balance_unit'], 'exact': curves['exact'],
+               'sides': {}, 'equity': None}
         for side, data in curves['sides'].items():
             out['sides'][side] = {'balance': pairs(data['time'], data['balance']),
                                   'drawdown': pairs(data['time'], data['drawdown'])}
         frame = curves['equity']
         if frame is not None and not frame.empty:
-            if len(frame) > 6000:  # 逐筆權益：保留每段的最低點，避免抽樣漏掉 MDD
+            if len(frame) > 6000:  # 每小時權益：每段保留回撤最深的一點，避免抽樣漏掉 MDD
                 chunk = math.ceil(len(frame) / 6000)
                 frame = frame.loc[frame.drawdown.groupby(frame.index // chunk).idxmin()]
             out['equity'] = {'net': pairs(frame.time, frame.net), 'drawdown': pairs(frame.time, frame.pct)}

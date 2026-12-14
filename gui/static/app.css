@@ -192,9 +192,12 @@ form input,form select{font-size:15px;padding:8px 10px;min-height:40px}
 .icon-btn.armed{background:var(--up);border-color:var(--up);color:#fff}
 .seg{display:inline-flex;gap:4px}
 /* 分隔線用左側陰影，換行後最左欄的陰影落在裁切範圍外 */
-.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));row-gap:6px;border-top:1px solid var(--line);padding-top:8px;overflow:hidden;margin-left:-12px}
+.metrics{display:flex;flex-wrap:wrap;row-gap:6px;border-top:1px solid var(--line);padding-top:8px;overflow:hidden;margin-left:-12px}
+/* 每格依內容寬度伸展：標籤較長的格子 (如「權益 MDD（日） · -48.9%」) 自動加寬，放不下時換列，不截斷 */
+.metrics>.metric{flex:1 0 auto;min-width:130px}
 .metric{padding:2px 12px;box-shadow:-1px 0 0 var(--line);cursor:help}
-.metric small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric small{display:flex;align-items:center;gap:3px;color:var(--muted);font-size:12px;white-space:nowrap;min-width:0}
+.metric small .lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .metric b{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-right:6px}
 .metric span{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* 與 Benchmark／前次比較：數值增加綠、減少紅 (與回測平台相同)；創新高金色 */
@@ -360,7 +363,8 @@ select.mini,input.mini{padding:4px 8px;font-size:13px;min-height:30px}
 
 .pf-period{display:inline-flex;align-items:center;gap:6px}.pf-period>small{color:var(--muted);white-space:nowrap}
 .pf-subhead{display:flex;align-items:baseline;gap:8px;margin:2px 0 4px}.pf-subhead h4{margin:0;font-size:12px;font-weight:600;color:var(--muted)}
-.pf-subhead .legend{margin:0 0 0 auto}
+.pf-subhead>h4,.pf-subhead>.note,.pf-subhead>.dd-help{flex:none;white-space:nowrap}
+.pf-subhead .legend{flex:1 1 auto;justify-content:flex-end;margin:0 0 0 auto;min-width:0}
 .pf-sub+.pf-subhead{margin-top:6px}
 .pf-pop{min-width:220px}.pf-pop .feat-list{max-height:min(60vh,480px)}#pfPickMenu summary .note{margin-left:4px}
 /* 可點選的圖例：點一下顯示／隱藏該線 */
@@ -391,3 +395,6 @@ select.mini,input.mini{padding:4px 8px;font-size:13px;min-height:30px}
 .sch-table td.sch-act .btn+.btn{margin-left:6px}
 .sch-table tr.sch-dirty td{background:color-mix(in srgb,var(--warn) 9%,transparent)}
 .warn-text{color:var(--warn)}
+/* 回撤定義「?」：全站統一的權益 MDD 說明 */
+.ws-help.dd-help{width:16px;height:16px;font-size:10px;margin-left:6px;vertical-align:middle;font-style:normal}
+.metric .dd-q{flex:none;display:inline-grid;place-items:center;width:13px;height:13px;margin-left:2px;border:1px solid var(--line);border-radius:50%;font-size:9px;font-style:normal;color:var(--muted);vertical-align:1px}

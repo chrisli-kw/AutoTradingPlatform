@@ -39,7 +39,9 @@ def truncate_source(source, stop):
 
 
 def run_validation(workspace, version, mode, settings, engine_factory, engine_settings, report):
-    from runner import strategy_package, simulation_progress
+    from runner import strategy_package, simulation_progress, attach_equity
+    from preferences import load_evaluation
+    costs = load_evaluation().get('costs')
 
     periods = validation_windows(settings)
     package, root = strategy_package(workspace)
@@ -96,11 +98,17 @@ def run_validation(workspace, version, mode, settings, engine_factory, engine_se
                 with simulation_progress(isolated, pulse):
                     result = isolated.run(config, mode=mode, window=(first_bar, cutoff))
                 records = result['Records']
+                # 回撤用全站統一的權益 MDD 定義：窗內逐根 K 棒計價、含持倉中的浮動虧損、扣成本，% 以資金為分母
+                try:
+                    attach_equity(result, isolated, mode, config, costs, (pd.Timestamp(first_bar).isoformat(), pd.Timestamp(cutoff).isoformat()))
+                except Exception:  # 權益計算失敗不影響驗證本身
+                    pass
                 summary = result['Summary']
                 rows.append({**window, '資料交易日': len(coverage),
                              '交易筆數': len(records), '總損益': finite(summary.get('TotalProfit', 0)),
                              '勝率': finite(summary.get('WinRate')), '盈虧比': finite(summary.get('ProfitRatio')),
-                             '最大回撤（百分點）': finite(records.drawdown.min()) if 'drawdown' in records else None})
+                             '權益 MDD': finite(summary.get('EquityMDD')),
+                             '權益 MDD（% 資金）': finite(summary.get('EquityMDDPct'))})
                 del isolated, result, records
                 report(stage='樣本外驗證', current=len(rows), total=total)
     finally:

@@ -1,4 +1,4 @@
-'''③ 回測結果分析：交易明細、走勢與進出場、特徵關聯、持倉拆解'''
+'''③ 回測結果分析：交易明細、走勢與進出場、特徵關聯、持倉拆解、出場分析'''
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
@@ -65,3 +65,28 @@ async def features(request: Request):
 @router.post('/positions')
 async def positions(request: Request):
     return await _run('positions', request)
+
+
+@router.post('/exits')
+async def exits(request: Request):
+    return await _run('exits', request)
+
+
+@router.post('/exit_rules')
+async def exit_rules(request: Request):
+    return await _run('exit_rules', request)
+
+
+@router.post('/exit_features')
+async def exit_features(request: Request):
+    return await _run('exit_features', request)
+
+
+@router.post('/adds')
+async def adds(request: Request):
+    return await _run('adds', request)
+
+
+@router.post('/add_features')
+async def add_features(request: Request):
+    return await _run('add_features', request)

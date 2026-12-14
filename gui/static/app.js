@@ -1521,7 +1521,7 @@ function wsRenderMetrics(items){
     const delta=item.key==='TotalProfit'&&item.record_high?'gold':item.delta_change>0?'inc':item.delta_change<0?'dec':'mut';
     // 回測總損益：點一下展開回測紀錄列表 (workspace.js)
     const open=item.key==='TotalProfit'?' data-rec tabindex="0" role="button" aria-haspopup="dialog"':'';
-    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open?'\n點一下展開回測紀錄':''}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
+    return `<div class="metric" data-key="${esc(item.key)}"${open} title="${esc(item.help)}${open?'\n點一下展開回測紀錄':''}"><small><span class="lbl">${esc(item.label)}</span>${['EquityMDD','DrawdownEpisodes'].includes(item.key)?'<i class="dd-q" aria-hidden="true">?</i>':''}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
   }).join(''):`<p class="empty">${ws.results&&!ws.results.snapshot?'尚無回測快照。請執行回測，或在設定中重新讀取已匯出的快照。':`${ws.mode} 尚無回測紀錄，請切換模式或執行回測。`}</p>`;
 }
 // Benchmark／標記／刪除只在展開的回測紀錄列表 (workspace.js) 操作
@@ -1595,7 +1595,7 @@ function wsDrawOverview(o){
       bottomLineColor:up,bottomFillColor1:alpha(up,.15),bottomFillColor2:alpha(up,.45),lineWidth:1,priceLineVisible:false,lastValueVisible:false});
     ws.chart.priceScale('dd').applyOptions({scaleMargins:{top:.78,bottom:0},borderColor:grid});
     ws.chart.priceScale('right').applyOptions({scaleMargins:{top:.06,bottom:.26}});
-    dd.setData(points(o.series.drawdown));tipItems.push({series:dd,name:'回撤',color:up});legend+=`<span><b class="up">▇</b> 回撤 (下方)</span>`;
+    dd.setData(points(o.series.drawdown));tipItems.push({series:dd,name:'回撤',color:up});legend+=`<span><b class="up">▇</b> 回撤 (下方，金額)</span>${ddHelp(DD_HELP.equity+(o.series.exact===false?'\n\n'+DD_HELP.approx:''))}`;
   }
   $('ovLegend').innerHTML=legend;
   lwTip(ws.chart,el,tipItems);
@@ -1850,11 +1850,19 @@ function drillTip(chart,box,html){
 }
 
 // ------------------------------------------------------------------ 績效圖表
+// 回撤定義說明 (全站統一用權益 MDD)：各處的「?」都引用這裡，保留作為定義檢查
+const DD_HELP={
+  equity:'回撤定義（全站統一＝權益 MDD）\n權益＝資金＋已實現損益＋未實現損益，已扣手續費、稅與滑價。\n逐根 K 棒計價：高點取之前各根收盤權益的最高值（不低於資金）；低點取當根最不利價格（多單用低點、空單用高點）的權益。\n回撤＝低點權益－先前高點；% 以資金（保證金 × 最大持倉口數）為分母。\nMDD＝整段期間最深的回撤；回到前高才算結束一次回撤事件。',
+  period:'計算週期：逐筆＝逐根 1 分 K 的官方值（績效列預設）。時／日／週／月＝把 K 棒合併成該週期的權益 K 棒後套用同一規則：高點取之前各期收盤權益的最高值（不低於資金），低點取當期最不利的權益。期間內的高點不計，所以週期越長回撤通常越淺；績效列的權益 MDD、MDD < 門檻與下圖的最低點一起切換。',
+  realized:'已實現回撤（對照用，不是 MDD）：只看已平倉、扣成本的累計損益距前高的回落，不含持倉中的浮動損益；% 以資金為分母。和權益回撤差距大，代表虧損多半發生在持倉期間、平倉前已漲回。',
+  approx:'此紀錄是舊版回測，只存每小時的權益高低點：回撤以同小時高點近似，可能比績效列略深。重新回測後即為精確值。',
+  legacy:'此紀錄沒有權益資料（舊版回測）：已實現改用平倉點數（未扣成本），回撤以點數表示，不是 MDD。重新回測後即可改用權益 MDD。'};
+function ddHelp(text,label='回撤定義'){return `<span class="ws-help dd-help" tabindex="0" role="note" aria-label="${esc(label)}" title="${esc(text)}">?</span>`;}
 // 累積損益與最大回撤合併成一張卡 (key 沿用 balance，與舊版回測平台共用的順序偏好不變)
-const PF_CHARTS=[['price','日 K 與均線'],['balance','累積損益 / 最大回撤'],['returns','每日標準化損益（%）'],
+const PF_CHARTS=[['price','日 K 與均線'],['balance','累積損益 / 回撤'],['returns','每日標準化損益（%）'],
   ['distribution','交易損益分布'],['monthly','每月損益'],['yearly','每年損益'],['duration_all','持倉期間分布'],['duration_reason','依進場條件統計持倉期間']];
 const PF_HELP={price:'日 K 線與 5／20／60 日均線。用來對照策略在什麼行情進場、出場。',
-  balance:'上圖累積損益：平倉損益點數依平倉時間累計（未扣成本、未含未實現損益），斜率代表賺錢速度。下圖最大回撤：單位為資金 %（保證金 × 最大持倉口數）；「權益」為扣成本、含未實現損益的權益距前高回落，最低點即績效列的「權益 MDD」；各方向線為已平倉損益（點數 × 每點金額）距前高回落；紅色虛線為 -10%。兩張圖都依右上「計算週期」逐筆或取每日／週／月期末值，期間內的波動不計。',
+  balance:'上圖累積損益：「權益」為扣成本、含未實現損益的權益損益；「已實現」只看已平倉、扣成本的累計損益（舊紀錄為平倉點數）。下圖回撤：「權益回撤」即全站統一的權益 MDD 定義，最低點等於績效列的權益 MDD（同一計算週期）；「已實現回撤」為對照用。兩張圖與績效列依右上「計算週期」切換，定義見小標題旁的「?」。',
   returns:'每日已平倉損益除以進場金額的百分比。紅色虛線為 ±10。',
   distribution:'每筆交易損益的分布。右尾長、左尾短較理想。',monthly:'每月平倉損益點數（按進場月份）。',yearly:'每年平倉損益點數（按進場年度）。',
   duration_all:'每筆成交明細從進場到出場的經過分鐘，包含休市時間。左圖為全部交易，右圖比較獲利與虧損。',
@@ -1879,8 +1887,8 @@ function pfMove(key,target,after){
   api('/api/bt/perf-order',{method:'PUT',body:{order}}).then(r=>{pf.order=r.order;}).catch(error=>toast(`無法儲存圖表順序：${error.message}`,true));
   requestAnimationFrame(()=>document.querySelector(`.pf-card[data-k="${key}"] .pf-grip`)?.focus());
 }
-// 計算週期：累積損益、最大回撤與績效列的「權益 MDD」「MDD < 門檻」一起切換 (預設逐筆)
-const PF_PERIODS=[['trade','逐筆'],['D','日'],['W','週'],['M','月']];
+// 計算週期：累積損益／回撤圖與績效列的「權益 MDD」「MDD < 門檻」一起切換 (預設逐筆)
+const PF_PERIODS=[['trade','逐筆'],['H','時'],['D','日'],['W','週'],['M','月']];
 function pfPeriod(){return PF_PERIODS.some(([k])=>k===prefs.perfPeriod)?prefs.perfPeriod:'trade';}
 function pfPeriodChips(){
   if(!$('pfPeriod'))return;
@@ -1972,39 +1980,43 @@ function wsRenderPerf(){
       pfLegend(el,maLegend,'pfLegend_price');
     }else if(k==='balance'){
       const cv=d.curves;
-      // 計算週期只影響這張卡 (與績效列的權益 MDD)，所以放在卡片右上
+      // 計算週期影響這張卡與績效列的權益 MDD，放在卡片右上
       ctl.innerHTML=`<span class="pf-period"><small>計算週期</small><span class="chips" id="pfPeriod" role="group" aria-label="計算週期"></span></span>`;
       pfPeriodChips();
       if(d.empty||!cv){el.innerHTML='<p class="empty">本次沒有成交明細。</p>';continue;}
-      const pct=cv.unit==='pct';
-      el.innerHTML=`<div class="pf-subhead" id="pf_balance_h1"><h4>累積損益</h4><span class="note">點數</span></div><div class="pf-sub" id="pf_balance_main"></div>
-        <div class="pf-subhead" id="pf_balance_h2"><h4>最大回撤</h4><span class="note">${pct?'資金 %':'點數'}</span></div><div class="pf-sub" id="pf_balance_dd"></div>`;
+      const pct=cv.unit==='pct',money=cv.balance_unit==='money';
+      const balanceHelp=money?'權益：扣成本、含未實現損益的權益損益（權益－資金），每小時計價。\n已實現：只看已平倉、扣成本的累計損益（進場時先扣進場成本）。\n兩者差距＝持倉中的未實現損益。':DD_HELP.legacy;
+      const ddText=[DD_HELP.equity,DD_HELP.period,DD_HELP.realized,cv.equity&&!cv.exact?DD_HELP.approx:'',cv.equity?'':DD_HELP.legacy].filter(Boolean).join('\n\n');
+      el.innerHTML=`<div class="pf-subhead" id="pf_balance_h1"><h4>累積損益</h4><span class="note">${money?'元':'點數'}</span>${ddHelp(balanceHelp,'累積損益定義')}</div><div class="pf-sub" id="pf_balance_main"></div>
+        <div class="pf-subhead" id="pf_balance_h2"><h4>回撤</h4><span class="note">${pct?'資金 %':'點數'}${cv.equity&&!cv.exact?' · 小時近似':''}</span>${ddHelp(ddText)}</div><div class="pf-sub" id="pf_balance_dd"></div>`;
       // 上下兩張圖共用時間軸：兩張都放一條看不見的「所有時間點」序列，邏輯位置就完全一致；上圖隱藏時間軸，只留下圖的
-      const times=[...new Set([...(cv.equity?.drawdown||[]),...Object.values(cv.sides).flatMap(r=>[...(r.balance||[]),...(r.drawdown||[])]),
-        ...(prefs.perfCompare&&d.benchmark_curves?[...(d.benchmark_curves.equity?.drawdown||[]),...Object.values(d.benchmark_curves.sides).flatMap(r=>[...(r.balance||[]),...(r.drawdown||[])])]:[])].map(r=>r[0]))].sort((x,y)=>x-y);
+      const times=[...new Set([...(cv.equity?.drawdown||[]),...(cv.equity?.net||[]),...Object.values(cv.sides).flatMap(r=>[...(r.balance||[]),...(r.drawdown||[])]),
+        ...(prefs.perfCompare&&d.benchmark_curves?[...(d.benchmark_curves.equity?.drawdown||[]),...(d.benchmark_curves.equity?.net||[]),...Object.values(d.benchmark_curves.sides).flatMap(r=>[...(r.balance||[]),...(r.drawdown||[])])]:[])].map(r=>r[0]))].sort((x,y)=>x-y);
       const pair=[],items=[];
       for(const kind of ['balance','drawdown']){
         const host=$(kind==='balance'?'pf_balance_main':'pf_balance_dd'),dd=kind==='drawdown';
         const chart=pfTimeChart(host,c,dd?210:260),legend=[],own=[];
         if(!dd)chart.applyOptions({timeScale:{visible:false}});
         chart.addLineSeries({lineVisible:false,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false}).setData(times.map(time=>({time})));
-        const tipFmt=dd&&pct?(v=>`${fmt(v,2)}%`):(v=>fmt(v)),pts=rows=>rows.map(([time,value])=>({time,value}));
+        const tipFmt=dd&&pct?(v=>`${fmt(v,2)}%`):(v=>fmt(v,0)),pts=rows=>rows.map(([time,value])=>({time,value}));
         const add=(rows,color,name,opts={})=>{
           if(!rows?.length)return null;
           const series=chart.addLineSeries({color,lineWidth:2,priceLineVisible:false,title:'',...opts});series.setData(pts(rows));
           legend.push([color,name,opts.lineStyle===2,series]);own.push({series,rows,name,color,dash:opts.lineStyle===2,format:tipFmt,group:dd?'回撤':'損益'});return series;
         };
         let first=null;
-        if(dd&&cv.equity)first=add(cv.equity.drawdown,c.warn,'權益（扣成本、含未實現）',{lineWidth:2});
+        // 權益 (含未實現) 為主線；已實現為對照線
+        if(cv.equity)first=add(dd?cv.equity.drawdown:cv.equity.net,c.warn,dd?'權益回撤（MDD 定義）':'權益（扣成本、含未實現）',{lineWidth:2});
         for(const [side,rows] of Object.entries(cv.sides)){
-          const s=add(rows[kind],SIDE[side]||c.accent,dd?`${side} 已平倉`:`${side} balance`,dd&&cv.equity?{lineWidth:1}:{});
+          const name=dd?`${side} 已實現回撤${money?'':'（點數）'}`:money?`${side} 已實現（扣成本）`:`${side} 已平倉（點數、未扣成本）`;
+          const s=add(rows[kind],SIDE[side]||c.accent,name,cv.equity?{lineWidth:1}:{});
           first=first||s;
         }
         if(dd&&first)first.createPriceLine({price:pct?-10:0,color:c.up,lineStyle:2,lineWidth:1,axisLabelVisible:false,title:pct?'-10%':''});
         const bc=d.benchmark_curves;
-        if(prefs.perfCompare&&bc){
-          if(dd&&bc.equity&&bc.unit===cv.unit)add(bc.equity.drawdown,c.ink,'Benchmark · 權益',{lineWidth:1,lineStyle:2,lastValueVisible:false});
-          else if(!dd||bc.unit===cv.unit)for(const [side,rows] of Object.entries(bc.sides))add(rows[kind],c.ink,`Benchmark · ${side}`,{lineWidth:1,lineStyle:2,lastValueVisible:false});
+        if(prefs.perfCompare&&bc&&bc.unit===cv.unit&&bc.balance_unit===cv.balance_unit){
+          if(bc.equity)add(dd?bc.equity.drawdown:bc.equity.net,c.ink,dd?'Benchmark · 權益回撤':'Benchmark · 權益',{lineWidth:1,lineStyle:2,lastValueVisible:false});
+          else for(const [side,rows] of Object.entries(bc.sides))add(rows[kind],c.ink,`Benchmark · ${side}`,{lineWidth:1,lineStyle:2,lastValueVisible:false});
         }
         pfLegend(host,legend,'pfLegend_'+kind);
         // 圖例移到小標題右側，兩張圖之間只隔最大回撤的小標題
@@ -2302,7 +2314,7 @@ function csvDownload(filename,rows,columns){
   document.body.append(link);link.click();setTimeout(()=>{URL.revokeObjectURL(link.href);link.remove();},1000);
 }
 window.GUI={
-  api,toast,esc,num,fmt,signed,cls,cssColor,alpha,chips,svgBars,legendButtons,legendBind,legendSvg,legendHidden:(store,name)=>!!legHidden(store)[name],niceTicks,showTip,moveTip,hideTip,lwChart,colors,csvDownload,focusField,showDataRange,
+  api,toast,esc,num,fmt,signed,cls,cssColor,alpha,chips,svgBars,legendButtons,legendBind,legendSvg,ddHelp,DD_HELP,legendHidden:(store,name)=>!!legHidden(store)[name],niceTicks,showTip,moveTip,hideTip,lwChart,colors,csvDownload,focusField,showDataRange,
   get prefs(){return prefs;},savePrefs,ui:uiPref,setUi:setUiPref,
   get page(){return page;},
   get account(){return account;},  // 頁首目前選的交易帳號

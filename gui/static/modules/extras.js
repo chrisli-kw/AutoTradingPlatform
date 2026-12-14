@@ -136,7 +136,7 @@ function exSettings(p,d){
   const cell=(v,c)=>num(v)===null?esc(v??'—'):fmt(v,c==='場次'||c==='最高持倉'?0:Number.isInteger(+v)?0:2);
   p.$('.ex-extra').innerHTML=(t?`<div class="scroll"><table class="ex-totals"><thead><tr>${t.columns.map((c,i)=>`<th${i?' class="n"':''}>${esc(c)}</th>`).join('')}</tr></thead>
     <tbody>${t.rows.map(r=>`<tr>${r.map((v,i)=>`<td${i?` class="n${/損益|權益|資金|成本/.test(t.columns[i])?' money '+G.cls(v):''}"`:''}>${i?cell(v,t.columns[i]):esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'')+
-    `<div class="ex-download"><a class="btn small" href="/api/bt/extras/exposure.csv?${exQuery()}" download="exposure.csv" title="${esc(d.csv_help||'')}">下載持倉與權益 CSV</a></div>`;
+    `<div class="ex-download"><a class="btn small" href="/api/bt/extras/exposure.csv?${exQuery()}" download="exposure.csv" title="${esc(d.csv_help||'')}">下載持倉與權益 CSV</a>${d.csv_help?G.ddHelp(G.DD_HELP.equity+'\n\n持倉 CSV 的「權益回撤_pct」：同樣以資金為分母、高點不低於資金，但以每日收盤價計價（不含盤中最差價），並使用此頁設定的成本與時段，所以可能比績效列的權益 MDD 淺。','持倉 CSV 回撤定義'):''}</div>`;
 }
 
 // 每日持倉量 (render_positions)

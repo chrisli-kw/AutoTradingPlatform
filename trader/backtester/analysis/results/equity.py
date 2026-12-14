@@ -156,16 +156,24 @@ def episode_lows(drawdown_pct, peak):
     return [round(float(value), 4) for value in frame.groupby('group').value.min()]
 
 
-def hourly(curve):
-    """Compact curve for later slicing: close/high/low equity per hour."""
+def hourly(curve, drawdown=None):
+    """Compact curve for later slicing: close/high/low equity per hour.
+
+    ``drawdown`` (per bar, from drawdown_profile) is kept as each hour's deepest value, so any
+    coarser period can show the exact bar-level MDD: the order of an hour's high and low is
+    unknown, so it cannot be rebuilt from the hourly high/low alone.
+    """
+    columns = ['time', 'close', 'high', 'low', 'qty'] + (['drawdown'] if drawdown is not None else [])
     if curve.empty:
-        return pd.DataFrame(columns=['time', 'close', 'high', 'low', 'qty'])
+        return pd.DataFrame(columns=columns)
     frame = curve.set_index('time')
-    grouped = frame.groupby(frame.index.floor('h'))
+    hours = frame.index.floor('h')
+    grouped = frame.groupby(hours)
     result = pd.DataFrame({'close': grouped.equity.last(), 'high': grouped.equity.max(),
                            'low': grouped.worst.min(), 'qty': grouped.qty.last()})
-    return result.rename_axis('time').reset_index().astype({'close': 'float32', 'high': 'float32', 'low': 'float32',
-                                                            'qty': 'float32'})
+    if drawdown is not None:
+        result['drawdown'] = pd.Series(np.asarray(drawdown, float), index=frame.index).groupby(hours).min()
+    return result.rename_axis('time').reset_index().astype({column: 'float32' for column in columns if column != 'time'})
 
 
 def evaluate(records, bars, costs, *, side=1, period=None):
@@ -195,7 +203,7 @@ def evaluate(records, bars, costs, *, side=1, period=None):
         'mdd_peak': curve.time.iloc[peak_at].isoformat(), 'mdd_trough': curve.time.iloc[trough].isoformat(),
         'mdd_recovered': curve.time.iloc[trough+recovered[0]].isoformat() if len(recovered) else None,
         'episode_lows': episode_lows(drawdown_pct, peak),
-        'curve': hourly(curve),
+        'curve': hourly(curve, drawdown),
     }
     return summary, detail
 

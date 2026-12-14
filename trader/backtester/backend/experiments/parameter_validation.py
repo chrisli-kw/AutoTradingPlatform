@@ -231,10 +231,23 @@ class Trial:
     isolated: bool = True   # features only from bars up to the window's end
 
 
-def calculate_metrics(records, costs):
+def calculate_metrics(records, costs, bars=None, window=None):
+    """淨損益 (已實現、扣成本) 與最大回撤。
+
+    有 K 棒時，最大回撤用全站統一的權益 MDD 定義 (equity.drawdown_profile)：逐根 K 棒計價，含持倉中的浮動虧損
+    (多單用低點、空單用高點)，高點不低於 0 (資金設 0，所以是金額)。沒有 K 棒時退回已實現淨損益的回撤。
+    """
     point, fee, tax, slippage = costs
     if records.empty:
         return {'淨損益': 0., '最大回撤': 0., '交易筆數': 0}
+    drawdown = None
+    if bars is not None and len(bars):
+        from equity import drawdown_profile, equity_curve, mode_side
+        start, stop = window if window is not None else (None, None)
+        curve = equity_curve(records, bars, dict(point_value=point, fee=fee, tax_pct=tax*100, slippage=slippage, capital=0.),
+                             side=mode_side(records), start=start, stop=stop)
+        if not curve.empty:
+            drawdown = float(min(0., drawdown_profile(curve, 0.)[1].min()))
     opened = records.qty*(fee + point*(slippage + records.entry_price.abs()*tax))
     closed = records.qty*(fee + point*(slippage + records.exit_price.abs()*tax))
     events = pd.concat([
@@ -242,8 +255,9 @@ def calculate_metrics(records, costs):
         pd.Series((point*records.profit-closed).to_numpy(), index=local_times(records.close_Time)),
     ]).groupby(level=0).sum().sort_index()
     balance = events.cumsum()
-    return {'淨損益': float(balance.iloc[-1]), '最大回撤': float((balance-balance.cummax().clip(lower=0)).min()),
-            '交易筆數': len(records)}
+    if drawdown is None:
+        drawdown = float((balance-balance.cummax().clip(lower=0)).min())
+    return {'淨損益': float(balance.iloc[-1]), '最大回撤': drawdown, '交易筆數': len(records)}
 
 
 class TrialEngine:
@@ -281,7 +295,10 @@ class TrialEngine:
                 'KBars_short': self.engine.KBars_short if self.mode == 'short' else {},
                 'KBars_long': self.engine.KBars_long if self.mode == 'long' else {},
             }
-        return calculate_metrics(result['Records'], trial.costs)
+        frames = getattr(self.engine, 'KBars_'+self.mode, None) or {}
+        scale = (result.get('PositionMetadata') or {}).get('primary_scale')
+        bars = frames.get(scale) if scale in frames else next(iter(frames.values()), None)
+        return calculate_metrics(result['Records'], trial.costs, bars, trial.window)
 
 
 _worker = None
