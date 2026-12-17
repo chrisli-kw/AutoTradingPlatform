@@ -92,6 +92,41 @@ class PeriodTests(unittest.TestCase):
             with run_period(engine, 'long', ['2025-01-01', '']):
                 pass
 
+    def test_run_period_keeps_slices_in_memory(self):
+        import runner
+        times = pd.date_range('2024-01-01', periods=6, freq='D')
+        trades = np.array([{'Time': time} for time in times])
+        engine = type('Engine', (), {})()
+        engine.trades_by_mode = {'long': trades}
+        engine.kbar_context = {'long': list(range(6))}
+        runner._PERIOD_SLICES.clear()
+        with run_period(engine, 'long', ['2024-01-02', '2024-01-04']):
+            first = engine.trades_by_mode['long']
+        with run_period(engine, 'long', ['2024-01-02', '2024-01-04']):
+            self.assertIs(engine.trades_by_mode['long'], first)   # 同一組起訖日直接取用記憶體中的切片
+        self.assertIs(engine.trades_by_mode['long'], trades)
+        for day in range(2, 7):
+            with run_period(engine, 'long', [f'2024-01-0{day}', '']):
+                pass
+        self.assertLessEqual(len(runner._PERIOD_SLICES), runner._PERIOD_SLICE_LIMIT)
+        engine.trades_by_mode['long'] = renewed = np.array([{'Time': time} for time in times])   # 重新初始化
+        with run_period(engine, 'long', ['2024-01-02', '2024-01-04']):
+            self.assertIsNot(engine.trades_by_mode['long'], first)
+        self.assertTrue(all(value[0] is renewed for value in runner._PERIOD_SLICES.values()))
+
+    def test_custom_period_replaces_run_period(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(preferences, 'PREFERENCES_PATH', Path(folder)/'p.json'):
+            preferences.save_evaluation({'periods': {'long': ['2019-01-01', '']}, 'holdout': {'long': '2025-12-01'}})
+            custom = preferences.run_evaluation('long', period=['2022/1/1', '2026-03-31'])
+            self.assertEqual(custom['custom'], ['2022-01-01', '2026-03-31'])
+            self.assertEqual(custom['period'], ['2022-01-01', '2025-11-30'])   # 保留期規則照樣套用
+            self.assertNotIn('custom', preferences.run_evaluation('long'))
+            self.assertNotIn('custom', preferences.run_evaluation('long', holdout_run=True, period=['2022-01-01', '']))
+            with self.assertRaises(ValueError):
+                preferences.run_evaluation('long', period=['2023-01-01', '2022-01-01'])
+            with self.assertRaises(ValueError):
+                preferences.run_evaluation('long', period=['2026-01-01', ''])   # 全部落在保留期
+
     def test_development_runs_stop_before_holdout(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(preferences, 'PREFERENCES_PATH', Path(folder)/'p.json'):
             preferences.save_evaluation({'periods': {'long': ['2019-01-01', '']}, 'holdout': {'long': '2025-12-01'}})

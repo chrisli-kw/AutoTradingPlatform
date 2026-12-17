@@ -290,14 +290,25 @@
   winbar.className = 'wsx-winbar';
   winbar.hidden = true;
   winbar.innerHTML = `<div class="wsx-wintitle"><strong>策略編輯器</strong><label class="switch mode-switch" id="wsxMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsxModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label><span class="note" id="wsxWinCaption"></span></div>
-    <div class="wsx-winmetrics" id="wsxWinMetrics" aria-live="polite"></div>
+    <div class="metrics wsx-winmetrics" id="wsxWinMetrics" aria-live="polite"></div>
     <div class="wsx-winacts">
+      <a class="ticker wsx-ticker" id="wsxTicker" href="#live" hidden></a>
       <span class="wsx-runacts" id="wsxRunActs"></span>
       <button type="button" class="btn small" id="wsxSide" aria-pressed="false" title="顯示與已儲存版本的差異，以及回測佇列">差異與佇列</button>
       <button type="button" class="icon-btn" id="wsxMax" title="最大化／還原" aria-label="最大化或還原策略編輯視窗">⤢</button>
       <button type="button" class="icon-btn" id="wsxClose" title="關閉（Esc）" aria-label="關閉策略編輯視窗">✕</button>
     </div>`;
   card.prepend(winbar);
+  // 視窗右上角的即時行情：與頁首的行情 (#ticker) 同內容、同樣式，頁首更新時跟著同步
+  const syncTicker = () => {
+    const from = $('ticker'), to = $('wsxTicker');
+    if (!from || !to) return;
+    if (to.innerHTML !== from.innerHTML) to.innerHTML = from.innerHTML;
+    to.hidden = from.hidden; to.title = from.title;
+    to.classList.toggle('stale', from.classList.contains('stale'));
+  };
+  if ($('ticker')) new MutationObserver(syncTicker).observe($('ticker'), { childList: true, subtree: true, characterData: true, attributes: true });
+  syncTicker();
   // 視窗內的短線／長線開關：與回測紀錄列的開關同步
   $('wsxModeLong').checked = G.mode === 'long';
   $('wsxModeLong').onchange = () => { const main = $('wsModeLong'); main.checked = $('wsxModeLong').checked; main.dispatchEvent(new Event('change')); };
@@ -533,8 +544,12 @@
   applyHeight();
 
   // ------------------------------------------------------------ 策略編輯視窗 (舊版 strategy_window.js)
-  const winState = () => ({ open: false, side: false, maximized: false, bounds: null, ...(G.ui('wsWindow', {}) || {}) });
-  const saveWin = patch => G.setUi('wsWindow', { ...winState(), ...patch });
+  // v2：預設改為畫面寬高 80% 置中，之前拖曳記下的大小不再沿用 (之後再調整的大小照樣記住)
+  const winState = () => {
+    const saved = { open: false, side: false, maximized: false, bounds: null, ...(G.ui('wsWindow', {}) || {}) };
+    return saved.v === 2 ? saved : { ...saved, bounds: null, v: 2 };
+  };
+  const saveWin = patch => G.setUi('wsWindow', { ...winState(), ...patch, v: 2 });
   function lineDiff(before, after) {
     const a = before.split('\n'), b = after.split('\n');
     let start = 0; while (start < a.length && start < b.length && a[start] === b[start]) start++;
@@ -562,7 +577,9 @@
     $('wsxWinMetrics').innerHTML = items.map(item => {
       const value = item.record_high ? 'gold' : item.change > 0 ? 'inc' : item.change < 0 ? 'dec' : '';
       const delta = item.key === 'TotalProfit' && item.record_high ? 'gold' : item.delta_change > 0 ? 'inc' : item.delta_change < 0 ? 'dec' : 'mut';
-      return `<span title="${esc(item.help)}"><small>${esc(item.label)}</small><b class="${value}">${esc(item.value)}</b><i class="${delta}">${esc(item.delta)}</i></span>`;
+      // 與置頂績效列 (app.js wsRenderMetrics) 相同的 .metric 版面
+      const dd = ['EquityMDD', 'DrawdownEpisodes'].includes(item.key) ? '<i class="dd-q" aria-hidden="true">?</i>' : '';
+      return `<div class="metric" data-key="${esc(item.key)}" title="${esc(item.help)}"><small><span class="lbl">${esc(item.label)}</span>${dd}</small><b class="${value}">${esc(item.value)}</b><span class="${delta}">${esc(item.delta)}</span></div>`;
     }).join('');
   }
   function renderQueue() {
@@ -602,16 +619,19 @@
     renderQueue();
   }
   function queueSide() { clearTimeout(sideTimer); sideTimer = setTimeout(renderSide, 250); }
+  // 介面縮放倍率：視窗位置與大小以畫面座標記錄，寫回 style 時要除以縮放 (CSS zoom 會再乘回來)
+  const zoom = () => parseFloat(getComputedStyle(card).getPropertyValue('--bt-zoom')) || 1;
   function applyBounds() {
     const s = winState();
-    card.classList.toggle('wsx-max', !!s.maximized);   // 未調整過時用預設大小 (88% 視窗)
+    card.classList.toggle('wsx-max', !!s.maximized);   // 未調整過時用預設大小 (瀏覽器畫面寬高的 80%，水平垂直置中)
     for (const key of ['left', 'top', 'width', 'height']) card.style.removeProperty(key);
     if (!s.maximized && s.bounds) {
       const b = s.bounds, width = Math.min(b.width, innerWidth - 24), height = Math.min(b.height, innerHeight - 24);
       if (width >= 320 && height >= 240) {
-        card.style.left = Math.max(12, Math.min(b.left, innerWidth - width - 12)) + 'px';
-        card.style.top = Math.max(12, Math.min(b.top, innerHeight - height - 12)) + 'px';
-        card.style.width = width + 'px'; card.style.height = height + 'px';
+        const z = zoom();
+        card.style.left = Math.max(12, Math.min(b.left, innerWidth - width - 12)) / z + 'px';
+        card.style.top = Math.max(12, Math.min(b.top, innerHeight - height - 12)) / z + 'px';
+        card.style.width = width / z + 'px'; card.style.height = height / z + 'px';
       } else card.classList.add('wsx-max');
     }
     $('wsxMax').setAttribute('aria-pressed', String(card.classList.contains('wsx-max')));
@@ -637,8 +657,8 @@
     if (expanded) runActs.append(...runRow.children);
     else runRow.append(...runActs.children);
     runRow.hidden = expanded;
-    // 進度條平常在置頂的績效列下方；視窗模式放回編輯區內 (與原本相同)，關閉時再放回績效列
-    if (expanded) head.before($('wsProgress')); else $('wsMetrics').after($('wsProgress'));
+    // 進度條在績效列下方：視窗模式放在視窗績效列下方 (比照原編輯區)，關閉時再放回置頂績效列
+    if (expanded) $('wsxWinMetrics').after($('wsProgress')); else $('wsMetrics').after($('wsProgress'));
     $('wsxExpand').setAttribute('aria-pressed', String(expanded));
     $('wsxExpand').title = expanded ? '關閉策略編輯視窗 (Ctrl+E／Esc)' : '在大視窗編輯策略並回測 (Ctrl+E)，Esc 關閉';
     if (remember) saveWin({ open: expanded });
@@ -668,7 +688,8 @@
     shield.style.cursor = edge === 'move' ? 'move' : edge.length === 2 ? (edge === 'nw' || edge === 'se' ? 'nwse-resize' : 'nesw-resize') : (['n', 's'].includes(edge) ? 'ns-resize' : 'ew-resize');
     document.body.append(shield);
     let bounds = { left: r.left, top: r.top, width: r.width, height: r.height };
-    const set = b => { bounds = b; for (const k of ['left', 'top', 'width', 'height']) card.style[k] = b[k] + 'px'; G.editor.ace?.resize(); };
+    const z = zoom();
+    const set = b => { bounds = b; for (const k of ['left', 'top', 'width', 'height']) card.style[k] = b[k] / z + 'px'; G.editor.ace?.resize(); };
     set(bounds);
     shield.onpointermove = p => {
       let left = r.left, right = r.right, top = r.top, bottom = r.bottom;
@@ -687,7 +708,7 @@
     const finish = () => { shield?.remove(); shield = null; saveWin({ bounds, maximized: false }); applyBounds(); };
     shield.onpointerup = shield.onpointercancel = finish;
   }
-  winbar.addEventListener('pointerdown', e => { if (!e.target.closest('button,input,select,a,label,details,.wsx-runacts')) startDrag(e, 'move'); });
+  winbar.addEventListener('pointerdown', e => { if (!e.target.closest('button,input,select,a,label,details,.wsx-runacts,.progress')) startDrag(e, 'move'); });
   for (const edge of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) {
     const handle = document.createElement('span');
     handle.className = 'wsx-edge'; handle.dataset.edge = edge;

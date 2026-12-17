@@ -200,7 +200,7 @@ try{const t=localStorage.getItem('gui-theme');if(t==='light'||t==='dark')documen
       </div>
       <div class="head">
         <div class="tabs" id="wsClasses" role="tablist" aria-label="策略類別"></div>
-        <label class="switch mode-switch push" id="wsMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label><span class="note ws-range" id="wsRange"></span>
+        <label class="switch mode-switch push" id="wsMode" title="切換 short／long 回測紀錄，並同步回測 mode；不執行回測。關閉為短線，開啟為長線。"><input type="checkbox" id="wsModeLong" role="switch" aria-label="長線模式（關閉為短線）"><span aria-hidden="true"></span>長線</label><span class="ws-custom" id="wsCustom" hidden title="長線回測期間：預設為 data_long 的完整期間。改成其他日期就只跑這段期間（沿用已算好的特徵，期間前的 K 棒仍用來暖機指標，不必重新初始化）；切好的期間留在記憶體，同一組起訖日再跑時直接使用。結果放在長線紀錄並標示自訂期間；保留期規則照樣套用。清空或改回資料起訖日即取消自訂。"><input id="wsCustomStart" class="ws-date" inputmode="numeric" placeholder="YYYY-MM-DD" data-date aria-label="長線回測起始日期"><span>~</span><input id="wsCustomEnd" class="ws-date" inputmode="numeric" placeholder="YYYY-MM-DD" data-date aria-label="長線回測結束日期"></span><span class="note ws-range" id="wsRange"></span>
       </div>
       <div class="editor" id="wsEditor"></div>
       <div id="wsDiag"></div>

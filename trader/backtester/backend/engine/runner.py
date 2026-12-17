@@ -280,6 +280,8 @@ class WorkspaceSession:
                 metadata['equity_error'] = equity_error
             if bounds is not None:
                 metadata['run_period'] = bounds
+            if (evaluation or {}).get('custom') is not None:
+                metadata['custom_period'] = list(evaluation['custom'])
             if (evaluation or {}).get('holdout', {}).get('boundary'):
                 metadata['holdout'] = dict(evaluation['holdout'])
             bars_file = Path(Path(output).stem+'.kbars') / (self.bars_key+'.pkl')
@@ -306,6 +308,8 @@ class WorkspaceSession:
             raise
 
 _PERIOD_TIMES = {}
+_PERIOD_SLICES = {}   # (mode, lower, upper) -> (trades, indices, sliced trades, sliced context)；最多保留幾組期間
+_PERIOD_SLICE_LIMIT = 4
 
 
 @contextmanager
@@ -331,15 +335,27 @@ def run_period(engine, mode, period):
     times = cached[1]
     lower = pd.Timestamp(start).to_datetime64() if start else times.min()
     upper = (pd.Timestamp(end)+pd.Timedelta(days=1)).to_datetime64() if end else times.max()+np.timedelta64(1, 'ns')
-    mask = (times >= lower) & (times < upper)
-    indices = np.flatnonzero(mask)
-    if not len(indices):
-        raise ValueError(f'{mode} 資料在回測期間 {start or "最早"} ～ {end or "最新"} 沒有 K 棒')
     contexts = getattr(engine, 'kbar_context', {})
     context = contexts.get(mode) if isinstance(contexts, dict) else None
-    trades_by_mode[mode] = trades[indices]
+    # 切好的期間留在記憶體 (同一份特徵資料、同一組起訖日再跑時直接取用，不必重新切)
+    key = (mode, lower, upper)
+    hit = _PERIOD_SLICES.get(key)
+    if hit is None or hit[0] is not trades:
+        indices = np.flatnonzero((times >= lower) & (times < upper))
+        if not len(indices):
+            raise ValueError(f'{mode} 資料在回測期間 {start or "最早"} ～ {end or "最新"} 沒有 K 棒')
+        for stale in [k for k, v in _PERIOD_SLICES.items() if v[0] is not trades_by_mode.get(k[0])]:
+            del _PERIOD_SLICES[stale]   # 重新初始化後舊特徵的切片不再使用
+        while len(_PERIOD_SLICES) >= _PERIOD_SLICE_LIMIT:
+            del _PERIOD_SLICES[next(iter(_PERIOD_SLICES))]
+        hit = (trades, indices, trades[indices], [context[i] for i in indices] if context else None)
+    else:
+        del _PERIOD_SLICES[key]   # 移到最後 (最近使用)
+    _PERIOD_SLICES[key] = hit
+    _, indices, sliced, sliced_context = hit
+    trades_by_mode[mode] = sliced
     if context:
-        contexts[mode] = [context[i] for i in indices]
+        contexts[mode] = sliced_context
     try:
         yield (pd.Timestamp(times[indices[0]]).isoformat(), pd.Timestamp(times[indices[-1]]).isoformat())
     finally:

@@ -66,7 +66,7 @@ function lwBoxZoom(el,chart){
   });
 }
 const lwCreate=(el,options)=>{lwFixZoom(el);const chart=LightweightCharts.createChart(el,options);lwBoxZoom(el,chart);return chart;};
-const TOKEN=document.querySelector('meta[name="gui-token"]').content;
+let TOKEN=document.querySelector('meta[name="gui-token"]').content;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>v===null||v===undefined||v===''||!isFinite(+v)?null:+v;
 const fmt=(v,d=0)=>num(v)===null?'—':(+v).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -74,12 +74,20 @@ const signed=(v,d=0)=>num(v)===null?'—':(v>0?'+':'')+fmt(v,d);
 const cls=v=>num(v)===null?'mut':v>0?'up':v<0?'down':'flat';
 const hms=text=>String(text||'').slice(11,19);
 
-async function api(path,{method='GET',body}={}){
+// 網站重新啟動後驗證碼會換新：開著的頁面送出寫入請求會被擋 (403 missing token)，此時取得新驗證碼後重送一次
+let tokenRefresh=null;
+function refreshToken(){
+  tokenRefresh=tokenRefresh||fetch('/api/token').then(r=>r.ok?r.json():null).then(d=>{if(d?.token)TOKEN=d.token;return !!d?.token;}).catch(()=>false).finally(()=>{tokenRefresh=null;});
+  return tokenRefresh;
+}
+async function api(path,{method='GET',body}={},retried=false){
   const options={method,headers:{'X-GUI-Token':TOKEN}};
   if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
   const response=await fetch(path,options);
-  let data=null;try{data=await response.json();}catch(_){data=null;}
-  if(!response.ok)throw new Error(data?.detail||data?.error||`${response.status} ${response.statusText}`);
+  const text=await response.text();
+  let data=null;try{data=text?JSON.parse(text):null;}catch(_){data=null;}
+  if(response.status===403&&text==='missing token'&&!retried&&await refreshToken())return api(path,{method,body},true);
+  if(!response.ok)throw new Error(data?.detail||data?.error||(response.status===403&&text==='missing token'?'網站已重新啟動，請重新整理頁面後再試':text&&text.length<200&&!data?text:`${response.status} ${response.statusText}`));
   return data;
 }
 let toastTimer=0;
@@ -1308,7 +1316,7 @@ function dsRender(st){
   $('wsDataset').disabled=!!st.running;$('wsDataset').textContent=st.running?'更新回測資料集（執行中…）':'更新回測資料集';
   if(wasRunning&&!st.running){
     toast(st.error?`更新回測資料集失敗：${st.error}`:'回測資料集已更新，按「重新初始化並回測」載入新資料',!!st.error);
-    rangeCache.short=rangeCache.long=null;showDataRange($('wsRange'),ws.mode);  // 資料期間跟著更新
+    rangeCache.short=rangeCache.long=null;showDataRange($('wsRange'),ws.mode);wsRenderCustom();  // 資料期間跟著更新
   }
 }
 async function dsPoll(){
@@ -1339,6 +1347,7 @@ async function wsPoll(now){
     ws.progress=state.progress;
     let modeChanged=false;
     if(!ws.modePending&&state.mode!==ws.mode){ws.mode=state.mode;modeChanged=true;}  // 其他介面切換了短線／長線
+    if(state.custom&&JSON.stringify(state.custom)!==JSON.stringify(ws.custom)){ws.custom=state.custom;wsRenderCustom();}
     const finished=ws.running&&!state.progress.running&&!state.progress.queued;
     ws.running=state.progress.running||state.progress.queued>0;
     wsRenderProgress();
@@ -1488,13 +1497,43 @@ function showDataRange(el,mode){
     el.title=r?.start?`${mode==='long'?'長線 data_long':'短線 data_short'} 資料期間${r.file?`（${r.file}）`:''}`:(r?.message||'');
   });
 }
+// 長線回測期間：長線開關旁的起訖日輸入框 (取代資料期間文字)。預設顯示 data_long 的完整期間；
+// 改成其他日期就是「自訂期間」(存在伺服器，回測時套用在已算好的特徵上)，清空或改回資料起訖日即取消
+function wsRenderCustom(){
+  const box=$('wsCustom');if(!box)return;
+  const long=ws.mode==='long';box.hidden=!long;$('wsRange').hidden=long;
+  if(!long)return;
+  const c=ws.custom||{on:false,start:'',end:''};
+  for(const id of ['wsCustomStart','wsCustomEnd'])if(!$(id).value)$(id).placeholder='讀取中…';
+  dataRange('long').then(r=>{
+    ws.longRange=r?.start?r:null;
+    const fill=(id,value,fallback)=>{const el=$(id);if(document.activeElement!==el)el.value=value||fallback||'';};
+    fill('wsCustomStart',c.on?c.start:'',r?.start);fill('wsCustomEnd',c.on?c.end:'',r?.end);
+    box.classList.toggle('on',!!c.on);
+    for(const id of ['wsCustomStart','wsCustomEnd'])$(id).placeholder='YYYY-MM-DD';
+    box.title=box.title.split('\n\n目前')[0]+(c.on?`\n\n目前：自訂期間 ${c.start||'資料起點'} ~ ${c.end||'資料終點'}（資料 ${r?.start||'?'} ~ ${r?.end||'?'}）`:`\n\n目前：完整資料期間${r?.file?`（${r.file}）`:''}`);
+  });
+}
+async function wsSaveCustom(field){
+  const day=v=>{const m=/^(\d{4})[-/.]?(\d{1,2})[-/.]?(\d{1,2})$/.exec(v.trim());return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:v.trim();};
+  const r=ws.longRange||{};
+  let start=day($('wsCustomStart').value),end=day($('wsCustomEnd').value);
+  if(start===r.start)start='';if(end===r.end)end='';   // 等於資料起訖日就是不限制
+  try{ws.custom=await api('/api/bt/custom-period',{method:'PUT',body:{on:!!(start||end),start,end}});}
+  catch(error){focusField(field,error.message);return;}
+  wsRenderCustom();
+}
+$('wsCustomStart').onchange=()=>wsSaveCustom('#wsCustomStart');
+$('wsCustomEnd').onchange=()=>wsSaveCustom('#wsCustomEnd');
+for(const id of ['wsCustomStart','wsCustomEnd'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
+api('/api/bt/state').then(state=>{if(state?.custom&&!ws.custom){ws.custom=state.custom;wsRenderCustom();}}).catch(()=>{});
 function wsRenderResults(){
   const r=ws.results||{history:{cards:[]},summary:{items:[]},overview:null};
   // 短線／長線滑動開關 (策略編輯視窗內另有一個同步的開關)
   for(const id of ['wsModeLong','wsxModeLong'])if($(id))$(id).checked=ws.mode==='long';
-  showDataRange($('wsRange'),ws.mode);
+  wsRenderCustom();showDataRange($('wsRange'),ws.mode);
   const cards=r.history.cards||[];
-  $('wsHistory').innerHTML=cards.length?cards.map(c=>`<option value="${esc(c.id)}"${c.id===r.history.current?' selected':''}>${c.benchmark?'★ ':''}${c.marked?'◆ ':''}${esc(c.title)} · ${esc(c.time)} · ${esc(c.profit)}${c.holdout?' · 🔒保留期':''}</option>`).join(''):'<option value="">尚無回測紀錄</option>';
+  $('wsHistory').innerHTML=cards.length?cards.map(c=>`<option value="${esc(c.id)}"${c.id===r.history.current?' selected':''}>${c.benchmark?'★ ':''}${c.marked?'◆ ':''}${esc(c.title)} · ${esc(c.time)} · ${esc(c.profit)}${c.holdout?' · 🔒保留期':''}${c.custom?` · 自訂 ${esc(c.custom)}`:''}</option>`).join(''):'<option value="">尚無回測紀錄</option>';
   $('wsHistory').disabled=!cards.length;
   const current=cards.find(c=>c.id===r.history.current);
   const preview=ws.progress?.preview;
@@ -1508,7 +1547,7 @@ function wsRenderResults(){
 }
 $('wsModeLong').onchange=()=>{
   const mode=$('wsModeLong').checked?'long':'short';if(mode===ws.mode)return;
-  ws.mode=mode;ws.chartKey='';ws.modePending=true;
+  ws.mode=mode;ws.chartKey='';ws.modePending=true;wsRenderCustom();
   api('/api/bt/mode',{method:'PUT',body:{mode:ws.mode}}).catch(()=>{}).finally(()=>{ws.modePending=false;});
   wsLoadResults();
 };
@@ -2254,6 +2293,35 @@ let tip=null;
 function showTip(html,e){if(!tip){tip=document.createElement('div');document.body.append(tip);}tip.className='tip';tip.innerHTML=html;tip.hidden=false;moveTip(e);}
 function moveTip(e){if(!tip)return;const x=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8),y=Math.max(8,e.clientY-tip.offsetHeight-10);tip.style.left=x+'px';tip.style.top=y+'px';}
 function hideTip(){if(tip)tip.hidden=true;}
+
+// 數字輸入框用鍵盤 ↑↓ 調整時，若 change 觸發重畫把輸入框換掉，焦點會掉回頁面，下一次 ↑↓ 就變成捲動畫面。
+// 記下輸入框的特徵 (id，或 data-*／aria-label 加上最近一個有 id 或 data-* 的祖先)，重畫後把焦點還給同一個位置的新輸入框。
+let keepNumber=null;
+function numberKey(el){
+  if(el.id)return '#'+CSS.escape(el.id);
+  const attrs=node=>[...node.attributes].filter(a=>a.name.startsWith('data-')||a.name==='aria-label'||a.name==='name').map(a=>`[${a.name}="${CSS.escape(a.value)}"]`).join('');
+  let key='input[type="number"]'+attrs(el);
+  for(let node=el.parentElement,depth=0;node&&node!==document.body&&depth<6;node=node.parentElement,depth++){
+    if(node.id){key=`#${CSS.escape(node.id)} ${key}`;break;}
+    const own=[...node.attributes].filter(a=>a.name.startsWith('data-')).map(a=>`[${a.name}="${CSS.escape(a.value)}"]`).join('');
+    if(own){key=`${node.tagName.toLowerCase()}${own} ${key}`;break;}
+  }
+  return key;
+}
+document.addEventListener('keydown',e=>{
+  const t=e.target;
+  if((e.key==='ArrowUp'||e.key==='ArrowDown')&&t instanceof HTMLInputElement&&t.type==='number')keepNumber={key:numberKey(t),until:Date.now()+10000};
+},true);
+document.addEventListener('pointerdown',()=>{keepNumber=null;},true);
+document.addEventListener('focusin',e=>{if(keepNumber&&!(e.target instanceof HTMLInputElement&&e.target.matches(keepNumber.key)))keepNumber=null;},true);
+new MutationObserver(()=>{
+  if(!keepNumber)return;
+  if(Date.now()>keepNumber.until){keepNumber=null;return;}
+  const active=document.activeElement;
+  if(active&&active!==document.body&&active.isConnected)return;
+  let found=[];try{found=document.querySelectorAll(keepNumber.key);}catch{keepNumber=null;return;}
+  if(found.length===1)found[0].focus({preventScroll:true});
+}).observe(document.documentElement,{childList:true,subtree:true});
 
 function wsShow(){
   wsEditor();wsRenderTabs();

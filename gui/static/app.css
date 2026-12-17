@@ -104,6 +104,14 @@ select:focus-visible,input:focus-visible,.btn:focus-visible,.chip:focus-visible{
 /* 長短線開關旁的資料起訖日期 */
 .ws-range{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ws-range:empty{display:none}
+.ws-custom{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;color:var(--muted);font-size:12px}
+.ws-custom[hidden]{display:none}
+.ws-custom .dp-wrap{display:inline-block;width:7.9em;flex:none}
+.ws-custom .dp-wrap>input.ws-date{height:20px!important;min-height:0!important;padding:0 18px 0 3px!important;font-size:12px!important;line-height:20px;font-variant-numeric:tabular-nums;color:var(--muted)!important;background:transparent!important;border:1px solid transparent!important;border-radius:4px;box-shadow:none!important}
+.ws-custom .dp-wrap>input.ws-date:hover,.ws-custom .dp-wrap>input.ws-date:focus{border-color:var(--line)!important}
+.ws-custom.on .dp-wrap>input.ws-date{color:var(--accent)!important;font-weight:600}
+.ws-custom .dp-btn{right:0;width:16px;height:16px}
+.ws-custom .dp-btn svg{width:12px;height:12px}
 .push{margin-left:auto}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:5px 10px;cursor:pointer;min-height:32px;white-space:nowrap}

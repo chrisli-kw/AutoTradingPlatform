@@ -37,8 +37,9 @@
 .wsx-foot .ws-run .menu-pop .pop{top:auto;bottom:calc(100% + 6px);left:auto;right:0;width:max-content}
 
 /* 策略編輯視窗 (Ctrl+E)：可拖曳標題列、拖曳邊緣縮放、最大化；位置與大小會記住 */
-.ws-editor.wsx-expanded{position:fixed;z-index:900;left:6vw;top:5vh;width:88vw;height:88vh;box-shadow:0 10px 40px #0007;overflow:hidden}
-.ws-editor.wsx-expanded.wsx-max{left:12px!important;top:12px!important;width:calc(100vw - 24px)!important;height:calc(100vh - 24px)!important}
+/* #ws 套用介面縮放 (CSS zoom) 時，fixed 視窗的 vw／vh／px 也會被放大：除以縮放倍率，才會是畫面寬高的 80% 並置中 */
+.ws-editor.wsx-expanded{position:fixed;z-index:900;left:calc(10vw / var(--bt-zoom,1));top:calc(10vh / var(--bt-zoom,1));width:calc(80vw / var(--bt-zoom,1));height:calc(80vh / var(--bt-zoom,1));box-shadow:0 10px 40px #0007;overflow:hidden}
+.ws-editor.wsx-expanded.wsx-max{left:calc(12px / var(--bt-zoom,1))!important;top:calc(12px / var(--bt-zoom,1))!important;width:calc((100vw - 24px) / var(--bt-zoom,1))!important;height:calc((100vh - 24px) / var(--bt-zoom,1))!important}
 .ws-editor.wsx-expanded.wsx-has-side{padding-right:376px}
 .ws-editor.wsx-expanded .editor{min-height:0!important;height:auto!important;flex:1 1 auto!important}
 .ws-editor.wsx-expanded .wsx-grip{display:none}
@@ -47,12 +48,11 @@ body.wsx-lock::before{content:'';position:fixed;inset:0;background:#0006;z-index
 .wsx-winbar[hidden]{display:none}
 .wsx-wintitle{display:flex;align-items:center;gap:10px}
 .wsx-wintitle .note{color:var(--muted);font-size:12px}
-.wsx-winmetrics{display:flex;flex-wrap:wrap;gap:4px 14px;flex:1 0 100%;order:1;min-width:0;cursor:default}
+/* 視窗績效列與進度條：沿用置頂績效列的 .metrics／.metric 與 .progress 樣式 */
+.wsx-winmetrics.metrics{flex:1 0 100%;order:1;min-width:0;border-top:0;padding-top:0;cursor:default}
 .wsx-winmetrics:empty{display:none}
-.wsx-winmetrics span{display:inline-flex;align-items:baseline;gap:5px;font-size:16.8px;font-variant-numeric:tabular-nums;cursor:help}
-.wsx-winmetrics small{color:var(--muted)}
-.wsx-winmetrics b{font-size:19.6px;font-weight:600}
-.wsx-winmetrics i{font-style:normal}
+.wsx-winbar>.progress{flex:1 0 100%;order:2;min-width:0;cursor:default}
+.wsx-winbar>.progress[hidden]{display:none}
 .wsx-winacts{display:flex;align-items:center;gap:6px;margin-left:auto;cursor:default}
 .wsx-runacts{display:flex;align-items:center;gap:8px;margin-right:6px}
 .wsx-runacts:empty{display:none}
@@ -61,6 +61,8 @@ body.wsx-lock::before{content:'';position:fixed;inset:0;background:#0006;z-index
 .wsx-runacts #wsDirty.saved{color:var(--muted)}
 .wsx-runacts .menu-pop .pop{left:auto;right:0;width:max-content;cursor:default}
 .wsx-winacts .icon-btn{width:30px;height:30px}
+.wsx-winacts .wsx-ticker{margin-right:6px;cursor:pointer}
+.wsx-winacts .wsx-ticker[hidden]{display:none}
 .wsx-winacts [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .wsx-edge{position:absolute;z-index:20;touch-action:none}
 .ws-editor:not(.wsx-expanded) .wsx-edge,.ws-editor.wsx-max .wsx-edge{display:none}

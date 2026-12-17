@@ -148,11 +148,22 @@ def normalize_evaluation(values):
     return {'periods': periods, 'costs': costs, 'holdout': holdout, 'holdout_uses': uses}
 
 
-def run_evaluation(mode, holdout_run=False):
-    """Period sent to the worker: development runs stop before the holdout; holdout runs start at it."""
+def run_evaluation(mode, holdout_run=False, period=None):
+    """Period sent to the worker: development runs stop before the holdout; holdout runs start at it.
+
+    ``period`` = [start, end] replaces the saved run period of ``mode`` (自訂期間 of the long
+    dataset); the holdout rule still applies to it.
+    """
     import pandas as pd
     evaluation = load_evaluation()
     start, end = evaluation['periods'][mode]
+    custom = None
+    if period is not None and not holdout_run:
+        start, end = (list(period) + ['', ''])[:2]
+        start, end = _period_bound(start, '自訂起始日期'), _period_bound(end, '自訂結束日期')
+        if start and end and start > end:
+            raise ValueError('自訂起始日期不可晚於結束日期')
+        custom = [start, end]
     boundary = evaluation['holdout'][mode]
     if holdout_run:
         if not boundary:
@@ -163,8 +174,11 @@ def run_evaluation(mode, holdout_run=False):
         end = min(end, last) if end else last
         if start and start > end:
             raise ValueError(f'{mode} 回測期間全部落在保留期內；請調整起始日或保留期')
-    return {'period': [start, end], 'costs': evaluation['costs'],
-            'holdout': {'boundary': boundary, 'run': bool(holdout_run)}}
+    result = {'period': [start, end], 'costs': evaluation['costs'],
+              'holdout': {'boundary': boundary, 'run': bool(holdout_run)}}
+    if custom is not None:
+        result['custom'] = custom
+    return result
 
 
 def count_holdout_use(mode):

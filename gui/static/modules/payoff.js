@@ -19,7 +19,7 @@ const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8
 
 // ------------------------------------------------------------ 偏好 (所有畫面選擇都記住)
 const DEF = { S: 0, spotSrc: 'index', vol: 18, rate: 1.6, divy: 0, span: 10, useDelta: true, deltaDate: '', daily: true,
-  tab: 'all', scope: 'all', evalDate: '', day: 0, modelOpen: false, matrixOpen: false, kind: 'all',
+  tab: 'all', scope: 'all', evalDate: '', dayDate: '', modelOpen: false, matrixOpen: false, kind: 'all',
   ov: {}, manual: {}, combos: {}, split: {} };
 // 偏好在網站讀完 /api/bootstrap 後才有：第一次進入這頁時才讀 (loadPrefs)，之前不寫回
 const st = { ...DEF };
@@ -29,6 +29,7 @@ function loadPrefs() {
   prefsLoaded = true;
   Object.assign(st, DEF, G.ui('payoff', {}) || {});
   for (const k of ['ov', 'manual', 'combos', 'split']) if (!st[k] || typeof st[k] !== 'object' || Array.isArray(st[k])) st[k] = {};
+  delete st.day;   // 舊版以 T+N 天數記錄，改為記錄日期 (dayDate)
   tab = st.tab; scope = st.scope;
   initControls();
 }
@@ -213,6 +214,9 @@ function pnl(S, date, sigShift, at = date) { let v = 0; for (const l of active()
 // ------------------------------------------------------------ 日期
 function lastExpiry() { const e = active().map(l => parseDay(l.expiry)); return e.length ? new Date(Math.max(...e)) : new Date(P.t0.getTime() + 30 * DAY); }
 function expiries() { return [...new Set(active().map(l => l.expiry))].sort().map(parseDay).filter(d => d >= P.t0); }
+// 模擬日期滑桿：預設停在第一個到期日 (沒有部位時為最後一天)；手動拖曳後記住所選日期，
+// 該日期已過或超出最後到期日時回到預設
+function firstExpiryDay(maxDay) { const e = expiries()[0] || lastExpiry(); return Math.min(maxDay, Math.max(0, Math.round((e - P.t0) / DAY))); }
 function tradingDays() { const out = [], end = lastExpiry(); for (let d = new Date(P.t0); d <= end; d = new Date(d.getTime() + DAY)) if (d.getDay() % 6) out.push(d); return out; }
 const selDate = () => new Date(P.t0.getTime() + (+$('poDay').value) * DAY);
 
@@ -416,7 +420,7 @@ function groupRows(rows) {
       user: ['', '組合', `<span class="po-acts"><button type="button" class="po-mini" data-split="${esc(l.combo)}">拆開</button></span>`],
       guess: ['guess', '推測組合', `<span class="po-acts"><button type="button" class="po-mini" data-ok="${esc(l.combo)}">確認為組合</button><button type="button" class="po-mini" data-split="${esc(l.combo)}">拆開</button></span>`] }[l.src] || ['', '組合', ''];
     out.push({ header: `<tr class="po-combo ${kind[0]}"><td colspan="12"><span class="po-cb ${kind[0] ? 'g' : ''}">${kind[1]} · ${esc(l.combo)}</span> ${comboKind(g)}
-      <span class="mut">· 淨權利金${net > 0 ? '支出' : '收入'} ${fmt(Math.abs(net))} 點 · 到期最大獲利 <b class="up">${sgn(Math.max(...ys))}</b> / 最大損失 <b class="down">${sgn(Math.min(...ys))}</b></span>${kind[2]}</td></tr>` });
+      <span class="mut">· 淨權利金${net > 0 ? '支出' : '收入'} ${fmt(Math.abs(net))} 點 · 到期最大獲利 <b class="${cls(Math.max(...ys))}">${sgn(Math.max(...ys))}</b> / 最大損失 <b class="${cls(Math.min(...ys))}">${sgn(Math.min(...ys))}</b></span>${kind[2]}</td></tr>` });
     out.push(...g);
   }
   const single = rows.filter(l => !l.combo);
@@ -607,7 +611,9 @@ function render() {
   buildLegs(); renderSpotSrc(); readParams();
   const maxDay = Math.max(1, Math.round((lastExpiry() - P.t0) / DAY));
   $('poDay').max = maxDay;
-  if (+$('poDay').value > maxDay) $('poDay').value = maxDay;
+  let day = firstExpiryDay(maxDay);
+  if (st.dayDate) { const n = Math.round((parseDay(st.dayDate) - P.t0) / DAY); if (n >= 0 && n <= maxDay) day = n; }
+  $('poDay').value = day;
   const d = selDate(), toNext = expiries().find(e => e >= d);
   // 模擬日當天還沒到期、會畫進曲線的部位數 (已到期的不算)
   const left = active().filter(l => alive(l, d)).length;
@@ -763,7 +769,13 @@ $('poSpanNum').addEventListener('change', () => {
   const v = Math.round(Math.min(100, Math.max(1, +$('poSpanNum').value || DEF.span)));
   st.span = v; $('poSpanNum').value = v; $('poSpan').value = v; save(); render();
 });
-bindNum('poVol', 'vol'); bindNum('poRate', 'rate'); bindNum('poDivy', 'divy'); bindNum('poDay', 'day');
+bindNum('poVol', 'vol'); bindNum('poRate', 'rate'); bindNum('poDivy', 'divy');
+// 拖到第一個到期日就回到「預設」，之後部位到期日變動時會跟著移動
+$('poDay').addEventListener('input', () => {
+  const n = +$('poDay').value;
+  st.dayDate = n === firstExpiryDay(+$('poDay').max) ? '' : isoDay(new Date(P.t0.getTime() + n * DAY));
+  save(); render();
+});
 $('poEval').addEventListener('input', () => { st.evalDate = $('poEval').value; save(); render(); });
 $('poDaily').onchange = () => { st.daily = $('poDaily').checked; save(); render(); };
 $('poKind').onchange = () => { st.kind = $('poKind').value; hover = null; save(); render(); };
@@ -782,7 +794,6 @@ function initControls() {
   $('poVol').value = st.vol; $('poRate').value = st.rate; $('poDivy').value = st.divy; $('poSpan').value = st.span; $('poSpanNum').value = st.span;
   $('poDaily').checked = st.daily !== false; $('poUseDelta').checked = st.useDelta !== false;
   $('poEval').value = st.evalDate && st.evalDate >= isoDay(today()) ? st.evalDate : isoDay(today());
-  $('poDay').value = st.day || 0;
   $('poKind').value = KINDS[st.kind] ? st.kind : 'all';
   $('poModelBox').open = !!st.modelOpen;
   $('poMatBox').open = !!st.matrixOpen;

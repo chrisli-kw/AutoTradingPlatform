@@ -47,6 +47,8 @@ class StrategyExecutor(AccountHandler, Subscriber):
         AccountHandler.__init__(self, account_name)
         Subscriber.__init__(self)
         StrategyList.init_config(account_name)
+        # 已通知過監控例外的標的，避免每分鐘重複推播
+        self._monitor_error_notified = set()
         # 盤中監控網頁讀取的 runtime 資料
         self.live = LivePublisher(account_name)
         # 記住剛載入的策略版本；監控開始後才啟動背景偵測
@@ -599,6 +601,15 @@ class StrategyExecutor(AccountHandler, Subscriber):
                         new_contract = f'{target[:3]}{time_tool.GetDueMonth()}'
                         self.Order.transfer_margin(target, new_contract)
                         self.history_kbars([new_contract])
+                        kbar_1t = TradeData.KBars.Freq.get('1T')
+                        n_rows = 0 if kbar_1t is None else int(
+                            (kbar_1t.name == new_contract).sum())
+                        logging.info(
+                            f'[Transfer] {new_contract} 歷史 1 分 K 筆數: {n_rows}')
+                        if n_rows == 0:
+                            self._log_and_notify(
+                                f'【Warning】{new_contract} 轉倉後未取得歷史 K 棒，'
+                                f'策略將略過判斷直到資料足夠')
                         self.subscribe_all([new_contract])
                         TradeData.Futures.Transferred.update({
                             new_contract: {
@@ -1098,7 +1109,17 @@ class StrategyExecutor(AccountHandler, Subscriber):
                 if bot.is_strategy_stopped(self.account_name, strategy):
                     continue
 
-                orders = self._as_order_list(self.monitor_targets(target))
+                try:
+                    orders = self._as_order_list(self.monitor_targets(target))
+                except Exception:
+                    # 單一標的/策略出錯不應讓整台下單機停止
+                    logging.exception(f'[Monitor] {target} ({strategy}) 監控發生例外，本輪略過')
+                    if target not in self._monitor_error_notified:
+                        self._monitor_error_notified.add(target)
+                        self._log_and_notify(
+                            f'【Error】{self.account_name} {target} ({strategy}) 監控發生例外，'
+                            f'已略過該標的並持續執行，請查看 log')
+                    continue
                 for order in orders:
                     if not self._should_place_order(order):
                         continue

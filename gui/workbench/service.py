@@ -139,6 +139,23 @@ class Workbench:
             raise ValueError('mode 須為 short 或 long')
         bt_prefs.save_filter_preferences('shared-mode', {'mode': mode})
 
+    @staticmethod
+    def custom_period():
+        '''長線的「自訂期間」：開啟時長線回測只跑 data_long 中這段期間 (沿用已算好的特徵)'''
+        saved = bt_prefs.load_filter_preferences('shared-custom-period') or {}
+        return {'on': bool(saved.get('on')), 'start': str(saved.get('start') or ''), 'end': str(saved.get('end') or '')}
+
+    @staticmethod
+    def set_custom_period(on, start, end):
+        from preferences import _period_bound
+        start, end = _period_bound(start, '自訂起始日期'), _period_bound(end, '自訂結束日期')
+        if start and end and start > end:
+            raise ValueError('自訂起始日期不可晚於結束日期')
+        if on and not (start or end):
+            raise ValueError('請輸入自訂起始日期或結束日期')
+        bt_prefs.save_filter_preferences('shared-custom-period', {'on': bool(on), 'start': start, 'end': end})
+        return {'on': bool(on), 'start': start, 'end': end}
+
     def worker(self):
         from worker import BacktestWorker
         with self._lock:
@@ -182,11 +199,15 @@ class Workbench:
             raise ValueError(f'策略腳本未儲存：{error}') from None
 
     # ------------------------------------------------------------ 執行回測
+    def _custom_run_period(self, mode):
+        custom = self.custom_period()
+        return [custom['start'], custom['end']] if mode == 'long' and custom['on'] else None
+
     def submit(self, mode, fresh=False, holdout=False):
         workspace, snapshot = self.paths()
         options = dict(mode=mode, fresh_data=bool(fresh), history_limit=self.history_limit(),
                        preview_thresholds=self.thresholds(),
-                       evaluation=bt_prefs.run_evaluation(mode, holdout))
+                       evaluation=bt_prefs.run_evaluation(mode, holdout, self._custom_run_period(mode)))
         message = None
         worker = self.worker()
         try:
@@ -389,10 +410,12 @@ class Workbench:
             when = pd.Timestamp(card['created_at']).tz_convert('Asia/Taipei')
             title = 'Benchmark' if card['display_new_record'] else f"No. {order.get(card['created_at'], 0) + 1:02d}"
             holdout = ((card.get('metadata') or {}).get('holdout') or {}).get('run')
+            custom = (card.get('metadata') or {}).get('custom_period')
             rows.append({'id': card['created_at'], 'title': title, 'time': f'{when:%m/%d %H:%M:%S}',
                          'profit': fmt_value(card.get('Summary', {}).get('TotalProfit')),
                          'benchmark': bool(card['display_new_record']), 'marked': bool(card.get('marked')),
-                         'holdout': bool(holdout)})
+                         'holdout': bool(holdout),
+                         'custom': f"{custom[0] or '資料起點'} ~ {custom[1] or '資料終點'}" if custom else ''})
         clearing, result = self.queue.history_changes(self.paths()[1])
         latest = (f"{pd.Timestamp(chronological[0]['created_at']).tz_convert('Asia/Taipei'):%m/%d %H:%M}"
                   if chronological else None)

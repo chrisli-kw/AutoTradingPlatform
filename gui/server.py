@@ -89,6 +89,11 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         return response
 
+    @app.get('/api/token')
+    def token():
+        '''網站重新啟動後，已開著的頁面用這裡取得新的驗證碼 (只有同源頁面讀得到，與 index.html 內嵌的相同)'''
+        return {'token': TOKEN}
+
     @app.get('/', response_class=HTMLResponse)
     def index():
         html = (STATIC / 'index.html').read_text(encoding='utf-8')
@@ -360,7 +365,7 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
     def bt_state():
         w = bench()
         return {'mode': w.mode(), 'progress': w.progress(), 'snapshot': w.snapshot_version(),
-                'holdout': w.holdout_boundaries()}
+                'holdout': w.holdout_boundaries(), 'custom': w.custom_period()}
 
     @app.get('/api/bt/results')
     def bt_results(mode: str, period: str = 'trade'):
@@ -394,6 +399,13 @@ def create_app(lifecycle: Lifecycle) -> FastAPI:
         mode = check_mode(str((await body_of(request)).get('mode')))
         bench().set_mode(mode)
         return {'ok': True, 'mode': mode}
+
+    @app.put('/api/bt/custom-period')
+    async def bt_custom_period(request: Request):
+        body = await body_of(request)
+        custom = await asyncio.to_thread(bt_call, bench().set_custom_period, bool(body.get('on')),
+                                         str(body.get('start') or ''), str(body.get('end') or ''))
+        return {'ok': True, **custom}
 
     @app.post('/api/bt/run')
     async def bt_run(request: Request):
