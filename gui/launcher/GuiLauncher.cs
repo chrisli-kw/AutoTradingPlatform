@@ -360,12 +360,21 @@ internal sealed class LauncherSession : ApplicationContext
         new Thread(() => OpenOrFocus(explicitRequest)) { IsBackground = true }.Start();
     }
 
-    // 已有分頁連著網站：切到該分頁並把瀏覽器視窗帶到前面；沒有才開新分頁。
-    // 網站剛啟動的幾秒內，舊分頁可能還在重新連線，先等一下再判斷；網站已運作一段時間就不用等
+    // 已開著網站分頁：切到該分頁並把瀏覽器視窗帶到前面；沒有才開新分頁。
+    // 先依分頁標題找：瀏覽器的睡眠分頁 (Edge 預設閒置一段時間就睡眠)、或重開瀏覽器後還原但尚未載入的分頁
+    // 都沒有連線，只看連線數會誤判成沒有分頁而多開一個；這些分頁的標題仍是網站標題，切過去就會重新載入並連線。
+    // 找不到時，網站剛啟動的幾秒內舊分頁可能還在重新連線 (標題可能尚未出現)，等一下再判斷
     private void OpenOrFocus(bool explicitRequest)
     {
         try
         {
+            if (BrowserTabs.Focus())
+            {
+                Log("Switched to the open page (" + ConnectedPages() + " connected).");
+                return;
+            }
+            if (RestoreSession())
+                return;
             DateTime until = readyAt.AddSeconds(4.5);
             int pages = ConnectedPages();
             while (!cancelled && pages == 0 && DateTime.UtcNow < until)
@@ -386,9 +395,43 @@ internal sealed class LauncherSession : ApplicationContext
                 if (!explicitRequest)
                     return;
             }
+            Log("No open page found; opening a new tab.");
             Open(address);
         }
         finally { checkingPages = false; }
+    }
+
+    // 瀏覽器沒開、且設定為「繼續上次瀏覽」：用網址開瀏覽器會先還原上次的分頁 (含網站分頁) 再多開一個網址分頁。
+    // 改成只啟動瀏覽器，等它還原後切到網站分頁；還原出來沒有網站分頁才回到開新分頁
+    private bool RestoreSession()
+    {
+        DefaultBrowser browser = DefaultBrowser.Find();
+        if (browser == null || !browser.RestoresSession || BrowserTabs.HasWindow(browser.Process))
+            return false;
+        Log("Starting " + browser.Process + " without the address to restore its last session.");
+        try { Process.Start(new ProcessStartInfo(browser.Exe) { UseShellExecute = false }); }
+        catch (Exception error)
+        {
+            Log("Browser start failed: " + error.Message);
+            return false;
+        }
+        DateTime limit = DateTime.UtcNow.AddSeconds(15), shown = DateTime.MaxValue;
+        while (!cancelled && DateTime.UtcNow < limit)
+        {
+            Thread.Sleep(400);
+            if (BrowserTabs.Focus())
+            {
+                Log("Switched to the restored page.");
+                return true;
+            }
+            // 視窗出現後再給 3 秒還原分頁；仍沒有網站分頁就是上次沒開著網站
+            if (shown == DateTime.MaxValue && BrowserTabs.HasWindow(browser.Process))
+                shown = DateTime.UtcNow;
+            else if (DateTime.UtcNow > shown.AddSeconds(3))
+                break;
+        }
+        Log("Restored session has no site page.");
+        return false;
     }
 
     private int ConnectedPages()
@@ -451,6 +494,50 @@ internal sealed class LauncherSession : ApplicationContext
     }
 }
 
+// 預設瀏覽器 (http 的 UserChoice)：執行檔，以及啟動時是否「繼續上次瀏覽」(只判斷 Chromium 系列；其他瀏覽器視為否)
+internal sealed class DefaultBrowser
+{
+    internal string Exe;
+    internal string Process;
+    internal bool RestoresSession;
+
+    // ProgId → 使用者資料夾 (LOCALAPPDATA 下)、設定檔沒寫 restore_on_startup 時的預設 (Brave 預設繼續上次瀏覽)
+    private static readonly Dictionary<string, KeyValuePair<string, bool>> Chromium = new Dictionary<string, KeyValuePair<string, bool>>(StringComparer.OrdinalIgnoreCase) {
+        { "BraveHTML", new KeyValuePair<string, bool>(@"BraveSoftware\Brave-Browser\User Data", true) },
+        { "ChromeHTML", new KeyValuePair<string, bool>(@"Google\Chrome\User Data", false) },
+        { "MSEdgeHTM", new KeyValuePair<string, bool>(@"Microsoft\Edge\User Data", false) },
+    };
+
+    internal static DefaultBrowser Find()
+    {
+        try
+        {
+            string progId;
+            using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice"))
+                progId = key == null ? null : key.GetValue("ProgId") as string;
+            KeyValuePair<string, bool> info;
+            if (String.IsNullOrEmpty(progId) || !Chromium.TryGetValue(progId, out info))
+                return null;
+            string command;
+            using (var key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(progId + @"\shell\open\command"))
+                command = key == null ? null : key.GetValue("") as string;
+            Match exe = Regex.Match(command ?? "", "^\\s*\"([^\"]+\\.exe)\"|^\\s*(\\S+\\.exe)", RegexOptions.IgnoreCase);
+            string path = exe.Success ? (exe.Groups[1].Success ? exe.Groups[1].Value : exe.Groups[2].Value) : null;
+            if (path == null || !File.Exists(path))
+                return null;
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), info.Key);
+            string profile = "Default";
+            Match last = Regex.Match(File.ReadAllText(Path.Combine(data, "Local State"), Encoding.UTF8), "\"last_used\"\\s*:\\s*\"([^\"]+)\"");
+            if (last.Success)
+                profile = last.Groups[1].Value;
+            Match restore = Regex.Match(File.ReadAllText(Path.Combine(data, profile, "Preferences"), Encoding.UTF8), "\"restore_on_startup\"\\s*:\\s*(\\d+)");
+            bool restores = restore.Success ? restore.Groups[1].Value == "1" : info.Value;
+            return new DefaultBrowser { Exe = path, Process = Path.GetFileNameWithoutExtension(path), RestoresSession = restores };
+        }
+        catch (Exception) { return null; }
+    }
+}
+
 // 以 UI Automation 找出瀏覽器中標題為「… · AutoTradingPlatform」的分頁，選取並把視窗帶到前面
 internal static class BrowserTabs
 {
@@ -494,6 +581,28 @@ internal static class BrowserTabs
                     return true;
                 }
             }
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    // 這個瀏覽器是否有開著的視窗 (只剩背景程序、例如 Edge 啟動加速，不算)
+    internal static bool HasWindow(string processName)
+    {
+        try
+        {
+            var pids = new HashSet<int>();
+            foreach (Process process in Process.GetProcessesByName(processName))
+            {
+                pids.Add(process.Id);
+                process.Dispose();
+            }
+            if (pids.Count == 0)
+                return false;
+            foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children,
+                         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)))
+                if (pids.Contains(window.Current.ProcessId))
+                    return true;
         }
         catch (Exception) { }
         return false;

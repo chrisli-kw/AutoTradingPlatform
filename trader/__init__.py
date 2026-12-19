@@ -6,7 +6,7 @@ from .utils.select import SelectStock
 from .utils.kbar import TickDataProcesser
 
 
-__version__ = '2.5.6'
+__version__ = '2.5.7'
 
 exec = ThreadPoolExecutor(max_workers=5)
 picker = SelectStock()

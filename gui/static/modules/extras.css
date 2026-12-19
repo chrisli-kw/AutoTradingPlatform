@@ -21,8 +21,9 @@ td.st-acts{text-align:right;padding-top:2px;padding-bottom:2px}
 .drill-metrics b{font-size:16px;font-variant-numeric:tabular-nums}
 .drill-cap{margin:0;font-size:12px;color:var(--muted)}
 .drill-cap.info{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink)}
-.drill-chart{min-height:0}
-.drill-table{flex:0 1 auto;max-height:none;border:1px solid var(--line);border-radius:8px}
+/* 圖表固定高度不被壓縮 (交易筆數多時表格會把圖表擠扁，K 線畫到表格上)；表格至少保留可捲動的高度 */
+.drill-chart{flex:none}
+.drill-table{flex:0 1 auto;min-height:240px;max-height:none;border:1px solid var(--line);border-radius:8px}
 .drill-table thead th{position:sticky;top:0;background:var(--surface)}
 .drill-foot{display:grid;grid-template-columns:1fr 1.4fr;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
 a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:var(--ink)}
